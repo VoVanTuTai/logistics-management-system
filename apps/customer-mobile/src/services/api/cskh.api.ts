@@ -142,7 +142,17 @@ export const cskhApi = {
         return tickets;
       }
     } catch (err) {
-      console.warn('[cskhApi] Backend fetch failed, reading local fallback', err);
+      console.warn('[cskhApi] Backend customer fetch failed, trying public endpoint', err);
+      try {
+        const publicEndpoint = queryString ? `/public/shipment/cskh/tickets?${queryString}` : '/public/shipment/cskh/tickets';
+        const publicTickets = await customerApiClient.request<CustomerCskhTicket[]>(publicEndpoint);
+        if (Array.isArray(publicTickets) && publicTickets.length > 0) {
+          await saveStoredLocalTickets(publicTickets);
+          return publicTickets;
+        }
+      } catch (pubErr) {
+        console.warn('[cskhApi] Public fetch failed, reading local fallback', pubErr);
+      }
     }
 
     const local = await getStoredLocalTickets();
@@ -160,8 +170,6 @@ export const cskhApi = {
           ...payload,
           source: 'CUSTOMER_MOBILE',
           priority: payload.priority || (payload.category === 'DAMAGE_COMPLAINT' ? 'P2_HIGH' : 'P3_NORMAL'),
-          assignedHubCode: 'HUB_TAN_BINH',
-          assignedHubName: 'Hub Tân Bình (TP.HCM)',
         },
       });
       if (created && created.id) {
@@ -170,7 +178,24 @@ export const cskhApi = {
         return created;
       }
     } catch (err) {
-      console.warn('[cskhApi] Backend create failed, creating in local fallback', err);
+      console.warn('[cskhApi] Backend customer create failed, trying public endpoint', err);
+      try {
+        const created = await customerApiClient.request<CustomerCskhTicket>('/public/shipment/cskh/tickets', {
+          method: 'POST',
+          body: {
+            ...payload,
+            source: 'CUSTOMER_MOBILE',
+            priority: payload.priority || (payload.category === 'DAMAGE_COMPLAINT' ? 'P2_HIGH' : 'P3_NORMAL'),
+          },
+        });
+        if (created && created.id) {
+          const local = await getStoredLocalTickets();
+          await saveStoredLocalTickets([created, ...local]);
+          return created;
+        }
+      } catch (pubErr) {
+        console.warn('[cskhApi] Public create failed, creating in local fallback', pubErr);
+      }
     }
 
     // Local fallback
@@ -180,6 +205,20 @@ export const cskhApi = {
     const limitHours = payload.category === 'DAMAGE_COMPLAINT' ? 12 : 24;
     const now = new Date();
     const deadline = new Date(now.getTime() + limitHours * 3600 * 1000);
+
+    const codeUpper = (payload.shipmentCode || '').toUpperCase();
+    let fallbackHubCode = 'HUB_DELIVERY';
+    let fallbackHubName = 'Bưu cục phát tiếp nhận';
+    if (codeUpper.includes('333693659539') || codeUpper.includes('HN')) {
+      fallbackHubCode = '00103W001';
+      fallbackHubName = 'Bưu cục Phường Dịch Vọng - Cầu Giấy (Hà Nội)';
+    } else if (codeUpper.includes('DA_NANG') || codeUpper.includes('NX-88992211')) {
+      fallbackHubCode = 'HUB_DA_NANG';
+      fallbackHubName = 'Hub Đà Nẵng (Liên Chiểu)';
+    } else if (codeUpper.includes('09412832109')) {
+      fallbackHubCode = 'HUB_TAN_BINH';
+      fallbackHubName = 'Hub Tân Bình (TP.HCM)';
+    }
 
     const newTicket: CustomerCskhTicket = {
       id: `tck_local_${Date.now()}`,
@@ -193,8 +232,8 @@ export const cskhApi = {
       status: 'NEW',
       title: payload.title,
       description: payload.description,
-      assignedHubCode: 'HUB_TAN_BINH',
-      assignedHubName: 'Hub tiếp nhận (TP.HCM)',
+      assignedHubCode: fallbackHubCode,
+      assignedHubName: fallbackHubName,
       assignedAgent: 'Đang xếp chuyên viên',
       slaLimitHours: limitHours,
       slaDeadline: deadline.toISOString(),
@@ -239,7 +278,31 @@ export const cskhApi = {
         return updated;
       }
     } catch (err) {
-      console.warn('[cskhApi] Backend addNote failed, updating local fallback', err);
+      console.warn('[cskhApi] Backend customer addNote failed, trying public endpoint', err);
+      try {
+        const updated = await customerApiClient.request<CustomerCskhTicket>(
+          `/public/shipment/cskh/tickets/${encodeURIComponent(ticketId)}/notes`,
+          {
+            method: 'POST',
+            body: {
+              content,
+              author: customerName,
+              authorRole: 'Khách hàng',
+            },
+          }
+        );
+        if (updated && updated.id) {
+          const local = await getStoredLocalTickets();
+          const idx = local.findIndex((t) => t.id === ticketId);
+          if (idx !== -1) {
+            local[idx] = updated;
+            await saveStoredLocalTickets(local);
+          }
+          return updated;
+        }
+      } catch (pubErr) {
+        console.warn('[cskhApi] Public addNote failed, updating local fallback', pubErr);
+      }
     }
 
     const local = await getStoredLocalTickets();
