@@ -154,6 +154,7 @@ interface ChatMessage {
   shipmentCards?: ShipmentCard[];
   actionChips?: ActionChip[];
   orderFormRequested?: boolean;
+  orderFormData?: Partial<OrderFormData>;
   orderConfirmation?: any;
   claimFormRequested?: boolean;
   claimFormData?: {
@@ -472,30 +473,31 @@ const InteractiveShipmentCards: React.FC<{
 const OrderCreationForm: React.FC<{
   defaultSenderName?: string;
   defaultSenderPhone?: string;
+  initialData?: Partial<OrderFormData>;
   onSubmit: (data: OrderFormData) => void;
   onCancel: () => void;
   disabled?: boolean;
-}> = ({ defaultSenderName = '', defaultSenderPhone = '', onSubmit, onCancel, disabled = false }) => {
-  const [senderName, setSenderName] = useState(defaultSenderName);
-  const [senderPhone, setSenderPhone] = useState(defaultSenderPhone);
-  const [senderCity, setSenderCity] = useState('TP. Hồ Chí Minh');
-  const [senderWard, setSenderWard] = useState('Phường 10 (Quận Gò Vấp)');
-  const [senderAddress, setSenderAddress] = useState('');
+}> = ({ defaultSenderName = '', defaultSenderPhone = '', initialData, onSubmit, onCancel, disabled = false }) => {
+  const [senderName, setSenderName] = useState(initialData?.senderName || defaultSenderName);
+  const [senderPhone, setSenderPhone] = useState(initialData?.senderPhone || defaultSenderPhone);
+  const [senderCity, setSenderCity] = useState(initialData?.senderCity || 'TP. Hồ Chí Minh');
+  const [senderWard, setSenderWard] = useState(initialData?.senderWard || 'Phường 10 (Quận Gò Vấp)');
+  const [senderAddress, setSenderAddress] = useState(initialData?.senderAddress || '');
 
-  const [receiverName, setReceiverName] = useState('');
-  const [receiverPhone, setReceiverPhone] = useState('');
-  const [receiverCity, setReceiverCity] = useState('Hà Nội');
-  const [receiverWard, setReceiverWard] = useState('Phường Tràng Tiền (Quận Hoàn Kiếm)');
-  const [receiverAddress, setReceiverAddress] = useState('');
+  const [receiverName, setReceiverName] = useState(initialData?.receiverName || '');
+  const [receiverPhone, setReceiverPhone] = useState(initialData?.receiverPhone || '');
+  const [receiverCity, setReceiverCity] = useState(initialData?.receiverCity || 'Hà Nội');
+  const [receiverWard, setReceiverWard] = useState(initialData?.receiverWard || 'Phường Tràng Tiền (Quận Hoàn Kiếm)');
+  const [receiverAddress, setReceiverAddress] = useState(initialData?.receiverAddress || '');
 
-  const [itemName, setItemName] = useState('');
-  const [weightKg, setWeightKg] = useState('1');
-  const [lengthCm, setLengthCm] = useState('10');
-  const [widthCm, setWidthCm] = useState('10');
-  const [heightCm, setHeightCm] = useState('10');
-  const [codAmount, setCodAmount] = useState('0');
-  const [notes, setNotes] = useState('');
-  const [payer, setPayer] = useState<'SENDER' | 'RECEIVER'>('RECEIVER');
+  const [itemName, setItemName] = useState(initialData?.itemName || '');
+  const [weightKg, setWeightKg] = useState(initialData?.weightKg !== undefined ? String(initialData.weightKg) : '1');
+  const [lengthCm, setLengthCm] = useState(initialData?.lengthCm !== undefined ? String(initialData.lengthCm) : '10');
+  const [widthCm, setWidthCm] = useState(initialData?.widthCm !== undefined ? String(initialData.widthCm) : '10');
+  const [heightCm, setHeightCm] = useState(initialData?.heightCm !== undefined ? String(initialData.heightCm) : '10');
+  const [codAmount, setCodAmount] = useState(initialData?.codAmount !== undefined ? String(initialData.codAmount) : '0');
+  const [notes, setNotes] = useState(initialData?.notes || '');
+  const [payer, setPayer] = useState<'SENDER' | 'RECEIVER'>(initialData?.payer === 'SENDER' ? 'SENDER' : 'RECEIVER');
   const [errorMsg, setErrorMsg] = useState('');
   const [submitted, setSubmitted] = useState(false);
 
@@ -630,6 +632,14 @@ const OrderCreationForm: React.FC<{
           63 Tỉnh Thành
         </span>
       </div>
+
+      {/* AI Pre-fill Banner */}
+      {Boolean(initialData?.itemName || initialData?.receiverName || initialData?.receiverPhone || (initialData?.codAmount && initialData.codAmount > 0)) && (
+        <div className="flex items-center gap-2 px-3 py-2 bg-gradient-to-r from-blue-50/90 to-indigo-50/90 border border-blue-200/80 rounded-xl text-blue-900 text-[11px] font-medium">
+          <Sparkles className="h-3.5 w-3.5 text-blue-600 shrink-0" />
+          <span>AI đã tự động điền thông tin từ tin nhắn của bạn. Vui lòng kiểm tra lại trước khi gửi.</span>
+        </div>
+      )}
 
       {/* Thông tin người gửi & Địa chỉ lấy hàng */}
       <div className="space-y-1.5">
@@ -956,8 +966,8 @@ const ClaimTicketFormCard: React.FC<{
   defaultCustomerName = '',
   defaultCustomerPhone = '',
   suggestedCategory = 'DAMAGE_COMPLAINT',
-  assignedHubCode = 'HUB_TAN_BINH',
-  assignedHubName = 'Hub Tân Bình (TP.HCM)',
+  assignedHubCode = 'HUB_DELIVERY',
+  assignedHubName = 'Bưu cục phát tiếp nhận',
   defaultDescription = '',
   onSubmit,
   onCancel,
@@ -1683,6 +1693,7 @@ export const FloatingAiChatWidget: React.FC = () => {
         shipmentCards: responseData.shipmentCards,
         actionChips: responseData.actionChips,
         orderFormRequested: responseData.orderFormRequested,
+        orderFormData: responseData.orderFormData,
         orderConfirmation: responseData.orderConfirmation,
         claimFormRequested: responseData.claimFormRequested,
         claimFormData: responseData.claimFormData,
@@ -1959,6 +1970,7 @@ export const FloatingAiChatWidget: React.FC = () => {
                         <OrderCreationForm
                           defaultSenderName={userDisplayName || ''}
                           defaultSenderPhone={phone || ''}
+                          initialData={msg.orderFormData}
                           onSubmit={(formData) => {
                             handleSendMessage(
                               `Tạo đơn hàng từ ${formData.senderCity} đi ${formData.receiverCity}: ${formData.itemName}`,
@@ -2049,8 +2061,8 @@ export const FloatingAiChatWidget: React.FC = () => {
                           defaultCustomerName={userDisplayName || msg.claimFormData?.customerName || ''}
                           defaultCustomerPhone={phone || msg.claimFormData?.customerPhone || ''}
                           suggestedCategory={msg.claimFormData?.category || 'DAMAGE_COMPLAINT'}
-                          assignedHubCode={msg.claimFormData?.assignedHubCode || 'HUB_TAN_BINH'}
-                          assignedHubName={msg.claimFormData?.assignedHubName || 'Hub Tân Bình (TP.HCM)'}
+                          assignedHubCode={msg.claimFormData?.assignedHubCode || 'HUB_DELIVERY'}
+                          assignedHubName={msg.claimFormData?.assignedHubName || 'Bưu cục phát tiếp nhận'}
                           defaultDescription={msg.claimFormData?.defaultDescription || ''}
                           onSubmit={(claimData) => {
                             handleSendMessage(
