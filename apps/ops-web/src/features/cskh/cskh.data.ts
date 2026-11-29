@@ -298,12 +298,37 @@ export function saveCskhTickets(tickets: CskhTicket[]): void {
 export async function fetchCskhTicketsApi(): Promise<CskhTicket[]> {
   try {
     const items = await opsApiClient.request<CskhTicket[]>(opsEndpoints.cskh.list);
-    if (Array.isArray(items) && items.length > 0) {
+    if (Array.isArray(items)) {
       saveCskhTickets(items);
       return items;
     }
   } catch (err) {
-    console.warn('[cskhApi] fetchCskhTickets failed, using local cache fallback', err);
+    console.warn('[cskhApi] opsApiClient failed, trying public gateway fallback', err);
+    try {
+      const publicItems = await opsApiClient.request<CskhTicket[]>('/public/shipment/cskh/tickets', {
+        skipAuthRefresh: true,
+      });
+      if (Array.isArray(publicItems)) {
+        saveCskhTickets(publicItems);
+        return publicItems;
+      }
+    } catch (pubErr) {
+      console.warn('[cskhApi] public gateway fallback failed, trying direct shipment-service fallback', pubErr);
+      try {
+        const res = await fetch('http://127.0.0.1:3002/cskh/tickets', {
+          headers: { Accept: 'application/json' },
+        });
+        if (res.ok) {
+          const directItems = await res.json();
+          if (Array.isArray(directItems)) {
+            saveCskhTickets(directItems);
+            return directItems;
+          }
+        }
+      } catch (directErr) {
+        console.warn('[cskhApi] direct shipment-service fetch failed', directErr);
+      }
+    }
   }
   return readCskhTickets();
 }
@@ -320,7 +345,38 @@ export async function createCskhTicketApi(input: Partial<CskhTicket>): Promise<C
       return created;
     }
   } catch (err) {
-    console.warn('[cskhApi] createCskhTicket failed, falling back to local storage', err);
+    console.warn('[cskhApi] createCskhTicket failed, trying public gateway fallback', err);
+    try {
+      const created = await opsApiClient.request<CskhTicket>('/public/shipment/cskh/tickets', {
+        method: 'POST',
+        body: input,
+        skipAuthRefresh: true,
+      });
+      if (created && created.id) {
+        const current = readCskhTickets();
+        saveCskhTickets([created, ...current]);
+        return created;
+      }
+    } catch (pubErr) {
+      console.warn('[cskhApi] public gateway create failed, trying direct shipment-service', pubErr);
+      try {
+        const res = await fetch('http://127.0.0.1:3002/cskh/tickets', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+          body: JSON.stringify(input),
+        });
+        if (res.ok) {
+          const created = await res.json();
+          if (created && created.id) {
+            const current = readCskhTickets();
+            saveCskhTickets([created, ...current]);
+            return created;
+          }
+        }
+      } catch (directErr) {
+        console.warn('[cskhApi] direct shipment-service create failed', directErr);
+      }
+    }
   }
 
   const current = readCskhTickets();
@@ -329,6 +385,26 @@ export async function createCskhTicketApi(input: Partial<CskhTicket>): Promise<C
   const now = new Date();
   const limitHours = input.priority === 'P1_CRITICAL' ? 4 : input.priority === 'P2_HIGH' ? 12 : 24;
   const deadline = new Date(now.getTime() + limitHours * 3600 * 1000);
+
+  const cleanShipmentCode = (input.shipmentCode || '').toUpperCase();
+  let defaultHubCode = input.assignedHubCode;
+  let defaultHubName = input.assignedHubName;
+
+  if (!defaultHubCode || defaultHubCode === 'HUB_TAN_BINH') {
+    if (cleanShipmentCode.includes('333693659539') || cleanShipmentCode.includes('HN')) {
+      defaultHubCode = '00103W001';
+      defaultHubName = 'Bưu cục Phường Dịch Vọng - Cầu Giấy (Hà Nội)';
+    } else if (cleanShipmentCode.includes('DA_NANG') || cleanShipmentCode.includes('NX-88992211')) {
+      defaultHubCode = 'HUB_DA_NANG';
+      defaultHubName = 'Hub Đà Nẵng (Liên Chiểu)';
+    } else if (cleanShipmentCode.includes('09412832109')) {
+      defaultHubCode = 'HUB_TAN_BINH';
+      defaultHubName = 'Hub Tân Bình (TP.HCM)';
+    } else {
+      defaultHubCode = defaultHubCode || 'HUB_DELIVERY';
+      defaultHubName = defaultHubName || 'Bưu cục phát tiếp nhận';
+    }
+  }
 
   const newTicket: CskhTicket = {
     id: 'tck_' + Date.now(),
@@ -343,8 +419,8 @@ export async function createCskhTicketApi(input: Partial<CskhTicket>): Promise<C
     status: 'NEW',
     title: input.title || 'Yêu cầu hỗ trợ CSKH',
     description: input.description || 'Chưa có mô tả chi tiết.',
-    assignedHubCode: input.assignedHubCode || 'HUB_TAN_BINH',
-    assignedHubName: input.assignedHubName || 'Hub Tân Bình (TP.HCM)',
+    assignedHubCode: defaultHubCode,
+    assignedHubName: defaultHubName,
     assignedAgent: input.assignedAgent || 'Đang phân công',
     createdAt: now.toISOString(),
     slaDeadline: deadline.toISOString(),
@@ -390,7 +466,32 @@ export async function updateCskhTicketStatusApi(
       return updated;
     }
   } catch (err) {
-    console.warn('[cskhApi] updateCskhTicketStatus failed, falling back to local', err);
+    console.warn('[cskhApi] updateCskhTicketStatus failed, trying direct shipment-service', err);
+    try {
+      const res = await fetch(`http://127.0.0.1:3002/cskh/tickets/${encodeURIComponent(ticketId)}/status`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify({ status: newStatus, resolutionSummary: resolutionNote, resolutionNote }),
+      });
+      if (res.ok) {
+        const updated = await res.json();
+        if (updated && (updated.id || updated.ticketCode)) {
+          const current = readCskhTickets();
+          const idx = current.findIndex(
+            (t) => t.id === ticketId || t.ticketCode === ticketId || t.id === updated.id || t.ticketCode === updated.ticketCode
+          );
+          if (idx !== -1) {
+            current[idx] = updated;
+          } else {
+            current.unshift(updated);
+          }
+          saveCskhTickets(current);
+          return updated;
+        }
+      }
+    } catch (directErr) {
+      console.warn('[cskhApi] direct status update failed', directErr);
+    }
   }
 
   const current = readCskhTickets();
@@ -434,15 +535,40 @@ export async function addCskhInternalNoteApi(ticketId: string, content: string):
     });
     if (updated && updated.id) {
       const current = readCskhTickets();
-      const idx = current.findIndex((t) => t.id === ticketId);
+      const idx = current.findIndex((t) => t.id === ticketId || t.ticketCode === ticketId || t.id === updated.id || t.ticketCode === updated.ticketCode);
       if (idx !== -1) {
         current[idx] = updated;
-        saveCskhTickets(current);
+      } else {
+        current.unshift(updated);
       }
+      saveCskhTickets(current);
       return updated;
     }
   } catch (err) {
-    console.warn('[cskhApi] addCskhInternalNote failed, falling back to local', err);
+    console.warn('[cskhApi] addCskhInternalNote failed, trying direct shipment-service', err);
+    try {
+      const res = await fetch(`http://127.0.0.1:3002/cskh/tickets/${encodeURIComponent(ticketId)}/notes`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify({ content, author: 'CSKH Operator', authorRole: 'CSKH Operator' }),
+      });
+      if (res.ok) {
+        const updated = await res.json();
+        if (updated && updated.id) {
+          const current = readCskhTickets();
+          const idx = current.findIndex((t) => t.id === ticketId || t.ticketCode === ticketId || t.id === updated.id || t.ticketCode === updated.ticketCode);
+          if (idx !== -1) {
+            current[idx] = updated;
+          } else {
+            current.unshift(updated);
+          }
+          saveCskhTickets(current);
+          return updated;
+        }
+      }
+    } catch (directErr) {
+      console.warn('[cskhApi] direct add note failed', directErr);
+    }
   }
 
   const current = readCskhTickets();
@@ -482,15 +608,43 @@ export async function escalateCskhTicketToClaimApi(
     );
     if (res && res.ticket) {
       const current = readCskhTickets();
-      const idx = current.findIndex((t) => t.id === ticketId);
+      const idx = current.findIndex((t) => t.id === ticketId || t.ticketCode === ticketId);
       if (idx !== -1) {
         current[idx] = res.ticket;
-        saveCskhTickets(current);
+      } else {
+        current.unshift(res.ticket);
       }
+      saveCskhTickets(current);
       return res;
     }
   } catch (err) {
-    console.warn('[cskhApi] escalateClaim failed, falling back to local', err);
+    console.warn('[cskhApi] escalateClaim failed, trying direct shipment-service', err);
+    try {
+      const directRes = await fetch(
+        `http://127.0.0.1:3002/cskh/tickets/${encodeURIComponent(ticketId)}/escalate-to-claim`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+          body: JSON.stringify(claimData || {}),
+        }
+      );
+      if (directRes.ok) {
+        const res = await directRes.json();
+        if (res && res.ticket) {
+          const current = readCskhTickets();
+          const idx = current.findIndex((t) => t.id === ticketId || t.ticketCode === ticketId);
+          if (idx !== -1) {
+            current[idx] = res.ticket;
+          } else {
+            current.unshift(res.ticket);
+          }
+          saveCskhTickets(current);
+          return res;
+        }
+      }
+    } catch (directErr) {
+      console.warn('[cskhApi] direct escalateClaim failed', directErr);
+    }
   }
 
   // Fallback

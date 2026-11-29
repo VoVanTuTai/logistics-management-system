@@ -158,20 +158,16 @@ function isClientSessionExpired(): boolean {
 }
 
 export async function getValidAccessToken(
-  currentAccessToken: string | null | undefined,
+  currentAccessToken?: string | null,
 ): Promise<string | null> {
-  if (!currentAccessToken) {
-    return null;
-  }
-
   const session = getStoredAuthSession();
   if (!session) {
-    return currentAccessToken;
+    return currentAccessToken || null;
   }
 
   assertOpsSession(session);
 
-  if (session.tokens.accessToken !== currentAccessToken) {
+  if (currentAccessToken && session.tokens.accessToken !== currentAccessToken) {
     return session.tokens.accessToken;
   }
 

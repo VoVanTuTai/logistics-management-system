@@ -1,6 +1,7 @@
 import type { RequestOptions } from './types';
 import { ApiClientError } from './errors';
 import {
+  getStoredAuthSession,
   getValidAccessToken,
   refreshAuthSession,
 } from '../../features/auth/auth.session';
@@ -53,14 +54,20 @@ export class OpsApiClient {
   private async prepareAuthOptions(
     options: RequestOptions,
   ): Promise<RequestOptions> {
-    if (!options.accessToken || options.skipAuthRefresh) {
+    if (options.skipAuthRefresh) {
       return options;
     }
 
-    const accessToken = await getValidAccessToken(options.accessToken);
+    const tokenToUse =
+      options.accessToken ?? getStoredAuthSession()?.tokens.accessToken ?? null;
+    if (!tokenToUse) {
+      return options;
+    }
+
+    const accessToken = await getValidAccessToken(tokenToUse);
     return {
       ...options,
-      accessToken,
+      accessToken: accessToken ?? undefined,
     };
   }
 
