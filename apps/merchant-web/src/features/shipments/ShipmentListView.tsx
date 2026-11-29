@@ -2,6 +2,7 @@ import React from 'react';
 import type { PickupRequest, ShipmentResponse, ShipmentRow } from '../../types';
 import { formatCurrency, formatDate, normalizeCode } from '../../api';
 import { SHIPMENT_PAGE_SIZE } from '../../utils/session.utils';
+import { exportShipmentsToExcel } from '../../utils/excelExporter';
 
 export interface ShipmentListViewProps {
   visibleRows: ShipmentRow[];
@@ -514,6 +515,38 @@ export function ShipmentListView({
                   (selectedCodes.length > 0
                     ? `Sao chép ${selectedCodes.length} mã đã chọn`
                     : `Sao chép ${filteredRows.length} mã đơn`)}
+              </span>
+            </button>
+            <button
+              type="button"
+              className="btn btn--subtle"
+              style={{
+                fontSize: '12px',
+                padding: '6px 12px',
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '6px',
+                borderColor: '#10b981',
+                color: '#059669',
+                fontWeight: 600,
+              }}
+              title="Xuất danh sách vận đơn ra file Excel / CSV (hỗ trợ tiếng Việt UTF-8 chuẩn)"
+              onClick={() => {
+                const rowsToExport = selectedRows.length > 0 ? selectedRows : filteredRows;
+                const title =
+                  selectedCodes.length > 0
+                    ? `Danh sách ${selectedCodes.length} đơn đã chọn`
+                    : 'Danh sách vận đơn Shop';
+                exportShipmentsToExcel(rowsToExport, title);
+              }}
+            >
+              <span className="material-symbols-outlined" style={{ fontSize: '16px' }}>
+                download
+              </span>
+              <span>
+                {selectedCodes.length > 0
+                  ? `Xuất Excel (${selectedCodes.length} đơn)`
+                  : `Xuất Excel (${filteredRows.length})`}
               </span>
             </button>
             <div className="shipment-table-card__meta muted">
