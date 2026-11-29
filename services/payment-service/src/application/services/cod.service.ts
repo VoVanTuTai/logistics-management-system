@@ -1069,11 +1069,11 @@ export class CodService {
 
   getCompanyBankInfo(): CompanyBankInfo {
     return {
-      bankName: process.env.COMPANY_BANK_NAME ?? 'Vietcombank',
-      accountNumber: process.env.COMPANY_BANK_ACCOUNT_NUMBER ?? '1234567890',
+      bankName: process.env.COMPANY_BANK_NAME ?? 'MBBank',
+      accountNumber: process.env.COMPANY_BANK_ACCOUNT_NUMBER ?? '0869500573',
       accountName:
-        process.env.COMPANY_BANK_ACCOUNT_NAME ?? 'CONG TY TNHH NEXUS EXPRESS',
-      bin: process.env.COMPANY_BANK_BIN ?? '970436',
+        process.env.COMPANY_BANK_ACCOUNT_NAME ?? 'VO VAN TU TAI',
+      bin: process.env.COMPANY_BANK_BIN ?? '970422',
     };
   }
 
