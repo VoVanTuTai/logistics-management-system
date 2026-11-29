@@ -292,9 +292,147 @@ export class CskhService {
     return this.mapTicketAttachments(found);
   }
 
+  private resolveDeliveringHub(
+    shipment: any,
+    requestedHubCode?: string,
+    requestedHubName?: string,
+  ): { hubCode: string; hubName: string } {
+    // 1. If shipment exists in database, examine its metadata and routing
+    if (shipment?.metadata) {
+      const meta = typeof shipment.metadata === 'object' ? (shipment.metadata as Record<string, any>) : {};
+      const routing = (meta.routing || {}) as Record<string, any>;
+      const receiver = (meta.receiver || {}) as Record<string, any>;
+
+      const destCode =
+        meta.destinationHubCode ||
+        meta.receiverHubCode ||
+        routing.destinationHubCode ||
+        receiver.hubCode;
+
+      const destName =
+        meta.destinationHubName ||
+        meta.receiverHubName ||
+        routing.destinationHubName ||
+        receiver.resolvedHubName;
+
+      if (destCode || destName) {
+        return {
+          hubCode: String(destCode || 'HUB_DELIVERY').toUpperCase(),
+          hubName: String(destName || (destCode ? `Bưu cục ${destCode}` : 'Bưu cục phát phụ trách')),
+        };
+      }
+
+      // If receiver address is in metadata, resolve by address
+      const dist = receiver.district || '';
+      const prov = receiver.province || receiver.city || '';
+      const addr = receiver.address || receiver.detail || '';
+      const byAddr = this.matchHubFromAddressText(`${dist} ${prov} ${addr}`);
+      if (byAddr) return byAddr;
+    }
+
+    // 2. If client passed a specific non-default hub
+    if (requestedHubCode && requestedHubCode !== 'HUB_TAN_BINH') {
+      return {
+        hubCode: requestedHubCode,
+        hubName: requestedHubName || requestedHubCode,
+      };
+    }
+    if (requestedHubName && !requestedHubName.includes('Tân Bình')) {
+      return {
+        hubCode: requestedHubCode || 'HUB_DELIVERY',
+        hubName: requestedHubName,
+      };
+    }
+
+    // 3. Fallback matching from known demo shipments or code patterns
+    const cleanCode = (shipment?.code || '').trim().toUpperCase();
+    if (cleanCode === '333693659539') {
+      return { hubCode: '00103W001', hubName: 'Bưu cục Phường Dịch Vọng - Cầu Giấy' };
+    }
+    if (cleanCode === 'NX-88992211') {
+      return { hubCode: 'HUB_DA_NANG', hubName: 'Hub Đà Nẵng (Liên Chiểu)' };
+    }
+    if (cleanCode === 'NX-55667788') {
+      return { hubCode: 'HUB_LONG_BIEN', hubName: 'Hub Long Biên (Hà Nội)' };
+    }
+    if (cleanCode === 'NX-99112233') {
+      return { hubCode: 'HUB_HCM_001', hubName: 'Hub HCM 01 (Bình Thạnh)' };
+    }
+    if (cleanCode === '09412832109') {
+      return { hubCode: 'HUB_TAN_BINH', hubName: 'Hub Tân Bình (TP.HCM)' };
+    }
+
+    // 4. Default to generic delivery hub, NOT Tân Bình
+    return {
+      hubCode: requestedHubCode && requestedHubCode !== 'HUB_TAN_BINH' ? requestedHubCode : 'HUB_DELIVERY',
+      hubName: requestedHubName && !requestedHubName.includes('Tân Bình') ? requestedHubName : 'Bưu cục phát tiếp nhận',
+    };
+  }
+
+  private matchHubFromAddressText(rawText: string): { hubCode: string; hubName: string } | null {
+    if (!rawText.trim()) return null;
+    const text = rawText
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase();
+
+    if (text.includes('tan binh')) {
+      return { hubCode: 'HUB_TAN_BINH', hubName: 'Hub Tân Bình (TP.HCM)' };
+    }
+    if (text.includes('binh thanh')) {
+      return { hubCode: 'HUB_HCM_001', hubName: 'Hub HCM 01 (Bình Thạnh)' };
+    }
+    if (text.includes('go vap')) {
+      return { hubCode: '07914W001', hubName: 'Bưu cục Phường An Nhơn - Gò Vấp' };
+    }
+    if (text.includes('quan 12')) {
+      return { hubCode: '07912W001', hubName: 'Bưu cục Phường An Phú Đông - Quận 12' };
+    }
+    if (text.includes('cau giay')) {
+      return { hubCode: '00103W001', hubName: 'Bưu cục Phường Dịch Vọng - Cầu Giấy' };
+    }
+    if (text.includes('long bien')) {
+      return { hubCode: 'HUB_LONG_BIEN', hubName: 'Hub Long Biên (Hà Nội)' };
+    }
+    if (text.includes('ba dinh')) {
+      return { hubCode: '00102W001', hubName: 'Bưu cục Phường Kim Mã - Ba Đình' };
+    }
+    if (text.includes('dong da')) {
+      return { hubCode: '00104W001', hubName: 'Bưu cục Phường Trung Liệt - Đống Đa' };
+    }
+    if (text.includes('ha noi') || text.includes('hanoi')) {
+      return { hubCode: '001001B001', hubName: 'Bưu cục Hà Nội' };
+    }
+    if (text.includes('hai chau')) {
+      return { hubCode: '04801W001', hubName: 'Bưu cục Phường Thạch Thang - Hải Châu' };
+    }
+    if (text.includes('lien chieu') || text.includes('da nang') || text.includes('danang')) {
+      return { hubCode: '002048B001', hubName: 'Bưu cục Đà Nẵng' };
+    }
+    if (text.includes('can tho') || text.includes('ninh kieu')) {
+      return { hubCode: 'HUB_CAN_THO', hubName: 'Hub Cần Thơ (Ninh Kiều)' };
+    }
+    if (text.includes('ho chi minh') || text.includes('hcm') || text.includes('sai gon')) {
+      return { hubCode: '003079B001', hubName: 'Bưu cục Hồ Chí Minh' };
+    }
+    return null;
+  }
+
   async create(input: CreateCskhTicketInput): Promise<CskhTicket> {
     const count = await this.prisma.cskhTicket.count();
     const ticketCode = `TCK-202609-${String(count + 1).padStart(3, '0')}`;
+
+    // Lookup existing shipment first to extract real delivery hub
+    const existingShipment = await this.prisma.shipment.findUnique({
+      where: { code: input.shipmentCode },
+    });
+
+    const { hubCode: assignedHubCode, hubName: assignedHubName } =
+      this.resolveDeliveringHub(
+        existingShipment || { code: input.shipmentCode },
+        input.assignedHubCode,
+        input.assignedHubName,
+      );
 
     // Ensure shipment exists
     await this.prisma.shipment.upsert({
@@ -346,8 +484,8 @@ export class CskhService {
         status: 'NEW',
         title: input.title,
         description: input.description,
-        assignedHubCode: input.assignedHubCode || 'HUB_TAN_BINH',
-        assignedHubName: input.assignedHubName || 'Hub Tân Bình (TP.HCM)',
+        assignedHubCode,
+        assignedHubName,
         assignedAgent: input.assignedAgent,
         slaLimitHours: limitHours,
         slaDeadline: deadline,
@@ -429,12 +567,29 @@ export class CskhService {
     const incidentType = ticket.category === 'DAMAGE_COMPLAINT' ? 'DAMAGED' : 'LOST_IN_TRANSIT';
 
     // 2. Automatically create CompensationClaim in PostgreSQL
+    const shipment = await this.prisma.shipment.findUnique({
+      where: { code: ticket.shipmentCode },
+    });
+    const meta = (shipment?.metadata || {}) as Record<string, any>;
+    const routing = (meta.routing || {}) as Record<string, any>;
+    const originHubCode =
+      meta.originHubCode ||
+      meta.senderHubCode ||
+      routing.originHubCode ||
+      '003079B001';
+    const destinationHubCode =
+      ticket.assignedHubCode ||
+      meta.destinationHubCode ||
+      meta.receiverHubCode ||
+      routing.destinationHubCode ||
+      '001001B001';
+
     const claim = await this.claimsService.create({
       shipmentCode: ticket.shipmentCode,
       customerName: ticket.customerName,
       customerPhone: ticket.customerPhone,
-      originHubCode: ticket.assignedHubCode || 'HUB-HCM-001',
-      destinationHubCode: ticket.assignedHubCode || 'HUB-HN-001',
+      originHubCode,
+      destinationHubCode,
       incidentType,
       declaredValue: claimInput.declaredValue ?? 1000000,
       codAmount: claimInput.codAmount ?? 0,
