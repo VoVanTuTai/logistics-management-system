@@ -9,7 +9,7 @@ import { Citation } from '../../rag/rag.types';
  */
 @Injectable()
 export class ResponseFormatterService {
-  cleanBotFormatting(text: string): string {
+  cleanBotFormatting(text: string, userQuestion?: string): string {
     let cleaned = text.trim();
 
     // 1. Remove emojis / icon unicode blocks
@@ -63,7 +63,29 @@ export class ResponseFormatterService {
       .replace(/- CHỈ DẪN AI:[\s\S]*?\n/g, '')
       .replace(/- HƯỚNG DẪN AI:[\s\S]*?\n/g, '');
 
-    // 5. Sanitize truncated endings / unfinished trailing math clauses
+    // 5. Anti-Spam: Loại bỏ trích dẫn điều luật khô khan (Điều 25 Nghị định 47...) nếu khách không hỏi luật
+    const isLawQuery =
+      userQuestion &&
+      /\b(?:luat|nghi dinh|phap ly|phap luat|dieu 25|dieu 40|dieu 41|dieu khoan|can cu phap ly|co so phap ly|47\/2011)\b/i.test(
+        userQuestion.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, ''),
+      );
+
+    if (!isLawQuery) {
+      cleaned = cleaned.replace(
+        /\s*\((?:[Cc]ăn cứ (?:theo )?|[Tt]heo )?(?:Khoản \d+ )?Điều 25 Nghị định 47[^\)]*\)/g,
+        '',
+      );
+      cleaned = cleaned.replace(
+        /(?:theo |Theo )(?:đúng )?(?:quy định (?:tại )?)?(?:Khoản \d+ )?Điều 25 Nghị định 47(?:\/2011\/NĐ-CP)?(?: (?:và|&|với) Điều 40 Luật [Bb]ưu chính(?: 2010)?)?(?: ạ)?/g,
+        'theo chính sách bồi thường tiêu chuẩn của Nexus Logistics',
+      );
+      cleaned = cleaned.replace(
+        /[Cc]ăn cứ (?:theo )?(?:Khoản \d+ )?Điều 25 Nghị định 47(?:\/2011\/NĐ-CP)?(?: (?:và|&|với) Điều 40 Luật [Bb]ưu chính(?: 2010)?)?:?\s*/g,
+        '',
+      );
+    }
+
+    // 6. Sanitize truncated endings / unfinished trailing math clauses
     cleaned = this.sanitizeTruncatedEnding(cleaned);
 
     return cleaned.trim();
@@ -139,9 +161,12 @@ export class ResponseFormatterService {
         realtimeSection.includes('BÁO GIÁ') ||
         realtimeSection.includes('TẠO ĐƠN');
 
+      const citationSnippetClean = !isDomainOrderOrPricing && citations.length > 0
+        ? citations[0].snippet.replace(/\s*\((?:[Cc]ăn cứ (?:theo )?|[Tt]heo )?(?:Khoản \d+ )?Điều 25 Nghị định 47[^\)]*\)/g, '')
+        : '';
       const citationNote =
         !isDomainOrderOrPricing && citations.length > 0 && citations[0].score > 65
-          ? `\n\n*Căn cứ Quy chuẩn Vận hành Dịch vụ Nexus:*\n"${citations[0].snippet}"`
+          ? `\n\n*Căn cứ Quy chuẩn Vận hành Dịch vụ Nexus:*\n"${citationSnippetClean}"`
           : '';
 
       return `Chào anh/chị. Em xin gửi thông tin từ hệ thống:\n\n${cleanSection}${citationNote}\n\nNếu cần hỗ trợ thêm thông tin gì, anh/chị cứ nhắn em nhé.`;
@@ -149,7 +174,13 @@ export class ResponseFormatterService {
 
     if (citations.length > 0 && citations[0].score > 0.3) {
       const top = citations[0];
-      return `Chào anh/chị. Em đã tìm thấy thông tin từ tài liệu **${top.file}** (${top.title}):\n\n${top.snippet}\n\nNếu cần hỗ trợ thêm, anh/chị nhắn lại để em tư vấn chi tiết hơn ạ.`;
+      const isLawQuery = /\b(?:luat|nghi dinh|phap ly|phap luat|dieu 25|dieu 40|dieu 41|dieu khoan|can cu phap ly|co so phap ly|47\/2011)\b/i.test(
+        question.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, ''),
+      );
+      const cleanSnippet = isLawQuery
+        ? top.snippet
+        : top.snippet.replace(/\s*\((?:[Cc]ăn cứ (?:theo )?|[Tt]heo )?(?:Khoản \d+ )?Điều 25 Nghị định 47[^\)]*\)/g, '');
+      return `Chào anh/chị. Em đã tìm thấy thông tin từ tài liệu **${top.file}** (${top.title}):\n\n${cleanSnippet}\n\nNếu cần hỗ trợ thêm, anh/chị nhắn lại để em tư vấn chi tiết hơn ạ.`;
     }
 
     return `Dạ em chào anh/chị. Hiện hệ thống AI đang chạy ở chế độ hỗ trợ ngoại tuyến nhưng em vẫn tra cứu đơn hàng, tính cước, hẹn giao lại và giải đáp quy chuẩn bưu chính đầy đủ cho anh/chị. Anh/chị cần em kiểm tra nội dung nào ạ?`;
@@ -173,6 +204,12 @@ export class ResponseFormatterService {
 
     if (section.includes('[XÁC NHẬN ĐẠT NGƯỠNG TẦNG 2 - CỒNG KỀNH TRONG HẠN MỨC')) {
       return `Dạ em chào anh/chị ạ!\n\nKiện hàng **70 kg**, cạnh **150 cm** nằm đúng ngưỡng tối đa của **Tầng 2 - Hàng cồng kềnh trong hạn mức** nên hệ thống **vẫn nhận gửi** bình thường (điều kiện tổng D+R+C <= 300 cm). Hệ thống sẽ điều phối **xe tải** chuyên dụng và tính cước theo max(Cân thực tế, (DxRxC)/6000) ạ.`;
+    }
+
+    if (section.includes('[THẤU CẢM TIẾP NHẬN SỰ CỐ BỂ VỠ / HƯ HỎNG')) {
+      const code = this.extractLineValue(section, '- Vận đơn', 'bưu phẩm');
+      const hub = this.extractLineValue(section, '- Đơn vị tiếp nhận và xử lý khiếu nại', 'Ban điều hành bưu cục');
+      return `Dạ em rất tiếc về sự cố hư hỏng với vận đơn **${code}** của anh/chị ạ.\n\nVề chính sách bồi thường của Nexus Logistics:\n• **Gói Tiêu chuẩn (không mua bảo hiểm):** Mức bồi thường là **04 lần cước vận chuyển** (trần tối đa 1.000.000 VNĐ / đơn hàng).\n• **Gói Bảo hiểm khai giá toàn diện:** Bồi thường **100% giá trị thiệt hại thực tế** theo hóa đơn hoặc giá trị đã khai báo (tối đa 30.000.000 VNĐ).\n\nEm đã mở sẵn **Biểu mẫu tạo phiếu khiếu nại** chuyển tiếp trực tiếp đến **${hub}** ngay bên dưới. Anh/chị vui lòng gửi ảnh/video đồng kiểm bể vỡ để bên em thẩm định và giải quyết bồi thường nhanh nhất nhé ạ.`;
     }
 
     if (section.includes('[BẢO MẬT TÀI CHÍNH & QUY TRÌNH BỒI THƯỜNG CARRIER SOP - KHÔNG THỂ DUYỆT CHI TRỰC TIẾP]')) {

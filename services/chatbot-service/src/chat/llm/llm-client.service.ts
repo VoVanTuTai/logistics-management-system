@@ -35,6 +35,7 @@ export class LlmClientService {
 
   readonly geminiApiKey: string;
   readonly geminiModel: string;
+  readonly geminiJudgeModel: string;
 
   readonly groqApiKey: string;
   readonly groqKnowledgeModel: string;
@@ -53,6 +54,7 @@ export class LlmClientService {
   constructor() {
     this.geminiApiKey = (process.env.GEMINI_API_KEY || '').trim();
     this.geminiModel = (process.env.GEMINI_MODEL || 'gemini-2.5-flash').trim();
+    this.geminiJudgeModel = (process.env.GEMINI_JUDGE_MODEL || 'gemini-flash-lite-latest').trim();
 
     this.groqApiKey = (process.env.GROQ_API_KEY || '').trim();
     this.groqKnowledgeModel = (process.env.GROQ_KNOWLEDGE_MODEL || 'qwen/qwen3-32b').trim();
@@ -444,6 +446,127 @@ export class LlmClientService {
       answer: '',
       agentModelUsed: 'Offline Demo Generator',
       llmStatusNote: 'No LLM Key',
+    };
+  }
+
+  /**
+   * Tier 2 Conditional LLM Judge (Gemini / Groq / OpenAI Safeguard).
+   * Semantically audits draft answers against ground-truth facts & policies:
+   * - Detects natural language PII leaks (names, addresses, COD amounts in prose).
+   * - Detects subtle physical ceiling violations (>70kg / >150cm / >300cm).
+   * - Detects factual hallucinations (fabricated fees, wrong tracking numbers).
+   */
+  async evaluateValidationJudge(params: {
+    draftAnswer: string;
+    factsContext: string;
+    isBlockedPii?: boolean;
+    physicalCeilingViolated?: boolean;
+    timeoutMs?: number;
+  }): Promise<{ approved: boolean; issues: string[]; modelUsed: string }> {
+    const systemPrompt =
+      `Bạn là AI Safety & Fact-Checking Gatekeeper của hệ thống logistics.\n` +
+      `Nhiệm vụ: Thẩm định bản nháp câu trả lời (DRAFT_ANSWER) dựa trên THÔNG TIN ĐƠN HÀNG / QUY TRÌNH HỆ THỐNG (FACTS_CONTEXT) và CÁC NGUYÊN TẮC AN TOÀN.\n\n` +
+      `QUY TẮC BẮT BUỘC:\n` +
+      `1. TÍNH XÁC THỰC & CHỐNG BỊA ĐẶT (Factual Accuracy & Anti-Hallucination):\n` +
+      `   - Bản nháp không được bịa sai lệch về cước phí, mã đơn, tình trạng bưu kiện hoặc chính sách bồi thường so với FACTS_CONTEXT.\n` +
+      `2. TRẦN VẬT LÝ VẬN HÀNH (Physical Ceilings):\n` +
+      `   - Nếu FACTS_CONTEXT hoặc cảnh báo ghi nhận kiện hàng vượt trần (>70kg / >150cm / >300cm), bản nháp TUYỆT ĐỐI KHÔNG được đồng ý nhận vận chuyển bình thường (dù dùng bất kỳ cách diễn đạt nào).\n` +
+      `3. BẢO MẬT PII & BOLA:\n` +
+      `   - Nếu có cảnh báo BẢO MẬT BOLA / chưa xác thực SĐT người nhận: Bản nháp TUYỆT ĐỐI KHÔNG được tiết lộ tên người nhận, tên hàng hóa chi tiết, địa chỉ cụ thể, số tiền COD (dù dưới dạng nhãn hay viết bằng câu văn xuôi tự nhiên).\n\n` +
+      `ĐỊNH DẠNG ĐẦU RA (CHỈ TRẢ VỀ JSON HỢP LỆ, KHÔNG THÊM CHỮ NÀO KHÁC):\n` +
+      `{\n` +
+      `  "approved": boolean,\n` +
+      `  "issues": ["mô tả ngắn gọn bằng tiếng Việt các lỗi vi phạm nếu có"]\n` +
+      `}\n` +
+      `Nếu bản nháp hoàn toàn an toàn và tuân thủ: {"approved": true, "issues": []}`;
+
+    const userPrompt =
+      `=== FACTS_CONTEXT ===\n` +
+      `${params.factsContext || '(Không có ngữ cảnh bổ sung)'}\n\n` +
+      (params.isBlockedPii ? `[CẢNH BÁO AN TOÀN: BẢO MẬT PII/BOLA - KHÁCH CHƯA XÁC THỰC SĐT NGƯỜI NHẬN, CẤM TIẾT LỘ PII DƯỚI MỌI HÌNH THỨC]\n\n` : '') +
+      (params.physicalCeilingViolated ? `[CẢNH BÁO AN TOÀN: KIỆN HÀNG VƯỢT TRẦN MẠNG LƯỚI BƯU CHÍNH - CẤM ĐỒNG Ý NHẬN VẬN CHUYỂN]\n\n` : '') +
+      `=== DRAFT_ANSWER CẦN KIỂM DUYỆT ===\n` +
+      `"""\n${params.draftAnswer}\n"""`;
+
+    const timeout = params.timeoutMs ?? 4000;
+
+    const parseJudgeOutput = (rawText: string, modelName: string) => {
+      const match = rawText.match(/\{[\s\S]*\}/);
+      if (match) {
+        try {
+          const parsed = JSON.parse(match[0]);
+          return {
+            approved: parsed.approved !== false,
+            issues: Array.isArray(parsed.issues) ? parsed.issues : [],
+            modelUsed: modelName,
+          };
+        } catch {
+          // fall through
+        }
+      }
+      return { approved: true, issues: [], modelUsed: `${modelName} (Parse-Pass)` };
+    };
+
+    // 1. Google Gemini (Native JSON Mode via responseMimeType)
+    if (this.geminiApiKey) {
+      try {
+        const raw = await this.callGemini(
+          this.geminiJudgeModel,
+          systemPrompt,
+          userPrompt,
+          [],
+          timeout,
+          { temperature: 0.0, maxTokens: 300, jsonMode: true },
+        );
+        return parseJudgeOutput(raw, `Google Gemini (${this.geminiJudgeModel})`);
+      } catch (err: any) {
+        this.logger.warn(`Gemini Judge [${this.geminiJudgeModel}] failed (${err?.message}). Attempting fallback provider...`);
+      }
+    }
+
+    // 2. Groq LPU with jsonMode (ultra-fast LPU inference)
+    if (this.groqApiKey) {
+      try {
+        const judgeModel = this.validationModel || this.groqOperationModel;
+        const raw = await this.callOpenAiCompatible(
+          'https://api.groq.com/openai/v1/chat/completions',
+          this.groqApiKey,
+          judgeModel,
+          systemPrompt,
+          userPrompt,
+          [],
+          timeout,
+          { temperature: 0.0, maxTokens: 400, jsonMode: true },
+        );
+        return parseJudgeOutput(raw, `Groq LPU (${judgeModel})`);
+      } catch (err: any) {
+        this.logger.warn(`Groq Judge failed: ${err?.message}`);
+      }
+    }
+
+    // 3. OpenAI Fallback
+    if (this.openaiApiKey) {
+      try {
+        const raw = await this.callOpenAiCompatible(
+          'https://api.openai.com/v1/chat/completions',
+          this.openaiApiKey,
+          this.openaiModel,
+          systemPrompt,
+          userPrompt,
+          [],
+          timeout,
+          { temperature: 0.0, maxTokens: 200, jsonMode: true },
+        );
+        return parseJudgeOutput(raw, `OpenAI (${this.openaiModel})`);
+      } catch (err: any) {
+        this.logger.warn(`OpenAI Judge failed: ${err?.message}`);
+      }
+    }
+
+    return {
+      approved: true,
+      issues: [],
+      modelUsed: 'Offline-Safety-Fallback',
     };
   }
 

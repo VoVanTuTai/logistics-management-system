@@ -191,13 +191,14 @@ const ROUTER_TOOLS: LlmToolDefinition[] = [
     type: 'function',
     function: {
       name: 'track_claim',
-      description: 'Tra cứu hồ sơ khiếu nại/bồi thường (CLM-...) hoặc báo cáo kiện hàng thực tế bị hư hỏng/móp méo/bể vỡ/thất lạc.',
+      description:
+        'Tra cứu hồ sơ khiếu nại đã có (CLM-...) hoặc khi khách báo cáo kiện hàng thực tế của chính họ bị vỡ/hư hỏng để MỞ PHIẾU KHIẾU NẠI MỚI. TUYỆT ĐỐI KHÔNG dùng khi khách chỉ hỏi về quy trình, thủ tục, thời gian giải quyết khiếu nại ("bao giờ xong", "mất bao lâu", "khiếu nại giải quyết thế nào" -> dùng answer_policy_rag) hoặc câu nói xã giao, cảm ơn ("cảm ơn", "ok" -> dùng greeting).',
       parameters: {
         type: 'object',
         properties: {
-          claimCode: { type: 'string' },
-          trackingCode: { type: 'string' },
-          isDamageReport: { type: 'boolean', description: 'true nếu khách đang phản ánh đơn hàng của chính họ bị vỡ/hư hỏng/mất hàng' },
+          claimCode: { type: 'string', description: 'Mã phiếu khiếu nại (CLM-...)' },
+          trackingCode: { type: 'string', description: 'Mã vận đơn bị hư hỏng/thất lạc' },
+          isDamageReport: { type: 'boolean', description: 'true nếu khách yêu cầu mở phiếu khiếu nại sự cố' },
         },
       },
     },
@@ -206,7 +207,8 @@ const ROUTER_TOOLS: LlmToolDefinition[] = [
     type: 'function',
     function: {
       name: 'create_order_flow',
-      description: 'Khách muốn tạo đơn / gửi hàng mới, hỏi về cách tạo đơn, hoặc hủy biểu mẫu đang tạo đơn.',
+      description:
+        'CHỈ DÙNG khi người dùng THỰC SỰ MUỐN MỞ HOẶC THAO TÁC TRÊN FORM TẠO ĐƠN HÀNG (VD: "Tôi muốn tạo đơn", "Mở form đặt đơn", "Tạo đơn ngay", "Lên đơn giao hàng", "Hủy tạo đơn"). TUYỆT ĐỐI KHÔNG DÙNG khi khách chỉ nói câu xã giao, cảm ơn, xác nhận ("ok", "ok em", "cảm ơn", "ừ", "vâng", "mình ở Hà Nội nhé" -> dùng greeting), khách hỏi cước giá ("bao nhiêu tiền" -> dùng calculate_pricing), khách hỏi thời gian vận chuyển ("mất bao lâu" -> dùng answer_policy_rag), hỏi đóng gói, hỏi tra cứu đơn.',
       parameters: {
         type: 'object',
         properties: {
@@ -258,7 +260,8 @@ const ROUTER_TOOLS: LlmToolDefinition[] = [
     type: 'function',
     function: {
       name: 'greeting',
-      description: 'Câu chào hỏi xã giao đơn thuần ("xin chào", "hello", "em ơi") không kèm yêu cầu nghiệp vụ khác.',
+      description:
+        'Câu chào hỏi xã giao, cảm ơn, xác nhận hoặc kết thúc hội thoại ngắn gọn (VD: "xin chào", "hello", "em ơi", "cảm ơn em", "cảm ơn bạn", "thanks", "ok em", "ok bạn", "dạ vâng", "được rồi", "tôi hiểu rồi", "mình ở Hà Nội nhé", "vâng em") không kèm yêu cầu mở form hoặc tính năng mới.',
       parameters: { type: 'object', properties: {} },
     },
   },
@@ -275,7 +278,7 @@ const ROUTER_TOOLS: LlmToolDefinition[] = [
     function: {
       name: 'answer_policy_rag',
       description:
-        'Mọi câu hỏi về chính sách chung, SOP đóng gói, phân loại 5 nhóm mặt hàng, quy định COD, bảo hiểm, bồi thường Luật Bưu chính Điều 25 / NĐ47, cước nấc cơ sở chung, hạ tầng giao thông, câu hỏi tham khảo cách tra cứu đơn hàng.',
+        'Mọi câu hỏi về chính sách chung, SOP đóng gói, phân loại 5 nhóm mặt hàng, quy định COD, chính sách bảo hiểm và hạn mức bồi thường hàng hư hỏng/mất mát, cước nấc cơ sở chung, hạ tầng giao thông, câu hỏi tham khảo cách tra cứu đơn hàng.',
       parameters: {
         type: 'object',
         properties: {
@@ -404,9 +407,15 @@ export class IntentRouterService {
         `1. Nếu khách hỏi nối tiếp thông số đơn đang nói ("nó nặng bao nhiêu", "của ai", "khi nào giao", "đến đâu rồi") và đã có selectedCode -> gọi follow_up_shipment.\n` +
         `2. Nếu khách hỏi giả định hoặc chính sách nối tiếp gắn với đơn hàng ("thế nếu vỡ thì sao?", "lỡ bom hàng mất phí không?", "bồi thường thế nào?") -> gọi answer_policy_rag (hệ thống sẽ tự viết lại câu hỏi kèm ngữ cảnh đơn).\n` +
         `3. Nếu trước đó bot vừa yêu cầu SĐT người nhận cho đơn selectedCode và giờ khách gửi SĐT -> gọi track_shipment với trackingCode=selectedCode và receiverPhone.\n` +
-        `4. Nếu khách hỏi chính sách chung (COD có mất phí không, Luật Bưu chính Điều 25, cách tra cứu đơn hàng cho khách vãng lai...) -> gọi answer_policy_rag.\n` +
+        `4. Nếu khách hỏi chính sách chung (COD có mất phí không, chính sách bồi thường hàng vỡ, cách tra cứu đơn hàng cho khách vãng lai...) -> gọi answer_policy_rag.\n` +
         `5. Nếu khách viết sai chính tả, nói lóng, đảo ngữ ("ship giùm tui 3 kí từ sg ra huế nhiu xèng") -> bóc tham số vào calculate_pricing; nếu đang pendingIntent=PRICING thì gộp thêm thông tin mới.\n` +
-        `6. Nếu khách yêu cầu hủy đơn lần đầu chưa xác nhận rõ -> confirmed=false.`;
+        `6. Nếu khách yêu cầu hủy đơn lần đầu chưa xác nhận rõ -> confirmed=false.\n` +
+        `7. ĐẶC BIỆT LƯU Ý VỀ create_order_flow: CHỈ gọi create_order_flow khi khách THỰC SỰ MUỐN MỞ FORM ĐẶT ĐƠN HÀNG MỚI (VD: "tạo đơn ngay", "tôi muốn tạo đơn", "mở form", "lên đơn giúp tôi").\n` +
+        `- NẾU KHÁCH HỎI GIÁ/CƯỚC ("bao nhiêu tiền", "hết bao nhiêu", "tính cước", "cước gửi", "giá ship") -> BẮT BUỘC gọi calculate_pricing, KHÔNG được gọi create_order_flow!\n` +
+        `- NẾU KHÁCH HỎI CHÍNH SÁCH/HƯỚNG DẪN/THỜI GIAN ("làm sao để tạo đơn", "quy định", "hàng cồng kềnh có nhận không", "giao mất mấy ngày") -> BẮT BUỘC gọi answer_policy_rag!\n` +
+        `- NẾU KHÁCH TRA CỨU ĐƠN / SỬA ĐƠN / KHIẾU NẠI -> KHÔNG được gọi create_order_flow!\n` +
+        `8. ĐẶC BIỆT VỀ CÂU NÓI XÃ GIAO / CẢM ƠN / XÁC NHẬN ("cảm ơn", "cảm ơn em", "ok em", "ok bạn", "dạ vâng", "được rồi", "tôi hiểu rồi", "mình biết rồi"): BẮT BUỘC gọi greeting. TUYỆT ĐỐI KHÔNG gọi create_order_flow hay track_claim dù trong ngữ cảnh phiên có pendingIntent hay selectedCode!\n` +
+        `9. ĐẶC BIỆT VỀ KHIẾU NẠI / BỒI THƯỜNG: CHỈ gọi track_claim khi khách yêu cầu mở phiếu khiếu nại mới cho đơn hàng cụ thể hoặc tra cứu mã CLM-... Nếu khách chỉ hỏi về thời gian giải quyết ("bao giờ xong", "mất bao lâu", "thời hạn bồi thường"), hỏi quy trình hoặc chính sách đền bù -> BẮT BUỘC gọi answer_policy_rag, KHÔNG được gọi track_claim!`;
 
       const decision = await this.llmClient.callToolRouter(
         routerSystemPrompt,
@@ -466,7 +475,12 @@ export class IntentRouterService {
       return wrap('OUT_OF_DOMAIN');
     }
 
-    if (/^(?:xin chao|chao|chao em|chao shop|hi|hello|hey|alo|good morning|good afternoon|chao ad|chao buu cuc)(?:\s+.*)?$/i.test(nq) && nq.length <= 45) {
+    if (
+      /^(?:xin chao|chao|chao em|chao shop|hi|hello|hey|alo|good morning|good afternoon|chao ad|chao buu cuc|cam on|cam on em|cam on ban|cam on shop|thanks|thank you|ok|ok em|ok ban|ok shop|da vang|vang em|duoc roi|toi hieu roi|uh|um|da|vang|tuyet voi|da cam on)(?:\s+.*)?$/i.test(
+        nq,
+      ) &&
+      nq.length <= 60
+    ) {
       return wrap('GREETING');
     }
 
@@ -528,6 +542,12 @@ export class IntentRouterService {
         nq,
       )
     ) {
+      const isTimelineOrProcedure =
+        /\b(?:bao gio|bao lau|khi nao|mat bao lau|thoi gian|quy trinh|thu tuc|nhu the nao|bao nhieu ngay|bao lau xong|sau khi|thi sao)\b/i.test(nq);
+      if (isTimelineOrProcedure && !nq.includes('mo form') && !nq.includes('lap phieu') && !nq.includes('tao phieu')) {
+        return wrap('KNOWLEDGE_RAG');
+      }
+
       const isPolicyOrHypothetical =
         /\b(?:chinh sach|quy dinh|quy trinh|ty le boi thuong|bao nhieu|nhu the nao|neu|the neu|thi sao)\b/i.test(nq) &&
         !claimCode &&
@@ -543,11 +563,11 @@ export class IntentRouterService {
       return wrap('KNOWLEDGE_RAG');
     }
 
-    if (/\b(?:tao don|dat don|gui hang moi|gui don moi|huy tao don|khong tao don nua)\b/i.test(nq)) {
-      const cancelForm = nq.includes('huy tao don') || nq.includes('khong tao don') || nq.includes('thoi khong gui');
-      const openForm = nq === 'tao don' || nq === 'tao don ngay' || nq === 'toi muon tao don' || nq === 'toi muon tao don hang' || nq === 'toi muon gui hang moi' || nq.includes('mo bieu mau');
-      return wrap('CREATE_ORDER', { stepAction: cancelForm ? 'CANCEL_FORM' : openForm ? 'OPEN_FORM' : 'INQUIRY' });
-    }
+    // Disambiguation flags
+    const isPricingQuery =
+      /\b(?:bao nhieu|nhieu tien|gia|cuoc|phi|tinh cuoc|bao gia|gia cuoc|ton bao nhieu|mat bao nhieu|het bao nhieu|phi ship|phi van chuyen|bao xeng|nhiu xeng|nhiu tien|uoc tinh|du toan)\b/i.test(nq);
+    const isPolicyOrHowToQuery =
+      /\b(?:chinh sach|quy dinh|luat|boi thuong|den bu|co duoc|nhu the nao|the nao|sao khong|tai sao|huong dan|cach|lam sao|co nhan|nhan khong|quy trinh|dieu 25|luat buu chinh)\b/i.test(nq);
 
     if (/\b(?:phi hoan|cuoc hoan|chuyen hoàn|chuyen hoan|hoan ve|hoan hang|tra ve nguoi gui|giao 3 lan that bai)\b/i.test(nq) && (nq.includes('phi') || nq.includes('cuoc') || nq.includes('bao nhieu') || nq.includes('tinh'))) {
       return wrap('RETURN_FEE', { trackingCode: trackingCode || session.selectedCode });
@@ -580,10 +600,12 @@ export class IntentRouterService {
       return wrap('LIST_USER_SHIPMENTS');
     }
 
+    // PRICING CHECK: Must evaluate BEFORE create order so pricing questions are never intercepted by create order
     const hasPricingKeywords =
+      isPricingQuery ||
       /\b(?:cuoc|phi van chuyen|phi ship|cuoc phi|du toan|uoc tinh|tinh phi|tinh cuoc|bao gia|gia cuoc)\b/i.test(nq) ||
       (/\b(?:kg|kilogram|gram|g|x)\b/i.test(nq) && /\b(?:ha noi|hcm|sai gon|da nang|tu|den|di)\b/i.test(nq));
-    const isSopPolicyQuestion = /\b(?:chinh sach|quy dinh|luat buu chinh|dieu 25|ty le boi thuong|co mat phi|mien phi|gia co so|nac co so)\b/i.test(nq);
+    const isSopPolicyQuestion = isPolicyOrHowToQuery && !isPricingQuery;
 
     const hasPriorPricing = session.pendingIntent === 'PRICING' || Boolean(session.lastPricingParams);
     const isPricingFollowUp =
@@ -593,6 +615,35 @@ export class IntentRouterService {
 
     if ((hasPricingKeywords && !isSopPolicyQuestion) || isPricingFollowUp) {
       return wrap('CALCULATE_PRICING', this.extractPricingParamsFallback(q, nq, session));
+    }
+
+    // CANCEL ORDER CREATION FORM
+    const cancelForm =
+      nq.includes('huy tao don') ||
+      nq.includes('khong tao don') ||
+      nq.includes('thoi khong gui') ||
+      nq.includes('dong bieu mau') ||
+      nq.includes('dong form') ||
+      nq.includes('huy form');
+    if (cancelForm) {
+      return wrap('CREATE_ORDER', { stepAction: 'CANCEL_FORM' });
+    }
+
+    // STRICT CREATE ORDER: Only when user explicitly intends to create / book order, NOT asking questions
+    const isExplicitCreateOrder =
+      /\b(?:tao don|dat don|gui hang moi|gui don moi|len don|ship don|mo form|mo bieu mau|tao don ngay|toi muon tao don|toi muon dat don|muon gui hang|can gui hang|muon ship|can ship|dat giao hang)\b/i.test(nq) &&
+      !/\b(?:bao nhieu|nhieu tien|gia|cuoc|phi|mat bao lau|bao lau|khi nao|quy dinh|chinh sach|huong dan|lam sao|ok|cam on)\b/i.test(nq);
+
+    if (isExplicitCreateOrder && !isPricingQuery && !isPolicyOrHowToQuery) {
+      const openForm =
+        nq === 'tao don' ||
+        nq === 'tao don ngay' ||
+        nq === 'toi muon tao don' ||
+        nq === 'toi muon tao don hang' ||
+        nq === 'toi muon gui hang moi' ||
+        nq.includes('mo bieu mau') ||
+        nq.includes('mo form');
+      return wrap('CREATE_ORDER', { stepAction: openForm ? 'OPEN_FORM' : 'INQUIRY' });
     }
 
     return wrap('KNOWLEDGE_RAG');
