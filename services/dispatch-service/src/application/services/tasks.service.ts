@@ -53,12 +53,16 @@ const DESTINATION_VISIBLE_STATUSES = new Set<string>([
 ]);
 
 const HUB_ALIASES: Record<string, string[]> = {
-  '001001B001': ['HN-001'],
-  'HN-001': ['001001B001'],
-  '002048B001': ['DN-001'],
-  'DN-001': ['002048B001'],
-  '003079B001': ['HCM-001'],
-  'HCM-001': ['003079B001'],
+  '001001B001': ['HN-001', 'HUB-HN-001'],
+  'HN-001': ['001001B001', 'HUB-HN-001'],
+  'HUB-HN-001': ['001001B001', 'HN-001'],
+  '002048B001': ['DN-001', 'HUB-DN-001'],
+  'DN-001': ['002048B001', 'HUB-DN-001'],
+  'HUB-DN-001': ['002048B001', 'DN-001'],
+  '003079B001': ['HCM-001', 'HUB-HCM-001', 'HUB_HCM'],
+  'HCM-001': ['003079B001', 'HUB-HCM-001', 'HUB_HCM'],
+  'HUB-HCM-001': ['003079B001', 'HCM-001', 'HUB_HCM'],
+  'HUB_HCM': ['003079B001', 'HCM-001', 'HUB-HCM-001'],
   '001P001': ['HAN'],
   'HAN': ['001P001'],
   '002P001': ['DAN'],
@@ -110,10 +114,14 @@ const KNOWN_HUB_COURIERS: Record<string, string[]> = {
   // Provincial Hubs
   '001001B001': ['30000007'],
   'HN-001': ['30000007'],
+  'HUB-HN-001': ['30000007'],
   '002048B001': ['30000048'],
   'DN-001': ['30000048'],
+  'HUB-DN-001': ['30000048'],
   '003079B001': ['30000079'],
   'HCM-001': ['30000079'],
+  'HUB-HCM-001': ['30000079'],
+  'HUB_HCM': ['30000079'],
   // Regional Linehaul Hubs
   '001P001': ['30000001'],
   'HAN': ['30000001'],
@@ -476,11 +484,16 @@ export class TasksService {
       normalizeString(payload.ndrCase?.shipmentCode) ||
       null;
 
+    const ndrCase = payload.ndrCase ?? null;
+    const note = normalizeString(ndrCase?.note);
+
     if (shipmentCode) {
-      await this.cancelActiveDeliveryTasks(shipmentCode);
+      await this.cancelActiveDeliveryTasks(
+        shipmentCode,
+        note ? `[SỰ CỐ GIAO HÀNG / HẸN LẠI] ${note}` : undefined,
+      );
     }
 
-    const ndrCase = payload.ndrCase ?? null;
     if (
       ndrCase &&
       normalizeString(ndrCase.status) === 'RESCHEDULED' &&
@@ -496,7 +509,23 @@ export class TasksService {
     shipment_code?: string | null;
     ndrCase?: Record<string, unknown> | null;
   }): Promise<Task | null> {
+    const shipmentCode =
+      payload.shipment_code?.trim().toUpperCase() ||
+      normalizeString(payload.ndrCase?.shipmentCode) ||
+      null;
+
     const ndrCase = payload.ndrCase ?? null;
+    const note =
+      normalizeString(ndrCase?.note) ??
+      `Khách hẹn giao lại: ${ndrCase?.rescheduleAt || 'qua Chatbot AI'}. Bưu tá mang hàng về bưu cục cuối ca.`;
+
+    if (shipmentCode) {
+      await this.cancelActiveDeliveryTasks(
+        shipmentCode,
+        `[KHÁCH HẸN GIAO LẠI] ${note}`,
+      );
+    }
+
     if (!ndrCase || !this.isNdrRescheduleDue(ndrCase.rescheduleAt)) {
       return null;
     }
@@ -643,6 +672,7 @@ export class TasksService {
 
   private async cancelActiveDeliveryTasks(
     shipmentCode: string,
+    note?: string | null,
   ): Promise<Task | null> {
     const activeDeliveryTasks = await this.taskRepository.list({
       shipmentCode,
@@ -657,6 +687,7 @@ export class TasksService {
       ) {
         const updated = await this.taskRepository.updateStatus(deliveryTask.id, {
           status: 'CANCELLED',
+          ...(note !== undefined ? { note } : {}),
         });
         this.tasksRealtimeGateway.publishTaskChanged('status_updated', updated);
         lastCancelled = updated;
@@ -1213,7 +1244,13 @@ export class TasksService {
       let wardMatchFound = false;
       if (ward) {
         const targetWardKey = normalizeWardKey(ward);
-        const candidateHubCodes = [targetHub, ...(HUB_ALIASES[targetHub] || [])];
+        const candidateHubCodes = [
+          targetHub,
+          ...(HUB_ALIASES[targetHub] || []),
+          ...Object.entries(PARENT_PROVINCIAL_HUBS)
+            .filter(([_, parent]) => parent === targetHub || (HUB_ALIASES[targetHub] || []).includes(parent))
+            .map(([child]) => child),
+        ];
         const wardMatch = activeList.find(
           (item: any) =>
             item?.isActive &&
@@ -1380,7 +1417,13 @@ export class TasksService {
     if (pickupLatitude !== null && pickupLongitude !== null && activeList.length > 0) {
       try {
         // 1A. Ưu tiên kiểm tra các tuyến thuộc targetHub trước
-        const candidateHubCodes = [targetHub, ...(HUB_ALIASES[targetHub] || [])];
+        const candidateHubCodes = [
+          targetHub,
+          ...(HUB_ALIASES[targetHub] || []),
+          ...Object.entries(PARENT_PROVINCIAL_HUBS)
+            .filter(([_, parent]) => parent === targetHub || (HUB_ALIASES[targetHub] || []).includes(parent))
+            .map(([child]) => child),
+        ];
         const hubAssignments = targetHub
           ? prioritizeAssignments(
               activeList.filter(
@@ -1487,7 +1530,13 @@ export class TasksService {
       let wardMatchFound = false;
       if (ward) {
         const targetWardKey = normalizeWardKey(ward);
-        const candidateHubCodes = [targetHub, ...(HUB_ALIASES[targetHub] || [])];
+        const candidateHubCodes = [
+          targetHub,
+          ...(HUB_ALIASES[targetHub] || []),
+          ...Object.entries(PARENT_PROVINCIAL_HUBS)
+            .filter(([_, parent]) => parent === targetHub || (HUB_ALIASES[targetHub] || []).includes(parent))
+            .map(([child]) => child),
+        ];
         const wardMatch = activeList.find(
           (item: any) =>
             item?.isActive &&
