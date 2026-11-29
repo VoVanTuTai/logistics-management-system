@@ -257,11 +257,15 @@ export class TaskPrismaRepository extends TaskRepository {
   async updateStatus(id: string, input: UpdateTaskStatusInput): Promise<Task> {
     const resolvedStatus =
       resolvePrismaTaskStatus(input.status) ?? ('COMPLETED' as PrismaTaskStatus);
+    const updateData: Prisma.TaskUpdateInput = {
+      status: resolvedStatus,
+    };
+    if (input.note !== undefined) {
+      updateData.note = input.note;
+    }
     const record = await this.prisma.task.update({
       where: { id },
-      data: {
-        status: resolvedStatus,
-      },
+      data: updateData,
       include: {
         assignments: {
           orderBy: {

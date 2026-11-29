@@ -37,6 +37,7 @@ import { MerchantFinanceView } from './features/finance/MerchantFinanceView';
 import { BankProfileModal } from './features/finance/BankProfileModal';
 import { SettlementBatchDetailModal } from './features/finance/SettlementBatchDetailModal';
 import { TopupVietQRModal } from './features/finance/TopupVietQRModal';
+import { exportBatchToExcel, exportAllLedgerToExcel } from './utils/excelExporter';
 import {
   asNumber,
   asRecord,
@@ -344,9 +345,9 @@ function MerchantApp(): React.JSX.Element {
       // ignore
     }
     return {
-      bankName: 'Techcombank',
-      accountNumber: '19036788992011',
-      accountHolder: 'NEXUS MERCHANT PARTNER',
+      bankName: 'MBBank',
+      accountNumber: '0869500573',
+      accountHolder: 'VO VAN TU TAI',
       branch: 'Hội sở chính / CN Sài Gòn',
       payoutSchedule: 'MWF',
       autoPayout: true,
@@ -1457,101 +1458,12 @@ function MerchantApp(): React.JSX.Element {
 
   // Export Settlement Batch to CSV (BOM UTF-8 standard for Excel)
   const exportBatchToCsv = (batch: SettlementBatch) => {
-    const items = shipmentRows.filter((r) => batch.shipmentCodes.includes(r.shipment.code));
-    const headers = [
-      'Mã vận đơn',
-      'Ngày tạo đơn',
-      'Người nhận',
-      'Số điện thoại',
-      'Địa chỉ giao',
-      'Tiền COD thu hộ (VNĐ)',
-      'Cước vận chuyển (VNĐ)',
-      'Thực nhận (VNĐ)',
-      'Trạng thái đơn',
-    ];
-
-    const rows = items.map((r) => [
-      r.shipment.code,
-      formatDate(r.shipment.createdAt),
-      `"${r.receiverName.replace(/"/g, '""')}"`,
-      r.receiverPhone,
-      `"${r.receiverAddress.replace(/"/g, '""')}"`,
-      r.codAmount,
-      r.feeEstimate,
-      r.codAmount - r.feeEstimate,
-      resolveShipmentStatusLabel(r.shipment),
-    ]);
-
-    const csvContent =
-      '\uFEFF' +
-      [
-        `BẢNG KÊ ĐỐI SOÁT CHI TIẾT - PHIÊN ${batch.code}`,
-        `Kỳ đối soát: ${batch.cycleName}`,
-        `Ngày chi trả: ${batch.payoutDate}`,
-        `Tổng tiền COD: ${batch.codTotal} VNĐ`,
-        `Tổng cước cấn trừ: ${batch.feeTotal} VNĐ`,
-        `Thực nhận: ${batch.netPayout} VNĐ`,
-        `Tài khoản thụ hưởng: ${batch.bankInfo}`,
-        '',
-        headers.join(','),
-        ...rows.map((row) => row.join(',')),
-      ].join('\r\n');
-
-    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.setAttribute('download', `Bang_ke_doi_soat_${batch.code}.csv`);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    URL.revokeObjectURL(url);
+    exportBatchToExcel(batch, shipmentRows, merchantBankProfile);
   };
 
-  // Export Full Ledger to CSV
+  // Export Full Ledger to CSV (Standard Accounting General Ledger)
   const exportAllLedgerCsv = () => {
-    const headers = [
-      'Thời gian',
-      'Mã giao dịch',
-      'Loại giao dịch',
-      'Nội dung',
-      'Mã vận đơn',
-      'Biến động (VNĐ)',
-      'Số dư sau GD (VNĐ)',
-      'Ghi chú',
-    ];
-
-    const rows = financialLedger.map((e) => [
-      formatDate(e.occurredAt),
-      e.id,
-      e.type,
-      `"${e.title.replace(/"/g, '""')}"`,
-      e.shipmentCode || '-',
-      e.amount,
-      e.balanceAfter,
-      `"${(e.note || '').replace(/"/g, '""')}"`,
-    ]);
-
-    const csvContent =
-      '\uFEFF' +
-      [
-        `SỔ CÁI BIẾN ĐỘNG TÀI CHÍNH NEXUS LOGISTICS - ${merchantBankProfile.accountHolder}`,
-        `Thời gian xuất: ${new Date().toLocaleString('vi-VN')}`,
-        `Số dư hiện tại: ${insights.netBalance} VNĐ`,
-        '',
-        headers.join(','),
-        ...rows.map((row) => row.join(',')),
-      ].join('\r\n');
-
-    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.setAttribute('download', `So_cai_tai_chinh_Nexus_${new Date().toISOString().slice(0, 10)}.csv`);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    URL.revokeObjectURL(url);
+    exportAllLedgerToExcel(financialLedger, merchantBankProfile, insights.netBalance);
   };
 
   // Save Bank Profile
@@ -2728,8 +2640,8 @@ function MerchantApp(): React.JSX.Element {
       claimRequestedAmount: Number(claimRequestedAmount) || 0,
       damageDescription: claimDamageDesc.trim(),
       packageDescription: claimPackageDesc.trim() || targetShipment?.itemType || 'Bưu kiện thương mại điện tử',
-      originHubCode: targetShipment?.senderHubCode || 'HUB_TAN_BINH',
-      destinationHubCode: targetShipment?.receiverHubCode || 'HUB_TAN_BINH',
+      originHubCode: targetShipment?.senderHubCode || '003079B001',
+      destinationHubCode: targetShipment?.receiverHubCode || '001001B001',
       reportedBy: session.user.username,
       declaredValue: targetShipment?.declaredValue || 0,
       codAmount: targetShipment?.codAmount || 0,

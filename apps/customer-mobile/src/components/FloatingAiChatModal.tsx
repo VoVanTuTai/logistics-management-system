@@ -54,6 +54,7 @@ interface ChatMessage {
   shipmentCards?: ShipmentCard[];
   actionChips?: ActionChip[];
   orderFormRequested?: boolean;
+  orderFormData?: any;
   orderConfirmation?: any;
   claimFormRequested?: boolean;
   claimFormData?: any;
@@ -345,30 +346,31 @@ export interface OrderFormDataMobile {
 const OrderCreationFormMobile: React.FC<{
   defaultSenderName?: string;
   defaultSenderPhone?: string;
+  initialData?: Partial<OrderFormDataMobile>;
   onSubmit: (data: OrderFormDataMobile) => void;
   onCancel: () => void;
   disabled?: boolean;
-}> = ({ defaultSenderName = '', defaultSenderPhone = '', onSubmit, onCancel, disabled = false }) => {
-  const [senderName, setSenderName] = useState(defaultSenderName);
-  const [senderPhone, setSenderPhone] = useState(defaultSenderPhone);
-  const [senderCity, setSenderCity] = useState('TP. Hồ Chí Minh');
-  const [senderWard, setSenderWard] = useState('Phường An Nhơn (Quận Gò Vấp)');
-  const [senderAddress, setSenderAddress] = useState('');
+}> = ({ defaultSenderName = '', defaultSenderPhone = '', initialData, onSubmit, onCancel, disabled = false }) => {
+  const [senderName, setSenderName] = useState(initialData?.senderName || defaultSenderName);
+  const [senderPhone, setSenderPhone] = useState(initialData?.senderPhone || defaultSenderPhone);
+  const [senderCity, setSenderCity] = useState(initialData?.senderCity || 'TP. Hồ Chí Minh');
+  const [senderWard, setSenderWard] = useState(initialData?.senderWard || 'Phường An Nhơn (Quận Gò Vấp)');
+  const [senderAddress, setSenderAddress] = useState(initialData?.senderAddress || '');
 
-  const [receiverName, setReceiverName] = useState('');
-  const [receiverPhone, setReceiverPhone] = useState('');
-  const [receiverCity, setReceiverCity] = useState('Hà Nội');
-  const [receiverWard, setReceiverWard] = useState('Phường Tràng Tiền (Quận Hoàn Kiếm)');
-  const [receiverAddress, setReceiverAddress] = useState('');
+  const [receiverName, setReceiverName] = useState(initialData?.receiverName || '');
+  const [receiverPhone, setReceiverPhone] = useState(initialData?.receiverPhone || '');
+  const [receiverCity, setReceiverCity] = useState(initialData?.receiverCity || 'Hà Nội');
+  const [receiverWard, setReceiverWard] = useState(initialData?.receiverWard || 'Phường Tràng Tiền (Quận Hoàn Kiếm)');
+  const [receiverAddress, setReceiverAddress] = useState(initialData?.receiverAddress || '');
 
-  const [itemName, setItemName] = useState('');
-  const [weightKg, setWeightKg] = useState('1');
-  const [lengthCm, setLengthCm] = useState('10');
-  const [widthCm, setWidthCm] = useState('10');
-  const [heightCm, setHeightCm] = useState('10');
-  const [codAmount, setCodAmount] = useState('0');
-  const [notes, setNotes] = useState('');
-  const [payer, setPayer] = useState<'SENDER' | 'RECEIVER'>('RECEIVER');
+  const [itemName, setItemName] = useState(initialData?.itemName || '');
+  const [weightKg, setWeightKg] = useState(initialData?.weightKg !== undefined ? String(initialData.weightKg) : '1');
+  const [lengthCm, setLengthCm] = useState(initialData?.lengthCm !== undefined ? String(initialData.lengthCm) : '10');
+  const [widthCm, setWidthCm] = useState(initialData?.widthCm !== undefined ? String(initialData.widthCm) : '10');
+  const [heightCm, setHeightCm] = useState(initialData?.heightCm !== undefined ? String(initialData.heightCm) : '10');
+  const [codAmount, setCodAmount] = useState(initialData?.codAmount !== undefined ? String(initialData.codAmount) : '0');
+  const [notes, setNotes] = useState(initialData?.notes || '');
+  const [payer, setPayer] = useState<'SENDER' | 'RECEIVER'>(initialData?.payer === 'SENDER' ? 'SENDER' : 'RECEIVER');
 
   // Tính toán thể tích IATA và trần vận hành Carrier
   const numWeight = Math.max(0.1, parseFloat(weightKg) || 1);
@@ -691,6 +693,16 @@ const OrderCreationFormMobile: React.FC<{
           <Text style={formStyles.stdBadgeText}>Chuẩn Carrier</Text>
         </View>
       </View>
+
+      {/* AI Pre-fill Banner */}
+      {Boolean(initialData?.itemName || initialData?.receiverName || initialData?.receiverPhone || (initialData?.codAmount && initialData.codAmount > 0)) && (
+        <View style={{ flexDirection: 'row', alignItems: 'center', backgroundColor: '#EFF6FF', borderWidth: 1, borderColor: '#BFDBFE', paddingHorizontal: 10, paddingVertical: 8, borderRadius: 8, marginTop: 4, marginBottom: 8, gap: 6 }}>
+          <Ionicons name="sparkles" size={14} color="#2563EB" />
+          <Text style={{ fontSize: 11, color: '#1E40AF', flex: 1, fontWeight: '500' }}>
+            AI đã tự động điền sẵn thông tin từ tin nhắn của bạn. Vui lòng kiểm tra lại.
+          </Text>
+        </View>
+      )}
 
       {/* 1. NGƯỜI GỬI */}
       <Text style={formStyles.sectionTitle}>1. THÔNG TIN NGƯỜI GỬI (ĐỊA CHỈ LẤY HÀNG)</Text>
@@ -1690,6 +1702,7 @@ export function FloatingAiChatModal({ visible, onClose }: FloatingAiChatModalPro
           shipmentCards: answerData.shipmentCards,
           actionChips: answerData.actionChips,
           orderFormRequested: answerData.orderFormRequested,
+          orderFormData: answerData.orderFormData,
           orderConfirmation: answerData.orderConfirmation,
           claimFormRequested: answerData.claimFormRequested,
           claimFormData: answerData.claimFormData,
@@ -1723,7 +1736,7 @@ export function FloatingAiChatModal({ visible, onClose }: FloatingAiChatModalPro
           `Quy trình xử lý sự cố hàng hư hỏng / bể vỡ theo Quy chuẩn Vận hành Nexus Logistics:\n\n` +
           `1. Khi nhận hàng: Quý khách đồng kiểm với bưu tá, yêu cầu lập Biên bản bất thường tại chỗ (chụp ảnh 4 góc và quay video bưu phẩm nứt vỡ) và từ chối nhận hàng (không thanh toán bất kỳ chi phí nào).\n` +
           `2. Hạn mức bồi thường:\n` +
-          `• Gói Tiêu chuẩn: Bồi thường 04 lần cước vận chuyển (theo Điều 25 Nghị định 47 & Điều 40 Luật Bưu chính; trần tối đa 1.000.000 VNĐ/đơn theo Chính sách công ty).\n` +
+          `• Gói Tiêu chuẩn: Bồi thường 04 lần cước vận chuyển (trần tối đa 1.000.000 VNĐ/đơn theo Chính sách bồi thường tiêu chuẩn của công ty).\n` +
           `• Gói Bảo hiểm khai giá: Đền bù 100% giá trị tổn thất thực tế theo hóa đơn (trần tối đa 30.000.000 VNĐ/đơn theo Chính sách bảo hiểm công ty).\n` +
           `3. Thời hạn giải quyết (theo cam kết dịch vụ công ty): Thẩm định trong 24h - 48h, hoàn tất chi trả bồi thường trong 03 - 05 ngày làm việc.\n\n` +
           `Quý khách có thể xem chi tiết tại Chính sách & Quy định dịch vụ của chúng tôi.`;
@@ -1897,6 +1910,7 @@ export function FloatingAiChatModal({ visible, onClose }: FloatingAiChatModalPro
                       <OrderCreationFormMobile
                         defaultSenderName={currentUser?.displayName || currentUser?.username || ''}
                         defaultSenderPhone={currentUser?.phone || ''}
+                        initialData={msg.orderFormData}
                         onSubmit={(formData) => {
                           handleSendMessage(
                             `Tạo đơn hàng từ ${formData.senderCity} đi ${formData.receiverCity}: ${formData.itemName}`,

@@ -21,6 +21,7 @@ export interface TrackingResult {
   receiverDistrict?: string;
   receiverProvince?: string;
   destinationHubName?: string;
+  destinationHubCode?: string;
   originHubName?: string;
   courierName?: string;
   courierPhone?: string;
@@ -248,7 +249,19 @@ export class LogisticsToolsService {
       input.receiverCity,
     ].filter(Boolean).join(', ') || '25 Tràng Tiền, Phường Tràng Tiền, Quận Hoàn Kiếm, TP. Hà Nội';
 
-    const originHub = input.senderHubCode || (input.senderCity?.includes('Hà Nội') ? 'HUB-HN-001' : input.senderCity?.includes('Đà Nẵng') ? 'HUB-DN-001' : '07904W001');
+    const sAddrNorm = [input.senderAddress, input.senderWard, input.senderDistrict, input.senderCity].filter(Boolean).join(' ').toLowerCase();
+    let originHub = input.senderHubCode;
+    if (!originHub || originHub === 'HUB-HCM-001') {
+      if (sAddrNorm.includes('an phu dong') || sAddrNorm.includes('an phú đông') || (sAddrNorm.includes('12') && (sAddrNorm.includes('hồ chí minh') || sAddrNorm.includes('hcm')))) {
+        originHub = '07912W001';
+      } else if (input.senderCity?.includes('Hà Nội')) {
+        originHub = 'HUB-HN-001';
+      } else if (input.senderCity?.includes('Đà Nẵng')) {
+        originHub = 'HUB-DN-001';
+      } else {
+        originHub = input.senderHubCode || '07904W001';
+      }
+    }
     const destHub = input.receiverHubCode || (input.receiverCity?.includes('Hà Nội') ? 'HUB-HN-001' : input.receiverCity?.includes('Đà Nẵng') ? 'HUB-DN-001' : 'HUB-HCM-001');
 
     const creatorUserId = input.userId || input.senderPhone || 'retail_customer';
@@ -368,13 +381,41 @@ export class LogisticsToolsService {
       });
     } catch {}
 
+    const isTanBinhCongHoa =
+      (composedSenderAddress || '').includes('Cộng Hòa') ||
+      (composedSenderAddress || '').includes('Cong Hoa') ||
+      (composedSenderAddress || '').includes('Tân Bình') ||
+      (composedSenderAddress || '').includes('Tan Binh');
+
+    const isAnPhuDongQ12 =
+      originHub === '07912W001' ||
+      (composedSenderAddress || '').includes('An Phú Đông') ||
+      (composedSenderAddress || '').includes('An Phu Dong') ||
+      (composedSenderAddress || '').includes('Quận 12');
+
+    const courierName = isAnPhuDongQ12
+      ? 'Trần Hoàng Nam (Mã NV: 30002021)'
+      : isTanBinhCongHoa
+        ? 'Lê Văn Tuấn (Mã NV: 30002019)'
+        : 'Nguyễn Văn Tuấn';
+    const courierPhone = isAnPhuDongQ12
+      ? '0908 300 021'
+      : isTanBinhCongHoa
+        ? '0908 300 019'
+        : '0908 123 456';
+    const courierRoute = isAnPhuDongQ12
+      ? 'Tuyến Q12 A - Bắc Hà Huy Giáp (07912W001)'
+      : isTanBinhCongHoa
+        ? 'Tuyến Tân Bình A - Đông Cộng Hòa (07904W001)'
+        : `${originHub} (${input.senderHubName || 'Bưu cục lấy hàng'})`;
+
     return {
       trackingNumber: code,
       status: 'TASK_ASSIGNED',
       statusText: 'Đã phân công bưu tá lấy hàng',
-      courierName: 'Nguyễn Văn Tuấn',
-      courierPhone: '0908 123 456',
-      courierRoute: `${originHub} (${input.senderHubName || 'Bưu cục lấy hàng'})`,
+      courierName,
+      courierPhone,
+      courierRoute,
       pickupWindow: 'Trong vòng 30 - 60 phút tới (bưu tá sẽ gọi trước 15 phút)',
       totalFee: shippingFee,
       payer,
@@ -595,8 +636,30 @@ export class LogisticsToolsService {
         const senderWard = sender.ward;
         const senderDistrict = sender.district;
         const senderProvince = sender.province || sender.city;
-        const destinationHubName = receiver.resolvedHubName || meta.destinationHubName || (receiverDistrict ? `Bưu cục ${receiverDistrict}` : undefined);
-        const originHubName = sender.resolvedHubName || meta.originHubName || (senderDistrict ? `Bưu cục ${senderDistrict}` : undefined);
+        const destinationHubName =
+          receiver.resolvedHubName ||
+          meta.destinationHubName ||
+          meta.receiverHubName ||
+          (receiverDistrict ? `Bưu cục ${receiverDistrict}` : undefined) ||
+          (receiverProvince ? `Bưu cục ${receiverProvince}` : undefined);
+        const originHubName =
+          sender.resolvedHubName ||
+          meta.originHubName ||
+          meta.senderHubName ||
+          (senderDistrict ? `Bưu cục ${senderDistrict}` : undefined);
+
+        const destinationHubCode =
+          meta.destinationHubCode ||
+          meta.receiverHubCode ||
+          payload.routing?.destinationHubCode ||
+          meta.routing?.destinationHubCode ||
+          receiver.hubCode ||
+          (destinationHubName?.includes('Tân Bình') ? 'HUB_TAN_BINH' :
+           destinationHubName?.includes('Cầu Giấy') ? '00103W001' :
+           destinationHubName?.includes('Long Biên') ? 'HUB_LONG_BIEN' :
+           destinationHubName?.includes('Hà Nội') ? '001001B001' :
+           destinationHubName?.includes('Đà Nẵng') ? 'HUB_DA_NANG' :
+           destinationHubName?.includes('Bình Thạnh') ? 'HUB_HCM_001' : 'HUB_DELIVERY');
 
         const realItemName = pkg.itemName || pkg.itemType || meta.package?.itemName || meta.package?.itemType || 'Kiện hàng bưu gửi';
 
@@ -620,6 +683,7 @@ export class LogisticsToolsService {
           receiverDistrict,
           receiverProvince,
           destinationHubName,
+          destinationHubCode,
           originHubName,
           itemName: realItemName,
           weightKg: payload.weightKg || pkg.weightKg || meta.package?.weightKg || 0.5,
@@ -646,6 +710,8 @@ export class LogisticsToolsService {
         trackingNumber: '333693659539',
         status: 'IN_TRANSIT',
         statusText: 'Đang trung chuyển qua Hub Tân Bình',
+        destinationHubCode: '00103W001',
+        destinationHubName: 'Bưu cục Phường Dịch Vọng - Cầu Giấy (Hà Nội)',
         senderName: 'Shop Quần Áo Coolmate',
         senderPhone: '0901234567',
         senderCity: 'TP. Hồ Chí Minh',
@@ -676,6 +742,7 @@ export class LogisticsToolsService {
         trackingNumber: '09412832109',
         status: 'DELIVERED',
         statusText: 'Đã giao hàng (Ghi nhận biên bản đồng kiểm bể vỡ)',
+        destinationHubCode: 'HUB_TAN_BINH',
         destinationHubName: 'Hub Tân Bình (TP.HCM)',
         originHubName: 'Hub Bát Tràng (Hà Nội)',
         senderName: 'Gốm Sứ Mỹ Nghệ Bát Tràng',
@@ -750,6 +817,8 @@ export class LogisticsToolsService {
         trackingNumber: cleanTracking,
         status: 'IN_TRANSIT',
         statusText: 'Đang trung chuyển qua Hub Đà Nẵng',
+        destinationHubCode: '00103W001',
+        destinationHubName: 'Bưu cục Phường Dịch Vọng - Cầu Giấy (Hà Nội)',
         senderName: 'Shop Thời Trang Coolmate',
         senderPhone: demoSenderPhone,
         senderCity: 'TP. Hồ Chí Minh',
@@ -832,6 +901,7 @@ export class LogisticsToolsService {
         receiverCity: 'TP. Hồ Chí Minh',
         receiverDistrict: 'Quận 1',
         receiverWard: 'Phường Bến Nghé',
+        destinationHubCode: '003079B001',
         destinationHubName: 'Bưu cục phát Quận 1',
         itemName: 'Váy hoa voan mùa hè',
         codAmount: 350000,
@@ -1304,7 +1374,24 @@ export class LogisticsToolsService {
     images?: Array<{ fileName?: string; url?: string; fileSizeBytes?: number; type?: string }>;
   }) {
     const cleanShipmentCode = input.shipmentCode.trim().toUpperCase();
-    this.logger.log(`Tool createClaimTicket invoked for shipment: ${cleanShipmentCode}, Hub: ${input.assignedHubName}`);
+    let hubCode = input.assignedHubCode;
+    let hubName = input.assignedHubName;
+
+    // Hub nào giao -> Hub đó nhận: Nếu chưa có hub hoặc bị gắn mặc định Tân Bình, tự động tra cứu Bưu cục phát của đơn
+    if (!hubCode || !hubName || hubCode === 'HUB_TAN_BINH') {
+      try {
+        const shipment = await this.trackShipment(cleanShipmentCode, false);
+        if (shipment?.found) {
+          if (shipment.destinationHubCode) hubCode = shipment.destinationHubCode;
+          if (shipment.destinationHubName) hubName = shipment.destinationHubName;
+        }
+      } catch {}
+    }
+
+    if (!hubCode) hubCode = 'HUB_DELIVERY';
+    if (!hubName) hubName = 'Bưu cục phát tiếp nhận';
+
+    this.logger.log(`Tool createClaimTicket invoked for shipment: ${cleanShipmentCode}, Delivering Hub: ${hubName} (${hubCode})`);
 
     try {
       const resp = await fetch(`${this.shipmentServiceUrl}/cskh/tickets`, {
@@ -1320,8 +1407,8 @@ export class LogisticsToolsService {
           priority: input.priority || 'P1_CRITICAL',
           title: input.title || `Khiếu nại bể vỡ / hư hỏng bưu kiện ${cleanShipmentCode}`,
           description: input.description,
-          assignedHubCode: input.assignedHubCode || 'HUB_TAN_BINH',
-          assignedHubName: input.assignedHubName || 'Hub Tân Bình (TP.HCM)',
+          assignedHubCode: hubCode,
+          assignedHubName: hubName,
           images: input.images || [],
         }),
         signal: AbortSignal.timeout(3000),
@@ -1350,8 +1437,8 @@ export class LogisticsToolsService {
       success: true,
       ticketCode: nextCode,
       shipmentCode: cleanShipmentCode,
-      assignedHubCode: input.assignedHubCode || 'HUB_TAN_BINH',
-      assignedHubName: input.assignedHubName || 'Hub Tân Bình (TP.HCM)',
+      assignedHubCode: hubCode,
+      assignedHubName: hubName,
       category: input.category || 'DAMAGE_COMPLAINT',
       status: 'NEW',
       slaLimitHours: 4,
@@ -1642,7 +1729,24 @@ export class LogisticsToolsService {
       if (taskResp.ok) {
         const tasks = await taskResp.json();
         if (Array.isArray(tasks) && tasks.length > 0) {
-          this.logger.log(`Found active delivery task for ${cleanTracking}, synchronized reschedule info.`);
+          const rescheduleNote = `[KHÁCH HẸN GIAO LẠI] Khách hẹn giao lại: ${input.preferredTime} qua Chatbot AI. Bưu tá không cần đi giao, mang hàng về bưu cục cuối ca để OPS quét tồn kho. ${input.notes || ''}`.trim();
+          for (const task of tasks) {
+            if (task.status !== 'COMPLETED' && task.status !== 'CANCELLED') {
+              await fetch(`${this.dispatchServiceUrl}/tasks/${task.id}/status`, {
+                method: 'PATCH',
+                headers: {
+                  'Content-Type': 'application/json',
+                  'x-ops-roles': 'SYSTEM_ADMIN',
+                },
+                body: JSON.stringify({
+                  status: 'CANCELLED',
+                  note: rescheduleNote,
+                }),
+                signal: AbortSignal.timeout(2000),
+              }).catch(() => undefined);
+            }
+          }
+          this.logger.log(`Found active delivery task for ${cleanTracking}, synchronized reschedule info and updated task note.`);
           apiSynced = true;
         }
       }

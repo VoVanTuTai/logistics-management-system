@@ -19,6 +19,63 @@ import {
 } from '../guardrails/carrier-guardrails.service';
 import { QueryRewriterService } from '../router/query-rewriter.service';
 
+function resolveDeliveringHubFromShipment(shipment: any): { hubCode: string; hubName: string } {
+  if (shipment?.destinationHubName || shipment?.destinationHubCode) {
+    const hubName = shipment.destinationHubName || (shipment.destinationHubCode ? `Bưu cục ${shipment.destinationHubCode}` : 'Bưu cục phát phụ trách');
+    const hubCode =
+      shipment.destinationHubCode ||
+      (hubName.includes('Tân Bình') ? 'HUB_TAN_BINH' :
+       hubName.includes('Cầu Giấy') ? '00103W001' :
+       hubName.includes('Long Biên') ? 'HUB_LONG_BIEN' :
+       hubName.includes('Hà Nội') ? '001001B001' :
+       hubName.includes('Đà Nẵng') ? 'HUB_DA_NANG' :
+       hubName.includes('Bình Thạnh') ? 'HUB_HCM_001' : 'HUB_DELIVERY');
+    return { hubCode, hubName };
+  }
+
+  const addrText = `${shipment?.receiverDistrict || ''} ${shipment?.receiverCity || ''} ${shipment?.receiverProvince || ''} ${shipment?.receiverAddress || ''}`
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase();
+
+  if (addrText.includes('tan binh')) {
+    return { hubCode: 'HUB_TAN_BINH', hubName: 'Hub Tân Bình (TP.HCM)' };
+  }
+  if (addrText.includes('binh thanh')) {
+    return { hubCode: 'HUB_HCM_001', hubName: 'Hub HCM 01 (Bình Thạnh)' };
+  }
+  if (addrText.includes('cau giay')) {
+    return { hubCode: '00103W001', hubName: 'Bưu cục Phường Dịch Vọng - Cầu Giấy (Hà Nội)' };
+  }
+  if (addrText.includes('long bien')) {
+    return { hubCode: 'HUB_LONG_BIEN', hubName: 'Hub Long Biên (Hà Nội)' };
+  }
+  if (addrText.includes('ha noi') || addrText.includes('hanoi')) {
+    return { hubCode: '001001B001', hubName: 'Bưu cục Hà Nội' };
+  }
+  if (addrText.includes('hai chau') || addrText.includes('da nang') || addrText.includes('danang') || addrText.includes('lien chieu')) {
+    return { hubCode: 'HUB_DA_NANG', hubName: 'Hub Đà Nẵng' };
+  }
+  if (addrText.includes('can tho')) {
+    return { hubCode: 'HUB_CAN_THO', hubName: 'Hub Cần Thơ' };
+  }
+  if (addrText.includes('ho chi minh') || addrText.includes('hcm') || addrText.includes('sai gon')) {
+    return { hubCode: '003079B001', hubName: 'Bưu cục Hồ Chí Minh' };
+  }
+
+  if (shipment?.receiverDistrict) {
+    return {
+      hubCode: 'HUB_' + shipment.receiverDistrict.toUpperCase().replace(/\s+/g, '_'),
+      hubName: `Bưu cục ${shipment.receiverDistrict}`,
+    };
+  }
+
+  return {
+    hubCode: 'HUB_DELIVERY',
+    hubName: 'Bưu cục phát phụ trách',
+  };
+}
+
 @Injectable()
 export class LogisticsOrchestratorService {
   private readonly logger = new Logger(LogisticsOrchestratorService.name);
@@ -43,73 +100,128 @@ export class LogisticsOrchestratorService {
       dto.userPhone ||
       (dto.userId && /^(?:\+?84|0)\d{8,11}$/.test(dto.userId.trim()) ? dto.userId.trim() : undefined);
 
+    let result: OrchestrationResult;
+
     switch (routed.intent) {
       case 'OUT_OF_DOMAIN':
-        return {
+        result = {
           toolsUsed: ['domainBoundaryController(Out of Domain Routing)'],
           toolAugmentedContext: `\n[TỪ CHỐI NGOÀI PHẠM VI HỆ THỐNG]: Trợ lý AI Bưu cục Nexus Logistics chỉ hỗ trợ các nghiệp vụ bưu chính, vận chuyển hàng hóa, tra cứu vận đơn và quản lý tài khoản logistics. Yêu cầu "${question}" nằm ngoài phạm vi hỗ trợ.\n`,
           citations: [],
           sessionPatch: {},
         };
+        break;
 
       case 'GREETING':
-        return this.handleGreeting(isGuest, userDisplayName);
+        result = this.handleGreeting(isGuest, userDisplayName);
+        break;
 
       case 'USER_IDENTITY':
-        return this.handleUserIdentity(dto, isGuest, userDisplayName);
+        result = this.handleUserIdentity(dto, isGuest, userDisplayName);
+        break;
 
       case 'TRACK_SHIPMENT':
-        return this.handleTrackShipment(dto, session, routed.params, isGuest, accountPhone);
+        result = await this.handleTrackShipment(dto, session, routed.params, isGuest, accountPhone);
+        break;
 
       case 'FOLLOW_UP_SHIPMENT':
-        return this.handleFollowUpShipment(dto, session, routed.params, isGuest, accountPhone);
+        result = await this.handleFollowUpShipment(dto, session, routed.params, isGuest, accountPhone);
+        break;
 
       case 'LIST_USER_SHIPMENTS':
-        return this.handleListUserShipments(dto, isGuest, userDisplayName, accountPhone);
+        result = await this.handleListUserShipments(dto, isGuest, userDisplayName, accountPhone);
+        break;
 
       case 'CALCULATE_PRICING':
-        return this.handleCalculatePricing(question, session, routed.params);
+        result = await this.handleCalculatePricing(question, session, routed.params);
+        break;
 
       case 'RETURN_FEE':
-        return this.handleReturnFee(routed.params);
+        result = this.handleReturnFee(routed.params);
+        break;
 
       case 'CANCEL_SHIPMENT':
-        return this.handleCancelShipment(dto, session, routed.params, isGuest, accountPhone);
+        result = await this.handleCancelShipment(dto, session, routed.params, isGuest, accountPhone);
+        break;
 
       case 'CHANGE_ADDRESS':
-        return this.handleChangeAddress(dto, session, routed.params, isGuest, accountPhone);
+        result = await this.handleChangeAddress(dto, session, routed.params, isGuest, accountPhone);
+        break;
 
       case 'CHANGE_CONSIGNEE':
-        return this.handleChangeConsignee(dto, session, routed.params);
+        result = await this.handleChangeConsignee(dto, session, routed.params);
+        break;
 
       case 'SCHEDULE_REDELIVERY':
-        return this.handleScheduleRedelivery(dto, session, routed.params);
+        result = await this.handleScheduleRedelivery(dto, session, routed.params);
+        break;
 
       case 'HOLD_AT_HUB':
-        return this.handleHoldAtHub(dto, session, routed.params);
+        result = await this.handleHoldAtHub(dto, session, routed.params);
+        break;
 
       case 'AUDIT_DELIVERY_ATTEMPT':
-        return this.handleAuditDeliveryAttempt(dto, session, routed.params);
+        result = await this.handleAuditDeliveryAttempt(dto, session, routed.params);
+        break;
 
       case 'TRACK_CLAIM':
-        return this.handleTrackClaim(dto, session, routed.params);
+        result = await this.handleTrackClaim(dto, session, routed.params);
+        break;
 
       case 'CREATE_ORDER':
-        return this.handleCreateOrder(dto, session, routed.params, userDisplayName);
+        result = await this.handleCreateOrder(dto, session, routed.params, userDisplayName, accountPhone);
+        break;
 
       case 'ESCALATE_HUMAN':
-        return this.handleEscalation(dto, session, routed.params);
+        result = this.handleEscalation(dto, session, routed.params);
+        break;
 
       case 'STORAGE_AGING_POLICY':
-        return this.handleStorageAgingPolicy();
+        result = this.handleStorageAgingPolicy();
+        break;
 
       case 'WAYBILL_FORMAT_POLICY':
-        return this.handleWaybillFormatPolicy();
+        result = this.handleWaybillFormatPolicy();
+        break;
 
       case 'KNOWLEDGE_RAG':
       default:
-        return this.handleKnowledgeRag(question, session);
+        result = await this.handleKnowledgeRag(question, session);
+        break;
     }
+
+    // 1. If user switched away from CREATE_ORDER or intent is not CREATE_ORDER,
+    // ensure order form is NEVER requested and clear stale pendingOrderData
+    if (routed.intent !== 'CREATE_ORDER') {
+      result.orderFormRequested = false;
+      result.orderFormData = undefined;
+      if (session.pendingIntent === 'CREATE_ORDER') {
+        result.sessionPatch = {
+          ...result.sessionPatch,
+          pendingOrderData: undefined,
+          pendingIntent: undefined,
+        };
+      }
+    }
+
+    // 2. If intent is not TRACK_CLAIM, ensure claim form is NEVER requested
+    if (routed.intent !== 'TRACK_CLAIM') {
+      result.claimFormRequested = false;
+      result.claimFormData = undefined;
+      if (session.pendingIntent === 'CLAIM') {
+        result.sessionPatch = {
+          ...result.sessionPatch,
+          pendingIntent: undefined,
+        };
+      }
+    }
+
+    // 3. If intent is not TRACK_SHIPMENT and not LIST_USER_SHIPMENTS, ensure shipmentCards is not returning cards
+    if (routed.intent !== 'TRACK_SHIPMENT' && routed.intent !== 'LIST_USER_SHIPMENTS') {
+      result.shipmentCards = undefined;
+    }
+
+    return result;
   }
 
   private handleGreeting(isGuest: boolean, userDisplayName: string): OrchestrationResult {
@@ -335,11 +447,15 @@ export class LogisticsOrchestratorService {
       `- Lịch sử hành trình gần nhất:\n${trackRes.timeline.slice(0, 4).map((t) => `  * ${t.time}: ${t.description}`).join('\n')}\n` +
       `- HƯỚNG DẪN AI: Trả lời TRỰC TIẾP và CHÍNH XÁC vào đúng câu hỏi nối tiếp của anh/chị dựa trên thông số thực ở trên (xưng em, gọi anh/chị, không hỏi lại mã đơn).\n`;
 
+    const wantsCardReDisplay = /\b(?:hien thi don|xem the|the don|mo the|xem lai don|xem chi tiet van don)\b/i.test(
+      normalizeVietnamese(dto.message || ''),
+    );
+
     return {
       toolsUsed,
       toolAugmentedContext: context,
       citations: [],
-      shipmentCards: [this.toShipmentCard(trackRes)],
+      shipmentCards: wantsCardReDisplay ? [this.toShipmentCard(trackRes)] : undefined,
       actionChips: [
         { label: `Chi tiết hành trình ${trackRes.trackingNumber}`, query: `Kiểm tra đơn ${trackRes.trackingNumber}` },
         { label: 'Hẹn giao lại', query: `Hẹn giao lại đơn ${trackRes.trackingNumber} vào ngày mai` },
@@ -1007,10 +1123,11 @@ export class LogisticsOrchestratorService {
     // 1. SUBMIT CLAIM TICKET FROM FORM
     if (uiAction === 'SUBMIT_CLAIM_TICKET' && (dto.claimData || params.claimData)) {
       const claimPayload = dto.claimData || params.claimData;
-      const targetCode = (claimPayload.shipmentCode || trackingCode || '09412832109').toUpperCase();
+      const targetCode = (claimPayload.shipmentCode || trackingCode || session.selectedCode || '09412832109').toUpperCase();
       const shipment = await this.toolsService.trackShipment(targetCode, false);
-      const hubName = claimPayload.assignedHubName || shipment?.destinationHubName || 'Hub Tân Bình (TP.HCM)';
-      const hubCode = claimPayload.assignedHubCode || (hubName.includes('Tân Bình') ? 'HUB_TAN_BINH' : 'HUB_HCM_001');
+      const deliveryHub = resolveDeliveringHubFromShipment(shipment);
+      const hubName = claimPayload.assignedHubName || deliveryHub.hubName;
+      const hubCode = claimPayload.assignedHubCode || deliveryHub.hubCode;
 
       const createdTicket = await this.toolsService.createClaimTicket({
         shipmentCode: targetCode,
@@ -1031,10 +1148,10 @@ export class LogisticsOrchestratorService {
           `\n[TIẾP NHẬN THÀNH CÔNG PHIẾU KHIẾU NẠI & CHUYỂN TUYẾN BƯU CỤC OPS]:\n` +
           `- Mã phiếu khiếu nại: ${createdTicket.ticketCode}\n` +
           `- Mã vận đơn liên kết: ${createdTicket.shipmentCode}\n` +
-          `- Đơn vị tiếp nhận trực tiếp: ${createdTicket.assignedHubName} (${createdTicket.assignedHubCode})\n` +
+          `- Bưu cục phát tiếp nhận & chịu trách nhiệm trực tiếp: ${createdTicket.assignedHubName} (${createdTicket.assignedHubCode})\n` +
           `- Mức độ ưu tiên: P1 - Khẩn cấp (SLA xử lý < ${createdTicket.slaLimitHours} giờ)\n` +
-          `- Trạng thái hiện tại: Mới tiếp nhận (NEW) - Đang chờ chuyên viên CSKH Hub phối hợp bưu tá kiểm tra biên bản hiện trường & camera CCTV bàn dỡ hàng.\n` +
-          `- Hướng dẫn khách hàng: Toàn bộ thông tin mô tả và hình ảnh bằng chứng đã được chuyển trực tiếp vào màn hình Giám sát CSKH của Bưu cục ${createdTicket.assignedHubName}. Khách hàng có thể theo dõi tiến độ giải quyết tại mục "Khiếu nại của tôi" trong khung chat này.\n`,
+          `- Trạng thái hiện tại: Mới tiếp nhận (NEW) - Đang chờ chuyên viên CSKH Bưu cục phát phối hợp bưu tá kiểm tra biên bản hiện trường & camera CCTV bàn dỡ hàng.\n` +
+          `- Hướng dẫn khách hàng: Toàn bộ thông tin mô tả và hình ảnh bằng chứng đã được chuyển trực tiếp vào màn hình Giám sát CSKH của Bưu cục phát ${createdTicket.assignedHubName}. Cán bộ Vận hành OPS và Bưu tá giao đơn sẽ xử lý giải trình trong ca. Khách hàng có thể theo dõi tiến độ giải quyết tại mục "Khiếu nại của tôi" trong khung chat này.\n`,
         citations: [],
         actionChips: [
           { label: 'Khiếu nại của tôi', query: 'Kiểm tra phiếu khiếu nại của tôi' },
@@ -1046,15 +1163,14 @@ export class LogisticsOrchestratorService {
 
     // 2. OPEN CLAIM FORM
     if (uiAction === 'OPEN_CLAIM_FORM') {
-      const code = trackingCode || '09412832109';
+      const code = trackingCode || session.selectedCode || '09412832109';
       const shipment = await this.toolsService.trackShipment(code, false);
-      const hubName = shipment?.destinationHubName || 'Hub Tân Bình (TP.HCM)';
-      const hubCode = hubName.includes('Tân Bình') ? 'HUB_TAN_BINH' : 'HUB_HCM_001';
+      const { hubCode, hubName } = resolveDeliveringHubFromShipment(shipment);
 
       return {
         toolsUsed: [],
         toolAugmentedContext:
-          `\n[MỞ BIỂU MẪU KHIẾU NẠI BƯU CỤC]: Mời anh/chị điền thông tin và tải ảnh bằng chứng vào biểu mẫu bên dưới. Phiếu sẽ được chuyển thẳng đến ${hubName}.\n`,
+          `\n[MỞ BIỂU MẪU KHIẾU NẠI BƯU CỤC]: Mời anh/chị điền thông tin và tải ảnh bằng chứng vào biểu mẫu bên dưới. Phiếu sẽ được chuyển thẳng đến Bưu cục phát ${hubName} để kiểm tra biên bản hiện trường và camera bàn dỡ.\n`,
         citations: [],
         claimFormRequested: true,
         claimFormData: {
@@ -1088,7 +1204,7 @@ export class LogisticsOrchestratorService {
         let ticketSummary = `\n[DANH SÁCH PHIẾU KHIẾU NẠI ĐANG XỬ LÝ (${userTickets.length} phiếu)]:\n`;
         for (const t of userTickets) {
           ticketSummary += `- Phiếu [${t.ticketCode}] - Đơn: ${t.shipmentCode} (${t.title || 'Khiếu nại'})\n`;
-          ticketSummary += `  + Trạng thái: ${t.status} | Đơn vị phụ trách: ${t.assignedHubName || 'Hub Tân Bình'}\n`;
+          ticketSummary += `  + Trạng thái: ${t.status} | Đơn vị phụ trách: ${t.assignedHubName || 'Bưu cục phát'}\n`;
           if (t.resolutionSummary) {
             ticketSummary += `  + PHẢN HỒI TỪ BƯU CỤC: "${t.resolutionSummary}"\n`;
           }
@@ -1129,11 +1245,31 @@ export class LogisticsOrchestratorService {
       };
     }
 
-    // 5. UNRESOLVABLE INCIDENT (e.g. "Đơn hàng 09412832109 của tôi bị vỡ tôi cần đền bù")
-    const code = trackingCode || '09412832109';
+    // 5. UNRESOLVABLE INCIDENT / DAMAGE REPORT
+    const code = trackingCode || session.selectedCode || '09412832109';
     const shipment = await this.toolsService.trackShipment(code, false);
-    const hubName = shipment?.destinationHubName || 'Hub Tân Bình (TP.HCM)';
-    const hubCode = hubName.includes('Tân Bình') ? 'HUB_TAN_BINH' : 'HUB_HCM_001';
+    const { hubCode, hubName } = resolveDeliveringHubFromShipment(shipment);
+
+    const userMsgNorm = normalizeVietnamese(dto.message || '');
+    const isExplicitOpenClaim =
+      uiAction === 'OPEN_CLAIM_FORM' ||
+      /\b(?:mo form|mo bieu mau|lap phieu|tao phieu|khieu nai ngay|gui khieu nai|toi muon khieu nai|can khieu nai|yeu cau den bu)\b/i.test(userMsgNorm) ||
+      (Boolean(params.isDamageReport) &&
+        /\b(?:vo|be|hong|mop|mat hang|thieu hang)\b/i.test(userMsgNorm) &&
+        !/\b(?:bao gio|bao lau|khi nao|mat bao lau|quy trinh|thu tuc|thoi gian|nhu the nao|bao nhieu ngay|bao lau xong|sau khi|thi sao)\b/i.test(userMsgNorm));
+
+    const claimFormRequested = isExplicitOpenClaim;
+    const claimFormData = claimFormRequested
+      ? {
+          trackingCode: code,
+          category: 'DAMAGE_COMPLAINT',
+          customerName: dto.userName || shipment?.receiverName || 'Tài Trần',
+          customerPhone: dto.userPhone || shipment?.receiverPhone || '0941283210',
+          assignedHubCode: hubCode,
+          assignedHubName: hubName,
+          defaultDescription: `Kiện hàng ${code} bị bể vỡ khi nhận hàng, yêu cầu bồi thường giá trị sản phẩm.`,
+        }
+      : undefined;
 
     return {
       toolsUsed: [`claimIntakeRouter(Carrier Policy & Auto-Assigned Hub: ${hubName})`],
@@ -1141,28 +1277,22 @@ export class LogisticsOrchestratorService {
         `\n[THẤU CẢM TIẾP NHẬN SỰ CỐ BỂ VỠ / HƯ HỎNG & CHÍNH SÁCH BỒI THƯỜNG]:\n` +
         `- Vận đơn: ${code} (${shipment?.itemName || 'Bộ ấm chén gốm sứ Bát Tràng'})\n` +
         `- Đơn vị tiếp nhận và xử lý khiếu nại: ${hubName}\n` +
-        `- CHÍNH SÁCH BỒI THƯỜNG QUY CHUẨN (Điều 25 Luật Bưu chính & Quy chuẩn SOP Nexus Logistics):\n` +
-        `  1. Hàng dễ vỡ có khai giá / Bảo hiểm toàn diện: Bồi thường 100% giá trị thiệt hại thực tế theo hóa đơn mua hàng hợp lệ hoặc giá trị đã khai báo.\n` +
-        `  2. Bưu gửi thông thường không bảo hiểm: Bồi thường tối đa 04 lần cước dịch vụ chuyển phát đã sử dụng.\n` +
+        `- CHÍNH SÁCH BỒI THƯỜNG QUY CHUẨN NEXUS LOGISTICS (Giải thích thân thiện, không spam Điều 25 NĐ 47 nếu khách không hỏi luật):\n` +
+        `  1. Hàng có khai giá / Bảo hiểm toàn diện: Bồi thường 100% giá trị thiệt hại thực tế theo hóa đơn mua hàng hợp lệ hoặc giá trị đã khai báo (tối đa 30.000.000 VNĐ).\n` +
+        `  2. Bưu gửi tiêu chuẩn không mua bảo hiểm: Bồi thường 04 lần cước dịch vụ chuyển phát đã sử dụng (trần tối đa 1.000.000 VNĐ / đơn hàng).\n` +
         `  3. Hồ sơ cần cung cấp: Biên bản đồng kiểm khi nhận hàng (hoặc video unboxing khui hộp), ảnh chụp ngoại quan bao bì 6 mặt và chi tiết điểm bể vỡ của sản phẩm.\n` +
-        `- HƯỚNG DẪN AI: Trả lời với giọng điệu thấu cảm, giải thích chính sách bồi thường rõ ràng như trên, và thông báo hệ thống đã mở sẵn biểu mẫu khiếu nại trực tiếp đến Ban điều hành ${hubName} ngay bên dưới để anh/chị tải ảnh bằng chứng và gửi yêu cầu đền bù.\n`,
+        (claimFormRequested
+          ? `- HƯỚNG DẪN AI: Trả lời với giọng điệu đồng cảm, giải thích chính sách bồi thường rõ ràng bằng ngôn từ CSKH thân thiện (tuyệt đối không spam trích dẫn Điều 25 Nghị định 47 hay luật khô khan), và thông báo hệ thống đã mở sẵn biểu mẫu khiếu nại trực tiếp đến Ban điều hành ${hubName} ngay bên dưới để anh/chị tải ảnh bằng chứng và gửi yêu cầu đền bù.\n`
+          : `- HƯỚNG DẪN AI: Trả lời với giọng điệu đồng cảm, giải thích chính sách bồi thường và thời hạn xử lý thẩm định hồ sơ (24h - 48h làm việc). Nếu anh/chị muốn mở phiếu khiếu nại đền bù ngay, mời bấm nút "Mở form khiếu nại" bên dưới.\n`),
       citations: [],
-      claimFormRequested: true,
-      claimFormData: {
-        trackingCode: code,
-        category: 'DAMAGE_COMPLAINT',
-        customerName: dto.userName || shipment?.receiverName || 'Tài Trần',
-        customerPhone: dto.userPhone || shipment?.receiverPhone || '0941283210',
-        assignedHubCode: hubCode,
-        assignedHubName: hubName,
-        defaultDescription: `Kiện hàng ${code} bị bể vỡ khi nhận hàng, yêu cầu bồi thường giá trị sản phẩm.`,
-      },
+      claimFormRequested,
+      claimFormData,
       actionChips: [
         { label: 'Tạo phiếu khiếu nại', query: 'Mở form khiếu nại' },
         { label: 'Khiếu nại của tôi', query: 'Kiểm tra phiếu khiếu nại của tôi' },
         { label: 'Chính sách bồi thường', query: 'Quy chuẩn bồi thường hàng dễ vỡ' },
       ],
-      sessionPatch: { pendingIntent: 'CLAIM', selectedCode: code },
+      sessionPatch: { pendingIntent: claimFormRequested ? 'CLAIM' : undefined, selectedCode: code },
     };
   }
 
@@ -1171,6 +1301,7 @@ export class LogisticsOrchestratorService {
     session: ChatSessionContext,
     params: Record<string, any>,
     userDisplayName: string,
+    accountPhone?: string,
   ): Promise<OrchestrationResult> {
     const uiAction = dto.action;
     const stepAction = params.stepAction;
@@ -1180,6 +1311,9 @@ export class LogisticsOrchestratorService {
         toolsUsed: [],
         toolAugmentedContext: `\n[HỦY YÊU CẦU TẠO ĐƠN HÀNG]: Đã hủy biểu mẫu tạo đơn theo yêu cầu của anh/chị.\n`,
         citations: [],
+        orderFormRequested: false,
+        orderFormData: undefined,
+        orderConfirmation: undefined,
         actionChips: [
           { label: 'Tạo đơn ngay', query: 'Tạo đơn ngay' },
           { label: 'Tra cứu vận đơn', query: 'Tra cứu hành trình đơn hàng' },
@@ -1335,30 +1469,283 @@ export class LogisticsOrchestratorService {
       };
     }
 
-    if (uiAction === 'OPEN_ORDER_FORM' || stepAction === 'OPEN_FORM') {
+    // HYBRID CREATION: Trích xuất thực thể từ tin nhắn tự nhiên và mở sẵn Form tạo đơn tương tác
+    const extracted = this.extractOrderEntities(dto.message || '', userDisplayName, accountPhone);
+    const weightKg = extracted.weightKg || 1;
+    const lengthCm = extracted.lengthCm || 10;
+    const widthCm = extracted.widthCm || 10;
+    const heightCm = extracted.heightCm || 10;
+    const maxSingle = Math.max(lengthCm, widthCm, heightCm);
+    const sumDims = lengthCm + widthCm + heightCm;
+
+    // Kiểm soát 3 tầng trần vật lý Carrier (<= 70kg, <= 150cm, D+R+C <= 300cm)
+    if (weightKg > 70 || maxSingle > 150 || sumDims > 300) {
       return {
-        toolsUsed: [],
-        toolAugmentedContext: `\n[MỞ BIỂU MẪU TẠO ĐƠN HÀNG]: Mời anh/chị điền thông tin người gửi, người nhận và bưu kiện vào biểu mẫu ngay bên dưới để tạo đơn ạ.\n`,
+        toolsUsed: [`physicalCeilingController(EXTRACTED_OVER_LIMIT: w=${weightKg}kg, max=${maxSingle}cm, sum=${sumDims}cm)`],
+        toolAugmentedContext:
+          `\n[CHẶN VƯỢT TRẦN MẠNG LƯỚI BƯU CỤC - TẦNG 3 OVER-LIMIT BLOCK]:\n` +
+          `- Kiện hàng yêu cầu vượt quá trần vật lý mạng lưới bưu chính tiêu chuẩn (Khối lượng: ${weightKg}kg > 70kg hoặc Kích thước cạnh > 150cm / tổng 3 chiều > 300cm).\n` +
+          `- HƯỚNG DẪN AI: Giải thích rõ quy định bưu cục tối đa 70kg/kiện, hướng dẫn anh/chị tách thành các kiện nhỏ hơn hoặc sử dụng dịch vụ Vận tải hàng nguyên chuyến (FTL/Truckload).\n`,
         citations: [],
-        orderFormRequested: true,
-        actionChips: [{ label: 'Hủy tạo đơn', query: 'Hủy tạo đơn' }],
-        sessionPatch: {},
+        sessionPatch: { pendingOrderData: undefined, pendingIntent: undefined },
       };
     }
 
-    return {
-      toolsUsed: [],
-      toolAugmentedContext:
-        `\n[TƯ VẤN DỊCH VỤ TẠO ĐƠN HÀNG VÀ THU HỘ COD]:\n` +
-        `- Nexus hỗ trợ lấy hàng tận nơi miễn phí nội thành, cước từ 21.500đ (nội tỉnh) và từ 32.000đ (liên tỉnh), đối soát COD định kỳ Thứ 2-4-6.\n` +
-        `- Mời anh/chị bấm "Tạo đơn ngay" để mở biểu mẫu gửi hàng.\n`,
-      citations: [],
-      actionChips: [
-        { label: 'Tạo đơn ngay', query: 'Tạo đơn ngay' },
-        { label: 'Dự toán cước', query: 'Dự toán cước vận chuyển' },
-      ],
-      sessionPatch: {},
+    const orderFormData: OrderDataDto = {
+      senderName: extracted.senderName || userDisplayName || '',
+      senderPhone: extracted.senderPhone || accountPhone || '',
+      senderCity: extracted.senderCity || 'TP. Hồ Chí Minh',
+      senderAddress: extracted.senderAddress || '',
+      receiverName: extracted.receiverName || '',
+      receiverPhone: extracted.receiverPhone || '',
+      receiverCity: extracted.receiverCity || 'Hà Nội',
+      receiverAddress: extracted.receiverAddress || '',
+      itemName: extracted.itemName || 'Bưu phẩm tiêu chuẩn',
+      weightKg,
+      lengthCm,
+      widthCm,
+      heightCm,
+      codAmount: extracted.codAmount || 0,
+      payer: 'RECEIVER',
     };
+
+    const hasExtractedSpecifics = Boolean(
+      extracted.itemName ||
+      extracted.weightKg ||
+      extracted.receiverName ||
+      extracted.receiverPhone ||
+      (extracted.receiverCity && extracted.receiverCity !== 'Hà Nội') ||
+      (extracted.senderCity && extracted.senderCity !== 'TP. Hồ Chí Minh') ||
+      extracted.codAmount
+    );
+
+    const userMsgNorm = normalizeVietnamese(dto.message || '');
+    const isExplicitCreateMessage =
+      uiAction === 'OPEN_ORDER_FORM' ||
+      /\b(?:tao don|dat don|gui hang moi|len don|ship don|mo form|mo bieu mau|tao don ngay|toi muon tao don|toi muon dat don|muon gui hang|can gui hang|muon ship|can ship|dat giao hang)\b/i.test(userMsgNorm) ||
+      userMsgNorm === 'tao don' ||
+      userMsgNorm === 'dat don';
+
+    const shouldOpenForm =
+      uiAction === 'OPEN_ORDER_FORM' ||
+      (stepAction === 'OPEN_FORM' && isExplicitCreateMessage) ||
+      (hasExtractedSpecifics && isExplicitCreateMessage);
+
+    if (!shouldOpenForm) {
+      return {
+        toolsUsed: ['orderCreationGuide(Information Only)'],
+        toolAugmentedContext:
+          `\n[HƯỚNG DẪN TẠO ĐƠN HÀNG TẠI NEXUS LOGISTICS]:\n` +
+          `- Khách hàng đang hỏi tham khảo hoặc tìm hiểu quy trình gửi hàng.\n` +
+          `- HƯỚNG DẪN AI: Giải thích ngắn gọn các bước tạo đơn (cung cấp địa chỉ lấy hàng, người nhận, món hàng). Mời khách hàng bấm vào nút "Tạo đơn ngay" bên dưới nếu muốn mở biểu mẫu tạo đơn.\n`,
+        citations: [],
+        orderFormRequested: false,
+        orderFormData: undefined,
+        actionChips: [
+          { label: 'Tạo đơn ngay', query: 'Tạo đơn ngay' },
+          { label: 'Dự toán cước', query: 'Dự toán cước vận chuyển' },
+          { label: 'Tra cứu vận đơn', query: 'Tra cứu hành trình đơn hàng' },
+        ],
+        sessionPatch: { pendingOrderData: undefined, pendingIntent: undefined },
+      };
+    }
+
+    const toolsUsed = hasExtractedSpecifics
+      ? ['extractOrderEntities(NLP-Hybrid-Prefill)']
+      : [];
+
+    let toolAugmentedContext = '';
+    if (hasExtractedSpecifics) {
+      toolAugmentedContext =
+        `\n[KHỞI TẠO BIỂU MẪU TẠO ĐƠN HÀNG KẾT HỢP (HYBRID INTERACTIVE ORDER FORM)]:\n` +
+        `- Hệ thống AI đã tự động bóc tách các thông tin từ tin nhắn của khách hàng:\n` +
+        (extracted.itemName ? `  + Tên hàng hóa: ${extracted.itemName}\n` : '') +
+        (extracted.weightKg ? `  + Khối lượng: ${extracted.weightKg} kg\n` : '') +
+        (extracted.senderCity ? `  + Nơi gửi: ${extracted.senderCity}\n` : '') +
+        (extracted.receiverCity ? `  + Nơi nhận: ${extracted.receiverCity}\n` : '') +
+        (extracted.receiverName ? `  + Người nhận: ${extracted.receiverName}\n` : '') +
+        (extracted.receiverPhone ? `  + SĐT người nhận: ${extracted.receiverPhone}\n` : '') +
+        (extracted.codAmount ? `  + Tiền thu hộ COD: ${extracted.codAmount.toLocaleString('vi-VN')} VNĐ\n` : '') +
+        `- Biểu mẫu tạo đơn đã được mở sẵn ngay bên dưới với các thông tin trên đã được điền tự động.\n` +
+        `- HƯỚNG DẪN AI: Trả lời thân thiện, thông báo cho khách hàng biết hệ thống đã tự động điền sẵn thông tin vào biểu mẫu bên dưới. Mời khách hàng kiểm tra lại, bổ sung địa chỉ số nhà chi tiết và bấm "Gửi thông tin đơn hàng" ngay trên biểu mẫu để hoàn tất.\n`;
+    } else {
+      toolAugmentedContext =
+        `\n[MỞ BIỂU MẪU TẠO ĐƠN HÀNG TƯƠNG TÁC]:\n` +
+        `- Biểu mẫu tạo đơn đã được mở sẵn ngay bên dưới với thông tin người gửi của anh/chị.\n` +
+        `- HƯỚNG DẪN AI: Mời khách hàng điền các thông tin người nhận, địa chỉ và hàng hóa vào biểu mẫu bên dưới để tạo đơn nhanh chóng.\n`;
+    }
+
+    return {
+      toolsUsed,
+      toolAugmentedContext,
+      citations: [],
+      orderFormRequested: true,
+      orderFormData,
+      actionChips: [
+        { label: 'Hủy tạo đơn', query: 'Hủy tạo đơn' },
+        { label: 'Dự toán cước', query: `Dự toán cước ${orderFormData.weightKg}kg từ ${orderFormData.senderCity} đi ${orderFormData.receiverCity}` },
+      ],
+      sessionPatch: { pendingOrderData: orderFormData, pendingIntent: 'CREATE_ORDER' },
+    };
+  }
+
+  private extractOrderEntities(
+    text: string,
+    defaultSenderName?: string,
+    defaultSenderPhone?: string,
+  ): Partial<OrderDataDto> {
+    const extracted: Partial<OrderDataDto> = {};
+    if (!text || typeof text !== 'string') return extracted;
+
+    // 1. Khối lượng (Weight)
+    const gramMatch = text.match(/(?:nặng|khoảng|cân nặng|trọng lượng|tầm|cỡ)?\s*(\d+(?:[.,]\d+)?)\s*(?:g|gram|gam)\b/i);
+    if (gramMatch) {
+      const g = parseFloat(gramMatch[1].replace(',', '.'));
+      if (g > 0) extracted.weightKg = Number((g / 1000).toFixed(2));
+    } else {
+      const kgMatch = text.match(/(?:nặng|khoảng|cân nặng|trọng lượng|tầm|cỡ)?\s*(\d+(?:[.,]\d+)?)\s*(?:kg|kí|ký|cân)\b/i);
+      if (kgMatch) {
+        const kg = parseFloat(kgMatch[1].replace(',', '.'));
+        if (kg > 0) extracted.weightKg = Number(kg.toFixed(2));
+      }
+    }
+
+    // 2. Kích thước (Dimensions)
+    const dimMatch = text.match(/(\d+)\s*(?:x|\*)\s*(\d+)\s*(?:x|\*)\s*(\d+)\s*(?:cm)?\b/i);
+    if (dimMatch) {
+      extracted.lengthCm = parseInt(dimMatch[1], 10);
+      extracted.widthCm = parseInt(dimMatch[2], 10);
+      extracted.heightCm = parseInt(dimMatch[3], 10);
+    }
+
+    // 3. Tiền thu hộ COD
+    const codMatch =
+      text.match(/(?:thu hộ|tiền thu|cod|thu cod|thu tiền)\s*(?:là|khoảng|tầm)?\s*(\d+(?:[.,]\d+)?)\s*(k|nghìn|ngàn|tr|triệu|đ|vnd|vnđ)?\b/i) ||
+      text.match(/\b(\d+(?:[.,]\d+)?)\s*(k|nghìn|ngàn|tr|triệu)\s*(?:cod|tiền thu|thu hộ)\b/i);
+    if (codMatch) {
+      const valStr = codMatch[1].replace(/\./g, '').replace(',', '.');
+      const unit = (codMatch[2] || '').toLowerCase();
+      let num = parseFloat(valStr) || 0;
+      if (unit === 'tr' || unit === 'triệu') {
+        num = num * 1_000_000;
+      } else if (unit === 'k' || unit === 'nghìn' || unit === 'ngàn') {
+        num = num * 1_000;
+      } else if (num < 1000 && !unit) {
+        num = num * 1_000;
+      }
+      extracted.codAmount = Math.round(num);
+    }
+
+    // 4. Địa chỉ Tỉnh/Thành
+    const CANONICAL_CITIES: Record<string, string> = {
+      'HA NOI': 'Hà Nội',
+      'HO CHI MINH': 'TP. Hồ Chí Minh',
+      'DA NANG': 'Đà Nẵng',
+      'HAI PHONG': 'Hải Phòng',
+      'CAN THO': 'Cần Thơ',
+      'BINH DUONG': 'Bình Dương',
+      'DONG NAI': 'Đồng Nai',
+      'KHANH HOA': 'Khánh Hòa',
+      'THUA THIEN HUE': 'Thừa Thiên Huế',
+      'NGHE AN': 'Nghệ An',
+      'BA RIA VUNG TAU': 'Bà Rịa - Vũng Tàu',
+      'BAC NINH': 'Bắc Ninh',
+      'KIEN GIANG': 'Kiên Giang',
+      'LAM DONG': 'Lâm Đồng',
+      'QUANG NINH': 'Quảng Ninh',
+      'THANH HOA': 'Thanh Hóa',
+    };
+
+    // Nơi nhận gắn liền với người nhận (ví dụ: "cho chị Lan 0987654321 ở Đà Nẵng")
+    const recipientLocMatch = text.match(
+      /(?:cho|gửi cho|tới|giao cho)\s+[^,]+?\s+(?:ở|o|tại|tai)\s+([a-zA-Zà-ỹÀ-Ỹ\s\.\-]+?)(?=\s+(?:thu|cod|tiền|sdt|sđt)|$|[,\.])/i,
+    );
+    if (recipientLocMatch) {
+      const normCity = normalizeCityName(recipientLocMatch[1]);
+      if (CANONICAL_CITIES[normCity]) {
+        extracted.receiverCity = CANONICAL_CITIES[normCity];
+      }
+    }
+
+    // Cặp tuyến đường: "từ X ... [đi/ra/vào/đến/tới] Y"
+    const routeMatch = text.match(/từ\s+([^,]+?)\s+(?:đi|ra|vào|đến|tới)\s+([^,]+?)(?=\s+(?:cho|sdt|sđt|thu|cod)|$|[,\.])/i);
+    if (routeMatch) {
+      if (!extracted.senderCity) {
+        const normOrigin = normalizeCityName(routeMatch[1]);
+        if (CANONICAL_CITIES[normOrigin]) extracted.senderCity = CANONICAL_CITIES[normOrigin];
+      }
+      if (!extracted.receiverCity) {
+        const normDest = normalizeCityName(routeMatch[2]);
+        if (CANONICAL_CITIES[normDest]) extracted.receiverCity = CANONICAL_CITIES[normDest];
+      }
+    }
+
+    // Nơi gửi riêng lẻ (Origin)
+    if (!extracted.senderCity) {
+      const senderCityRegex = /(?:từ|tu|gửi từ|gui tu|lấy tại|lay tai)\s+([a-zA-Zà-ỹÀ-Ỹ\s\.\-]+?)(?=\s+(?:ra|vào|vao|đến|den|tới|toi|về|ve|cho|sang|nhận|nhan)|,|;|\.|$)/i;
+      const sMatch = text.match(senderCityRegex);
+      if (sMatch) {
+        const normCity = normalizeCityName(sMatch[1]);
+        if (CANONICAL_CITIES[normCity]) {
+          extracted.senderCity = CANONICAL_CITIES[normCity];
+        }
+      }
+    }
+
+    // Nơi nhận riêng lẻ (Destination)
+    if (!extracted.receiverCity) {
+      const receiverCityRegex = /(?:ra|vào|vao|đến|den|tới|toi|về|ve|gửi đến|gui den|giao đến|giao den|sang|đi|di)\s+([a-zA-Zà-ỹÀ-Ỹ\s\.\-]+?)(?=\s+(?:cho|sdt|sđt|nhận|nhan|thu hộ|thu ho|cod|để)|,|;|\.|$)/i;
+      const rMatch = text.match(receiverCityRegex);
+      if (rMatch) {
+        const normCity = normalizeCityName(rMatch[1]);
+        if (CANONICAL_CITIES[normCity]) {
+          extracted.receiverCity = CANONICAL_CITIES[normCity];
+        }
+      }
+    }
+
+    // 5. Số điện thoại & Người nhận
+    const allPhones = Array.from(text.matchAll(/(?:\+?84|0)[35789]\d{8}\b/g)).map((m) => m[0]);
+    if (allPhones.length > 0) {
+      const candidateReceiverPhone = allPhones.find((p) => !phonesMatch(p, defaultSenderPhone));
+      extracted.receiverPhone = candidateReceiverPhone || allPhones[0];
+    }
+
+    const receiverNameMatch = text.match(
+      /(?:cho|gửi cho|tới|người nhận(?: là)?|khách nhận(?: là)?)\s+(?:anh|chị|em|bác|cô|chú|bạn)?\s*([A-ZÀ-Ỹa-zà-ỹ]+(?:\s+[A-ZÀ-Ỹa-zà-ỹ]+){0,3})/i,
+    );
+    if (receiverNameMatch) {
+      const rawName = receiverNameMatch[1].trim();
+      const cleanedName = rawName.replace(/\b(?:ở|tại|sđt|sdt|số|đt|cod|thu|tiền|kg|g|từ)\b.*$/i, '').trim();
+      if (cleanedName.length >= 2 && !/^(đơn|hàng|gói|thùng)$/i.test(cleanedName)) {
+        extracted.receiverName = cleanedName
+          .split(/\s+/)
+          .map((w) => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase())
+          .join(' ');
+      }
+    }
+
+    // 6. Tên hàng hóa
+    const itemMatch = text.match(
+      /(?:gửi|gui|ship|chuyển|chuyen)\s+(?:1\s+|một\s+|gói\s+|thùng\s+|kiện\s+|hộp\s+|cái\s+|chiếc\s+|đơn\s+)?([A-Za-zÀ-ỹ0-9\s\-]+?)(?=\s+(?:nặng|khoảng|tầm|từ|tu|ra|vào|vao|đến|den|tới|toi|cho|cod|thu hộ|\d+\s*kg|\d+\s*g)|\s*$|[,\.])/i,
+    );
+    if (itemMatch) {
+      let candidate = itemMatch[1].trim();
+      candidate = candidate.replace(/^(?:tôi\s+muốn|giúp\s+tôi|hộ\s+mình|cho\s+mình)\s+/i, '').trim();
+      if (candidate.length >= 2 && !/^(hàng|đơn|đồ)$/i.test(candidate)) {
+        extracted.itemName = candidate.charAt(0).toUpperCase() + candidate.slice(1);
+      }
+    }
+
+    // 7. Thông tin người gửi mặc định
+    if (defaultSenderName && !extracted.senderName) {
+      extracted.senderName = defaultSenderName;
+    }
+    if (defaultSenderPhone && !extracted.senderPhone) {
+      extracted.senderPhone = defaultSenderPhone;
+    }
+
+    return extracted;
   }
 
   private handleEscalation(

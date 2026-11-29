@@ -88,6 +88,7 @@ export class ChatService {
         shipmentCards: result.shipmentCards,
         actionChips: result.actionChips,
         orderFormRequested: result.orderFormRequested,
+        orderFormData: result.orderFormData,
         orderConfirmation: result.orderConfirmation,
         claimFormRequested: result.claimFormRequested,
         claimFormData: result.claimFormData,

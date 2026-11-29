@@ -177,6 +177,14 @@ export class HmasGraphOrchestrator {
       reflectionCount: 0,
       handoffs: [],
       graphTrace: [],
+      // Explicitly reset single-turn interactive UI flags so they never leak from previous checkpoints
+      orderFormRequested: false,
+      orderFormData: null as any,
+      orderConfirmation: null as any,
+      claimFormRequested: false,
+      claimFormData: null as any,
+      shipmentCards: null as any,
+      actionChips: null as any,
     };
 
     const finalState = (await this.compiledGraph.invoke(initialUpdate, {
@@ -199,7 +207,7 @@ export class HmasGraphOrchestrator {
     if (!answer) {
       answer = this.formatter.generateOfflineDemoAnswer(question, fullContext, finalState.citations);
     }
-    answer = this.formatter.cleanBotFormatting(answer);
+    answer = this.formatter.cleanBotFormatting(answer, question);
 
     const pathSummary = (finalState.graphTrace || []).map((t) => t.node).join(' -> ');
     this.logger.log(
@@ -215,10 +223,11 @@ export class HmasGraphOrchestrator {
         toolsUsed: finalState.toolsUsed,
         shipmentCards: finalState.shipmentCards,
         actionChips: finalState.actionChips,
-        orderFormRequested: finalState.orderFormRequested,
+        orderFormRequested: Boolean(finalState.orderFormRequested),
+        orderFormData: finalState.orderFormRequested ? finalState.orderFormData : undefined,
         orderConfirmation: finalState.orderConfirmation,
-        claimFormRequested: finalState.claimFormRequested,
-        claimFormData: finalState.claimFormData,
+        claimFormRequested: Boolean(finalState.claimFormRequested),
+        claimFormData: finalState.claimFormRequested ? finalState.claimFormData : undefined,
         latencyMs: Date.now() - startTime,
       },
       sessionPatch: finalState.sessionPatch,

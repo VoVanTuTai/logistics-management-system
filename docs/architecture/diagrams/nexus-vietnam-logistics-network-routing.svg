@@ -1,0 +1,584 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 850 1200" width="850" height="1200" style="background-color: #F1F5F9; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;">
+  <defs>
+    <!-- Technical Gradients -->
+    <linearGradient id="headerGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#1E3A8A"/>
+      <stop offset="100%" stop-color="#2563EB"/>
+    </linearGradient>
+
+    <linearGradient id="vietnamGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.98"/>
+      <stop offset="50%" stop-color="#F8FAFC" stop-opacity="0.95"/>
+      <stop offset="100%" stop-color="#E2E8F0" stop-opacity="0.95"/>
+    </linearGradient>
+
+    <linearGradient id="oceanGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#F8FAFC"/>
+      <stop offset="60%" stop-color="#F1F5F9"/>
+      <stop offset="100%" stop-color="#E2E8F0" stop-opacity="0.6"/>
+    </linearGradient>
+
+    <linearGradient id="linehaulGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#059669"/>
+      <stop offset="50%" stop-color="#0284C7"/>
+      <stop offset="100%" stop-color="#2563EB"/>
+    </linearGradient>
+
+    <linearGradient id="seaGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#0284C7"/>
+      <stop offset="100%" stop-color="#0E7490"/>
+    </linearGradient>
+
+    <!-- Technical Drop Shadow -->
+    <filter id="cleanShadow" x="-5%" y="-5%" width="110%" height="115%" filterUnits="userSpaceOnUse">
+      <feDropShadow dx="0" dy="2" stdDeviation="6" flood-color="#0F172A" flood-opacity="0.05"/>
+    </filter>
+
+    <filter id="hubPulse" x="-30%" y="-30%" width="160%" height="160%">
+      <feDropShadow dx="0" dy="0" stdDeviation="6" flood-color="#2563EB" flood-opacity="0.4"/>
+    </filter>
+
+    <!-- Clip Path for the Map Area (Cropped at 116°00' E) -->
+    <clipPath id="mapClip">
+      <rect x="24" y="24" width="802" height="1152" rx="14"/>
+    </clipPath>
+  </defs>
+
+  <!-- ================= CROPPED HERO VIETNAM LOGISTICS MAP ================= -->
+  <rect x="24" y="24" width="802" height="1152" rx="14" fill="url(#oceanGrad)" stroke="#CBD5E1" stroke-width="1.2" filter="url(#cleanShadow)"/>
+
+  <!-- Inside Map Layers with clipPath -->
+  <g clip-path="url(#mapClip)">
+
+    <!-- Coordinate Graticule Grid (Engineering GIS style) -->
+    <g opacity="0.35">
+      <!-- Latitude lines -->
+      <line x1="24" y1="178" x2="826" y2="178" stroke="#94A3B8" stroke-width="0.8" stroke-dasharray="3,5"/>
+      <text x="36" y="174" fill="#64748B" font-size="9" font-family="monospace">22°00' N</text>
+
+      <line x1="24" y1="444" x2="826" y2="444" stroke="#94A3B8" stroke-width="0.8" stroke-dasharray="3,5"/>
+      <text x="36" y="440" fill="#64748B" font-size="9" font-family="monospace">18°00' N</text>
+
+      <line x1="24" y1="710" x2="826" y2="710" stroke="#94A3B8" stroke-width="0.8" stroke-dasharray="3,5"/>
+      <text x="36" y="706" fill="#64748B" font-size="9" font-family="monospace">14°00' N</text>
+
+      <line x1="24" y1="976" x2="826" y2="976" stroke="#94A3B8" stroke-width="0.8" stroke-dasharray="3,5"/>
+      <text x="36" y="972" fill="#64748B" font-size="9" font-family="monospace">10°00' N</text>
+
+      <!-- Longitude lines -->
+      <line x1="280" y1="24" x2="280" y2="1180" stroke="#94A3B8" stroke-width="0.8" stroke-dasharray="3,5"/>
+      <text x="284" y="1165" fill="#64748B" font-size="9" font-family="monospace">104°00' E</text>
+
+      <line x1="535" y1="24" x2="535" y2="1180" stroke="#94A3B8" stroke-width="0.8" stroke-dasharray="3,5"/>
+      <text x="539" y="1165" fill="#64748B" font-size="9" font-family="monospace">108°00' E</text>
+
+      <line x1="791" y1="24" x2="791" y2="1180" stroke="#94A3B8" stroke-width="0.8" stroke-dasharray="3,5"/>
+      <text x="795" y="1165" fill="#64748B" font-size="9" font-family="monospace">112°00' E</text>
+
+
+    </g>
+
+    <!-- Geographic Sea Labels -->
+    <g opacity="0.55">
+      <text x="510" y="380" fill="#0369A1" font-size="11.5" font-weight="700" letter-spacing="1.5" text-anchor="middle">VỊNH BẮC BỘ (GULF OF TONKIN)</text>
+      <text x="650" y="660" fill="#0369A1" font-size="11.5" font-weight="700" letter-spacing="1.5" text-anchor="middle">BIỂN ĐÔNG (SOUTH CHINA SEA)</text>
+      <text x="180" y="1090" fill="#0369A1" font-size="11" font-weight="700" letter-spacing="1" text-anchor="middle">VỊNH THÁI LAN (GULF OF THAILAND)</text>
+    </g>
+
+    <!-- Coastal Contours -->
+    <path d="M 364.0 98.7 C 368.6 99.9, 383.4 102.2, 391.9 105.9 C 400.4 109.6, 406.5 116.3, 414.9 120.8 C 423.3 125.3, 436.0 125.9, 442.4 132.7 C 448.8 139.4, 450.8 152.9, 453.2 161.3 C 455.6 169.7, 453.8 176.5, 457.1 183.2 C 460.4 189.8, 464.1 194.8, 473.0 201.2 C 481.9 207.6, 500.7 218.2, 510.7 221.8 C 520.7 225.4, 528.4 221.9, 533.1 222.5 C 537.9 223.1, 546.9 218.7, 539.2 225.2 C 531.5 231.7, 499.5 254.1, 487.1 261.7 C 474.7 269.3, 471.8 266.7, 464.7 271.0 C 457.6 275.3, 450.1 281.5, 444.3 287.6 C 438.5 293.7, 435.2 301.4, 429.6 307.5 C 424.0 313.6, 415.2 318.9, 410.4 324.1 C 405.6 329.3, 404.0 325.7, 400.8 338.8 C 397.6 351.9, 390.7 386.8, 391.2 402.6 C 391.7 418.4, 396.0 423.1, 404.0 433.8 C 412.0 444.5, 431.9 457.4, 439.2 467.0 C 446.4 476.6, 440.9 482.2, 447.5 491.6 C 454.1 501.0, 472.2 515.4, 478.8 523.5 C 485.4 531.6, 478.8 532.7, 487.1 540.2 C 495.4 547.7, 517.6 561.7, 528.6 568.7 C 539.6 575.7, 547.8 577.1, 552.9 582.0 C 558.0 586.9, 554.3 590.2, 559.3 598.0 C 564.3 605.8, 576.5 618.2, 582.9 628.5 C 589.3 638.8, 592.0 644.6, 597.6 659.8 C 603.2 675.0, 612.9 700.8, 616.8 719.6 C 620.7 738.4, 619.7 760.3, 621.2 772.8 C 622.7 785.3, 626.4 785.9, 625.7 794.7 C 625.0 803.6, 619.3 814.6, 616.8 825.9 C 614.2 837.2, 612.8 852.5, 610.4 862.5 C 608.0 872.5, 606.4 877.5, 602.1 885.8 C 597.8 894.1, 593.0 905.4, 584.8 912.3 C 576.6 919.2, 563.9 921.8, 552.9 927.0 C 541.9 932.2, 531.8 937.2, 519.0 943.6 C 506.2 950.0, 485.8 962.4, 476.2 965.5 C 466.6 968.6, 465.0 960.8, 461.5 962.2 C 458.0 963.7, 457.8 969.2, 455.1 974.2 C 452.5 979.2, 448.8 985.8, 445.6 992.1 C 442.4 998.4, 442.9 1005.4, 436.0 1012.0 C 429.1 1018.6, 412.5 1026.5, 404.0 1032.0 C 395.5 1037.5, 392.9 1037.0, 384.9 1045.3 C 376.9 1053.6, 365.7 1075.5, 356.1 1081.8 C 346.5 1088.1, 331.4 1087.1, 327.4 1083.2 C 323.3 1079.3, 330.2 1068.2, 331.8 1058.6 C 333.4 1048.9, 334.8 1035.3, 336.9 1025.3 C 339.0 1015.3, 346.2 1007.1, 344.6 998.8 C 343.0 990.5, 333.1 981.4, 327.4 975.5 C 321.6 969.6, 309.1 967.4, 310.1 963.5 C 311.2 959.6, 327.1 956.3, 333.7 952.2 C 340.3 948.1, 344.4 943.0, 349.7 938.9 C 355.0 934.8, 358.2 930.1, 365.7 927.6 C 373.1 925.1, 386.9 925.4, 394.4 923.6 C 401.8 921.8, 408.8 923.9, 410.4 917.0 C 412.0 910.1, 400.3 890.9, 404.0 882.4 C 407.7 873.9, 421.1 870.8, 432.8 865.8 C 444.5 860.8, 463.1 858.0, 474.3 852.5 C 485.5 847.0, 494.0 840.4, 499.9 832.6 C 505.8 824.9, 508.9 817.6, 509.4 806.0 C 509.9 794.4, 503.6 778.3, 503.1 762.8 C 502.6 747.3, 505.7 727.4, 506.2 713.0 C 506.7 698.6, 507.2 691.9, 506.2 676.4 C 505.1 660.9, 503.1 636.0, 499.9 619.9 C 496.7 603.8, 495.6 592.2, 487.1 580.0 C 478.6 567.8, 461.5 561.2, 448.7 546.8 C 435.9 532.4, 425.8 512.8, 410.4 493.6 C 395.0 474.4, 375.3 451.7, 356.1 431.8 C 336.9 411.9, 301.8 394.7, 295.4 374.0 C 289.0 353.3, 325.2 326.3, 317.8 307.5 C 310.4 288.7, 267.7 276.5, 250.7 261.0 C 233.7 245.5, 230.5 230.6, 215.6 214.5 C 200.7 198.4, 163.3 175.7, 161.2 164.6 C 159.1 153.5, 189.0 151.9, 202.8 148.0 C 216.7 144.1, 232.1 140.8, 244.3 141.4 C 256.5 142.0, 263.4 153.5, 276.2 151.3 C 289.0 149.1, 306.4 136.9, 321.0 128.1 C 335.6 119.3, 356.8 103.6, 364.0 98.7 C 371.2 93.8, 359.4 97.5, 364.0 98.7 Z" fill="none" stroke="#BAE6FD" stroke-width="16" opacity="0.3"/>
+    <path d="M 364.0 98.7 C 368.6 99.9, 383.4 102.2, 391.9 105.9 C 400.4 109.6, 406.5 116.3, 414.9 120.8 C 423.3 125.3, 436.0 125.9, 442.4 132.7 C 448.8 139.4, 450.8 152.9, 453.2 161.3 C 455.6 169.7, 453.8 176.5, 457.1 183.2 C 460.4 189.8, 464.1 194.8, 473.0 201.2 C 481.9 207.6, 500.7 218.2, 510.7 221.8 C 520.7 225.4, 528.4 221.9, 533.1 222.5 C 537.9 223.1, 546.9 218.7, 539.2 225.2 C 531.5 231.7, 499.5 254.1, 487.1 261.7 C 474.7 269.3, 471.8 266.7, 464.7 271.0 C 457.6 275.3, 450.1 281.5, 444.3 287.6 C 438.5 293.7, 435.2 301.4, 429.6 307.5 C 424.0 313.6, 415.2 318.9, 410.4 324.1 C 405.6 329.3, 404.0 325.7, 400.8 338.8 C 397.6 351.9, 390.7 386.8, 391.2 402.6 C 391.7 418.4, 396.0 423.1, 404.0 433.8 C 412.0 444.5, 431.9 457.4, 439.2 467.0 C 446.4 476.6, 440.9 482.2, 447.5 491.6 C 454.1 501.0, 472.2 515.4, 478.8 523.5 C 485.4 531.6, 478.8 532.7, 487.1 540.2 C 495.4 547.7, 517.6 561.7, 528.6 568.7 C 539.6 575.7, 547.8 577.1, 552.9 582.0 C 558.0 586.9, 554.3 590.2, 559.3 598.0 C 564.3 605.8, 576.5 618.2, 582.9 628.5 C 589.3 638.8, 592.0 644.6, 597.6 659.8 C 603.2 675.0, 612.9 700.8, 616.8 719.6 C 620.7 738.4, 619.7 760.3, 621.2 772.8 C 622.7 785.3, 626.4 785.9, 625.7 794.7 C 625.0 803.6, 619.3 814.6, 616.8 825.9 C 614.2 837.2, 612.8 852.5, 610.4 862.5 C 608.0 872.5, 606.4 877.5, 602.1 885.8 C 597.8 894.1, 593.0 905.4, 584.8 912.3 C 576.6 919.2, 563.9 921.8, 552.9 927.0 C 541.9 932.2, 531.8 937.2, 519.0 943.6 C 506.2 950.0, 485.8 962.4, 476.2 965.5 C 466.6 968.6, 465.0 960.8, 461.5 962.2 C 458.0 963.7, 457.8 969.2, 455.1 974.2 C 452.5 979.2, 448.8 985.8, 445.6 992.1 C 442.4 998.4, 442.9 1005.4, 436.0 1012.0 C 429.1 1018.6, 412.5 1026.5, 404.0 1032.0 C 395.5 1037.5, 392.9 1037.0, 384.9 1045.3 C 376.9 1053.6, 365.7 1075.5, 356.1 1081.8 C 346.5 1088.1, 331.4 1087.1, 327.4 1083.2 C 323.3 1079.3, 330.2 1068.2, 331.8 1058.6 C 333.4 1048.9, 334.8 1035.3, 336.9 1025.3 C 339.0 1015.3, 346.2 1007.1, 344.6 998.8 C 343.0 990.5, 333.1 981.4, 327.4 975.5 C 321.6 969.6, 309.1 967.4, 310.1 963.5 C 311.2 959.6, 327.1 956.3, 333.7 952.2 C 340.3 948.1, 344.4 943.0, 349.7 938.9 C 355.0 934.8, 358.2 930.1, 365.7 927.6 C 373.1 925.1, 386.9 925.4, 394.4 923.6 C 401.8 921.8, 408.8 923.9, 410.4 917.0 C 412.0 910.1, 400.3 890.9, 404.0 882.4 C 407.7 873.9, 421.1 870.8, 432.8 865.8 C 444.5 860.8, 463.1 858.0, 474.3 852.5 C 485.5 847.0, 494.0 840.4, 499.9 832.6 C 505.8 824.9, 508.9 817.6, 509.4 806.0 C 509.9 794.4, 503.6 778.3, 503.1 762.8 C 502.6 747.3, 505.7 727.4, 506.2 713.0 C 506.7 698.6, 507.2 691.9, 506.2 676.4 C 505.1 660.9, 503.1 636.0, 499.9 619.9 C 496.7 603.8, 495.6 592.2, 487.1 580.0 C 478.6 567.8, 461.5 561.2, 448.7 546.8 C 435.9 532.4, 425.8 512.8, 410.4 493.6 C 395.0 474.4, 375.3 451.7, 356.1 431.8 C 336.9 411.9, 301.8 394.7, 295.4 374.0 C 289.0 353.3, 325.2 326.3, 317.8 307.5 C 310.4 288.7, 267.7 276.5, 250.7 261.0 C 233.7 245.5, 230.5 230.6, 215.6 214.5 C 200.7 198.4, 163.3 175.7, 161.2 164.6 C 159.1 153.5, 189.0 151.9, 202.8 148.0 C 216.7 144.1, 232.1 140.8, 244.3 141.4 C 256.5 142.0, 263.4 153.5, 276.2 151.3 C 289.0 149.1, 306.4 136.9, 321.0 128.1 C 335.6 119.3, 356.8 103.6, 364.0 98.7 C 371.2 93.8, 359.4 97.5, 364.0 98.7 Z" fill="none" stroke="#E0F2FE" stroke-width="28" opacity="0.3"/>
+
+    <!-- Neighboring Countries -->
+    <path d="M 539.2 225.2 L 533.1 222.5 L 510.7 221.8 L 473.0 201.2 L 457.1 183.2 L 453.2 161.3 L 442.4 132.7 L 414.9 120.8 L 391.9 105.9 L 364.0 98.7 L 364.0 98.7 L 321.0 128.1 L 276.2 151.3 L 244.3 141.4 L 202.8 148.0 L 161.2 164.6 L 161.2 45.0 L 566.9 45.0 L 598.9 177.9 Z" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1" opacity="0.9"/>
+    <text x="440" y="80" fill="#94A3B8" font-size="10.5" font-weight="700" letter-spacing="1">TRUNG QUỐC (CHINA)</text>
+
+    <path d="M 161.2 164.6 L 215.6 214.5 L 250.7 261.0 L 317.8 307.5 L 295.4 374.0 L 356.1 431.8 L 410.4 493.6 L 448.7 546.8 L 487.1 580.0 L 499.9 619.9 L 506.2 676.4 L 471.1 689.7 L 394.4 709.6 L 368.9 643.2 L 330.6 556.8 L 292.2 470.4 L 190.0 443.8 L 113.3 377.3 L 55.8 304.2 L 87.8 244.4 L 119.7 204.5 L 161.2 164.6 Z" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1" opacity="0.9"/>
+    <text x="210" y="470" fill="#94A3B8" font-size="10.5" font-weight="700" letter-spacing="1" transform="rotate(-35 210 470)">LÀO (LAOS)</text>
+
+    <path d="M 506.2 676.4 L 506.2 713.0 L 503.1 762.8 L 509.4 806.0 L 499.9 832.6 L 474.3 852.5 L 432.8 865.8 L 404.0 882.4 L 410.4 917.0 L 394.4 923.6 L 365.7 927.6 L 349.7 938.9 L 333.7 952.2 L 310.1 963.5 L 266.7 955.5 L 228.3 909.0 L 202.8 855.9 L 190.0 776.1 L 247.5 722.9 L 343.3 696.3 L 439.2 683.0 L 506.2 676.4 Z" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1" opacity="0.9"/>
+    <text x="220" y="810" fill="#94A3B8" font-size="10.5" font-weight="700" letter-spacing="1">CAMPUCHIA (CAMBODIA)</text>
+
+    <path d="M 694.7 317.5 C 704.3 320.8, 717.1 327.4, 720.3 337.4 C 723.5 347.4, 719.2 364.0, 713.9 377.3 C 708.6 390.6, 702.1 406.1, 688.3 417.2 C 674.4 428.3, 647.8 441.6, 630.8 443.8 C 613.8 446.0, 595.7 440.5, 586.1 430.5 C 576.5 420.5, 570.1 398.4, 573.3 384.0 C 576.5 369.6, 590.4 355.2, 605.3 344.1 C 620.2 333.0, 647.9 321.9, 662.8 317.5 C 677.7 313.1, 685.1 314.2, 694.7 317.5 Z" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1" opacity="0.9"/>
+    <text x="640" y="450" fill="#94A3B8" font-size="10" font-weight="600" text-anchor="middle">Đảo Hải Nam</text>
+
+    <!-- Vietnam Mainland Fill -->
+    <path d="M 364.0 98.7 C 368.6 99.9, 383.4 102.2, 391.9 105.9 C 400.4 109.6, 406.5 116.3, 414.9 120.8 C 423.3 125.3, 436.0 125.9, 442.4 132.7 C 448.8 139.4, 450.8 152.9, 453.2 161.3 C 455.6 169.7, 453.8 176.5, 457.1 183.2 C 460.4 189.8, 464.1 194.8, 473.0 201.2 C 481.9 207.6, 500.7 218.2, 510.7 221.8 C 520.7 225.4, 528.4 221.9, 533.1 222.5 C 537.9 223.1, 546.9 218.7, 539.2 225.2 C 531.5 231.7, 499.5 254.1, 487.1 261.7 C 474.7 269.3, 471.8 266.7, 464.7 271.0 C 457.6 275.3, 450.1 281.5, 444.3 287.6 C 438.5 293.7, 435.2 301.4, 429.6 307.5 C 424.0 313.6, 415.2 318.9, 410.4 324.1 C 405.6 329.3, 404.0 325.7, 400.8 338.8 C 397.6 351.9, 390.7 386.8, 391.2 402.6 C 391.7 418.4, 396.0 423.1, 404.0 433.8 C 412.0 444.5, 431.9 457.4, 439.2 467.0 C 446.4 476.6, 440.9 482.2, 447.5 491.6 C 454.1 501.0, 472.2 515.4, 478.8 523.5 C 485.4 531.6, 478.8 532.7, 487.1 540.2 C 495.4 547.7, 517.6 561.7, 528.6 568.7 C 539.6 575.7, 547.8 577.1, 552.9 582.0 C 558.0 586.9, 554.3 590.2, 559.3 598.0 C 564.3 605.8, 576.5 618.2, 582.9 628.5 C 589.3 638.8, 592.0 644.6, 597.6 659.8 C 603.2 675.0, 612.9 700.8, 616.8 719.6 C 620.7 738.4, 619.7 760.3, 621.2 772.8 C 622.7 785.3, 626.4 785.9, 625.7 794.7 C 625.0 803.6, 619.3 814.6, 616.8 825.9 C 614.2 837.2, 612.8 852.5, 610.4 862.5 C 608.0 872.5, 606.4 877.5, 602.1 885.8 C 597.8 894.1, 593.0 905.4, 584.8 912.3 C 576.6 919.2, 563.9 921.8, 552.9 927.0 C 541.9 932.2, 531.8 937.2, 519.0 943.6 C 506.2 950.0, 485.8 962.4, 476.2 965.5 C 466.6 968.6, 465.0 960.8, 461.5 962.2 C 458.0 963.7, 457.8 969.2, 455.1 974.2 C 452.5 979.2, 448.8 985.8, 445.6 992.1 C 442.4 998.4, 442.9 1005.4, 436.0 1012.0 C 429.1 1018.6, 412.5 1026.5, 404.0 1032.0 C 395.5 1037.5, 392.9 1037.0, 384.9 1045.3 C 376.9 1053.6, 365.7 1075.5, 356.1 1081.8 C 346.5 1088.1, 331.4 1087.1, 327.4 1083.2 C 323.3 1079.3, 330.2 1068.2, 331.8 1058.6 C 333.4 1048.9, 334.8 1035.3, 336.9 1025.3 C 339.0 1015.3, 346.2 1007.1, 344.6 998.8 C 343.0 990.5, 333.1 981.4, 327.4 975.5 C 321.6 969.6, 309.1 967.4, 310.1 963.5 C 311.2 959.6, 327.1 956.3, 333.7 952.2 C 340.3 948.1, 344.4 943.0, 349.7 938.9 C 355.0 934.8, 358.2 930.1, 365.7 927.6 C 373.1 925.1, 386.9 925.4, 394.4 923.6 C 401.8 921.8, 408.8 923.9, 410.4 917.0 C 412.0 910.1, 400.3 890.9, 404.0 882.4 C 407.7 873.9, 421.1 870.8, 432.8 865.8 C 444.5 860.8, 463.1 858.0, 474.3 852.5 C 485.5 847.0, 494.0 840.4, 499.9 832.6 C 505.8 824.9, 508.9 817.6, 509.4 806.0 C 509.9 794.4, 503.6 778.3, 503.1 762.8 C 502.6 747.3, 505.7 727.4, 506.2 713.0 C 506.7 698.6, 507.2 691.9, 506.2 676.4 C 505.1 660.9, 503.1 636.0, 499.9 619.9 C 496.7 603.8, 495.6 592.2, 487.1 580.0 C 478.6 567.8, 461.5 561.2, 448.7 546.8 C 435.9 532.4, 425.8 512.8, 410.4 493.6 C 395.0 474.4, 375.3 451.7, 356.1 431.8 C 336.9 411.9, 301.8 394.7, 295.4 374.0 C 289.0 353.3, 325.2 326.3, 317.8 307.5 C 310.4 288.7, 267.7 276.5, 250.7 261.0 C 233.7 245.5, 230.5 230.6, 215.6 214.5 C 200.7 198.4, 163.3 175.7, 161.2 164.6 C 159.1 153.5, 189.0 151.9, 202.8 148.0 C 216.7 144.1, 232.1 140.8, 244.3 141.4 C 256.5 142.0, 263.4 153.5, 276.2 151.3 C 289.0 149.1, 306.4 136.9, 321.0 128.1 C 335.6 119.3, 356.8 103.6, 364.0 98.7 C 371.2 93.8, 359.4 97.5, 364.0 98.7 Z" fill="none" stroke="#0284C7" stroke-width="5" opacity="0.15"/>
+    <path d="M 364.0 98.7 C 368.6 99.9, 383.4 102.2, 391.9 105.9 C 400.4 109.6, 406.5 116.3, 414.9 120.8 C 423.3 125.3, 436.0 125.9, 442.4 132.7 C 448.8 139.4, 450.8 152.9, 453.2 161.3 C 455.6 169.7, 453.8 176.5, 457.1 183.2 C 460.4 189.8, 464.1 194.8, 473.0 201.2 C 481.9 207.6, 500.7 218.2, 510.7 221.8 C 520.7 225.4, 528.4 221.9, 533.1 222.5 C 537.9 223.1, 546.9 218.7, 539.2 225.2 C 531.5 231.7, 499.5 254.1, 487.1 261.7 C 474.7 269.3, 471.8 266.7, 464.7 271.0 C 457.6 275.3, 450.1 281.5, 444.3 287.6 C 438.5 293.7, 435.2 301.4, 429.6 307.5 C 424.0 313.6, 415.2 318.9, 410.4 324.1 C 405.6 329.3, 404.0 325.7, 400.8 338.8 C 397.6 351.9, 390.7 386.8, 391.2 402.6 C 391.7 418.4, 396.0 423.1, 404.0 433.8 C 412.0 444.5, 431.9 457.4, 439.2 467.0 C 446.4 476.6, 440.9 482.2, 447.5 491.6 C 454.1 501.0, 472.2 515.4, 478.8 523.5 C 485.4 531.6, 478.8 532.7, 487.1 540.2 C 495.4 547.7, 517.6 561.7, 528.6 568.7 C 539.6 575.7, 547.8 577.1, 552.9 582.0 C 558.0 586.9, 554.3 590.2, 559.3 598.0 C 564.3 605.8, 576.5 618.2, 582.9 628.5 C 589.3 638.8, 592.0 644.6, 597.6 659.8 C 603.2 675.0, 612.9 700.8, 616.8 719.6 C 620.7 738.4, 619.7 760.3, 621.2 772.8 C 622.7 785.3, 626.4 785.9, 625.7 794.7 C 625.0 803.6, 619.3 814.6, 616.8 825.9 C 614.2 837.2, 612.8 852.5, 610.4 862.5 C 608.0 872.5, 606.4 877.5, 602.1 885.8 C 597.8 894.1, 593.0 905.4, 584.8 912.3 C 576.6 919.2, 563.9 921.8, 552.9 927.0 C 541.9 932.2, 531.8 937.2, 519.0 943.6 C 506.2 950.0, 485.8 962.4, 476.2 965.5 C 466.6 968.6, 465.0 960.8, 461.5 962.2 C 458.0 963.7, 457.8 969.2, 455.1 974.2 C 452.5 979.2, 448.8 985.8, 445.6 992.1 C 442.4 998.4, 442.9 1005.4, 436.0 1012.0 C 429.1 1018.6, 412.5 1026.5, 404.0 1032.0 C 395.5 1037.5, 392.9 1037.0, 384.9 1045.3 C 376.9 1053.6, 365.7 1075.5, 356.1 1081.8 C 346.5 1088.1, 331.4 1087.1, 327.4 1083.2 C 323.3 1079.3, 330.2 1068.2, 331.8 1058.6 C 333.4 1048.9, 334.8 1035.3, 336.9 1025.3 C 339.0 1015.3, 346.2 1007.1, 344.6 998.8 C 343.0 990.5, 333.1 981.4, 327.4 975.5 C 321.6 969.6, 309.1 967.4, 310.1 963.5 C 311.2 959.6, 327.1 956.3, 333.7 952.2 C 340.3 948.1, 344.4 943.0, 349.7 938.9 C 355.0 934.8, 358.2 930.1, 365.7 927.6 C 373.1 925.1, 386.9 925.4, 394.4 923.6 C 401.8 921.8, 408.8 923.9, 410.4 917.0 C 412.0 910.1, 400.3 890.9, 404.0 882.4 C 407.7 873.9, 421.1 870.8, 432.8 865.8 C 444.5 860.8, 463.1 858.0, 474.3 852.5 C 485.5 847.0, 494.0 840.4, 499.9 832.6 C 505.8 824.9, 508.9 817.6, 509.4 806.0 C 509.9 794.4, 503.6 778.3, 503.1 762.8 C 502.6 747.3, 505.7 727.4, 506.2 713.0 C 506.7 698.6, 507.2 691.9, 506.2 676.4 C 505.1 660.9, 503.1 636.0, 499.9 619.9 C 496.7 603.8, 495.6 592.2, 487.1 580.0 C 478.6 567.8, 461.5 561.2, 448.7 546.8 C 435.9 532.4, 425.8 512.8, 410.4 493.6 C 395.0 474.4, 375.3 451.7, 356.1 431.8 C 336.9 411.9, 301.8 394.7, 295.4 374.0 C 289.0 353.3, 325.2 326.3, 317.8 307.5 C 310.4 288.7, 267.7 276.5, 250.7 261.0 C 233.7 245.5, 230.5 230.6, 215.6 214.5 C 200.7 198.4, 163.3 175.7, 161.2 164.6 C 159.1 153.5, 189.0 151.9, 202.8 148.0 C 216.7 144.1, 232.1 140.8, 244.3 141.4 C 256.5 142.0, 263.4 153.5, 276.2 151.3 C 289.0 149.1, 306.4 136.9, 321.0 128.1 C 335.6 119.3, 356.8 103.6, 364.0 98.7 C 371.2 93.8, 359.4 97.5, 364.0 98.7 Z" fill="url(#vietnamGrad)" stroke="#1D4ED8" stroke-width="1.8" stroke-linejoin="round"/>
+
+    <!-- Zone Markers -->
+    <g transform="translate(60, 160)">
+      <rect x="0" y="0" width="130" height="22" rx="4" fill="#FFFFFF" fill-opacity="0.9" stroke="#CBD5E1" stroke-width="0.8"/>
+      <text x="65" y="15" fill="#1E40AF" font-size="9" font-weight="800" text-anchor="middle">ZONE 1: MIỀN BẮC</text>
+    </g>
+
+    <g transform="translate(230, 640)">
+      <rect x="0" y="0" width="150" height="22" rx="4" fill="#FFFFFF" fill-opacity="0.9" stroke="#CBD5E1" stroke-width="0.8"/>
+      <text x="75" y="15" fill="#0284C7" font-size="9" font-weight="800" text-anchor="middle">ZONE 2: MIỀN TRUNG &amp; TN</text>
+    </g>
+
+    <g transform="translate(150, 890)">
+      <rect x="0" y="0" width="140" height="22" rx="4" fill="#FFFFFF" fill-opacity="0.9" stroke="#CBD5E1" stroke-width="0.8"/>
+      <text x="70" y="15" fill="#047857" font-size="9" font-weight="800" text-anchor="middle">ZONE 3: MIỀN NAM</text>
+    </g>
+
+
+    <!-- ================= SOVEREIGN ARCHIPELAGOS (SUBTLE SYMBOLIC SECONDARY) ================= -->
+    <!-- 1. Quần đảo Hoàng Sa -->
+    <g opacity="0.85">
+      <ellipse cx="710" cy="535" rx="32" ry="26" fill="#E0F2FE" fill-opacity="0.35" stroke="#BAE6FD" stroke-width="0.8" stroke-dasharray="3,3"/>
+      <g transform="rotate(-20 715 528)"><ellipse cx="715" cy="528" rx="5.5" ry="3.8" fill="#E0F2FE" stroke="#7DD3FC" stroke-width="0.8"/><ellipse cx="715" cy="528" rx="2.2" ry="1.5" fill="#FEF08A"/><circle cx="715" cy="528" r="1.3" fill="#DC2626"/></g>
+    <g transform="rotate(15 708 520)"><ellipse cx="708" cy="520" rx="4.2" ry="3.0" fill="#E0F2FE" stroke="#7DD3FC" stroke-width="0.8"/><ellipse cx="708" cy="520" rx="1.8" ry="1.4" fill="#FEF08A"/><circle cx="708" cy="520" r="1.3" fill="#DC2626"/></g>
+    <g transform="rotate(30 728 532)"><ellipse cx="728" cy="532" rx="4.8" ry="3.2" fill="#E0F2FE" stroke="#7DD3FC" stroke-width="0.8"/><ellipse cx="728" cy="532" rx="1.9" ry="1.4" fill="#FEF08A"/><circle cx="728" cy="532" r="1.3" fill="#DC2626"/></g>
+    <g transform="rotate(-10 696 536)"><ellipse cx="696" cy="536" rx="4.8" ry="3.2" fill="#E0F2FE" stroke="#7DD3FC" stroke-width="0.8"/><ellipse cx="696" cy="536" rx="1.9" ry="1.4" fill="#FEF08A"/><circle cx="696" cy="536" r="1.3" fill="#DC2626"/></g>
+    <g transform="rotate(40 706 545)"><ellipse cx="706" cy="545" rx="4.2" ry="2.8" fill="#E0F2FE" stroke="#7DD3FC" stroke-width="0.8"/><ellipse cx="706" cy="545" rx="1.8" ry="1.4" fill="#FEF08A"/><circle cx="706" cy="545" r="1.3" fill="#DC2626"/></g>
+    <g transform="rotate(-25 692 555)"><ellipse cx="692" cy="555" rx="5.2" ry="3.2" fill="#E0F2FE" stroke="#7DD3FC" stroke-width="0.8"/><ellipse cx="692" cy="555" rx="2.1" ry="1.4" fill="#FEF08A"/><circle cx="692" cy="555" r="1.3" fill="#DC2626"/></g>
+      <text x="710" y="502" fill="#64748B" font-size="8" font-weight="700" letter-spacing="0.8" text-anchor="middle">QĐ. HOÀNG SA</text>
+      <text x="710" y="512" fill="#94A3B8" font-size="6.8" font-weight="600" text-anchor="middle">(Đà Nẵng)</text>
+    </g>
+
+    <!-- 2. Quần đảo Trường Sa -->
+    <g opacity="0.85">
+      <ellipse cx="718" cy="940" rx="36" ry="42" fill="#E0F2FE" fill-opacity="0.35" stroke="#BAE6FD" stroke-width="0.8" stroke-dasharray="3,3" transform="rotate(-15 718 940)"/>
+      <g transform="rotate(20 730 915)"><ellipse cx="730" cy="915" rx="4.8" ry="3.2" fill="#E0F2FE" stroke="#7DD3FC" stroke-width="0.8"/><ellipse cx="730" cy="915" rx="1.9" ry="1.4" fill="#FEF08A"/><circle cx="730" cy="915" r="1.3" fill="#DC2626"/></g>
+    <g transform="rotate(30 736 928)"><ellipse cx="736" cy="928" rx="4.8" ry="3.2" fill="#E0F2FE" stroke="#7DD3FC" stroke-width="0.8"/><ellipse cx="736" cy="928" rx="1.9" ry="1.4" fill="#FEF08A"/><circle cx="736" cy="928" r="1.3" fill="#DC2626"/></g>
+    <g transform="rotate(-20 730 940)"><ellipse cx="730" cy="940" rx="4.8" ry="3.2" fill="#E0F2FE" stroke="#7DD3FC" stroke-width="0.8"/><ellipse cx="730" cy="940" rx="1.9" ry="1.4" fill="#FEF08A"/><circle cx="730" cy="940" r="1.3" fill="#DC2626"/></g>
+    <g transform="rotate(-30 705 952)"><ellipse cx="705" cy="952" rx="6.0" ry="3.8" fill="#E0F2FE" stroke="#7DD3FC" stroke-width="0.8"/><ellipse cx="705" cy="952" rx="2.4" ry="1.5" fill="#FEF08A"/><circle cx="705" cy="952" r="1.3" fill="#DC2626"/></g>
+    <g transform="rotate(15 692 946)"><ellipse cx="692" cy="946" rx="4.5" ry="3.0" fill="#E0F2FE" stroke="#7DD3FC" stroke-width="0.8"/><ellipse cx="692" cy="946" rx="1.8" ry="1.4" fill="#FEF08A"/><circle cx="692" cy="946" r="1.3" fill="#DC2626"/></g>
+    <g transform="rotate(35 720 956)"><ellipse cx="720" cy="956" rx="4.8" ry="3.2" fill="#E0F2FE" stroke="#7DD3FC" stroke-width="0.8"/><ellipse cx="720" cy="956" rx="1.9" ry="1.4" fill="#FEF08A"/><circle cx="720" cy="956" r="1.3" fill="#DC2626"/></g>
+    <g transform="rotate(10 710 968)"><ellipse cx="710" cy="968" rx="4.5" ry="2.8" fill="#E0F2FE" stroke="#7DD3FC" stroke-width="0.8"/><ellipse cx="710" cy="968" rx="1.8" ry="1.4" fill="#FEF08A"/><circle cx="710" cy="968" r="1.3" fill="#DC2626"/></g>
+      <text x="718" y="892" fill="#64748B" font-size="8" font-weight="700" letter-spacing="0.8" text-anchor="middle">QĐ. TRƯỜNG SA</text>
+      <text x="718" y="902" fill="#94A3B8" font-size="6.8" font-weight="600" text-anchor="middle">(Khánh Hòa)</text>
+    </g>
+
+    <!-- Inshore Islands -->
+    <g transform="translate(276.9, 973.5)">
+      <ellipse cx="0" cy="0" rx="14" ry="28" fill="#DBEAFE" stroke="#2563EB" stroke-width="1.2" transform="rotate(-18 0 0)"/>
+      <circle cx="0" cy="0" r="3.5" fill="#2563EB"/>
+      <text x="-18" y="-4" fill="#1E3A8A" font-size="8.5" font-weight="700" text-anchor="end">Đ. Phú Quốc</text>
+    </g>
+
+    <g transform="translate(445.6, 1076.5)">
+      <ellipse cx="0" cy="0" rx="10" ry="6" fill="#DBEAFE" stroke="#2563EB" stroke-width="1.2"/>
+      <circle cx="0" cy="0" r="3" fill="#2563EB"/>
+      <text x="14" y="3" fill="#1E3A8A" font-size="8.5" font-weight="700">Côn Đảo</text>
+    </g>
+
+    <circle cx="438" cy="275" r="3" fill="#2563EB"/>
+    <text x="446" y="278" fill="#1E3A8A" font-size="8" font-weight="600">Cát Bà</text>
+
+    <circle cx="470" cy="328" r="3" fill="#DC2626"/>
+    <text x="478" y="331" fill="#991B1B" font-size="8" font-weight="600">Bạch Long Vĩ</text>
+
+
+    <!-- ================= LOGISTICS ROUTES: ROAD TRUNK & SPOKE FEEDS ================= -->
+
+    <!-- Coastal Maritime Container Route -->
+    <path d="M 430 290 C 510 360, 550 480, 520 600 C 490 680, 580 730, 570 790 C 550 850, 570 940, 420 1020" fill="none" stroke="url(#seaGrad)" stroke-width="2.0" stroke-dasharray="5,4" opacity="0.8"/>
+    
+    <!-- Sub-hub strong feeder trunks -->
+    <line x1="451.2" y1="268.0" x2="397.9" y2="255.8" stroke="#2563EB" stroke-width="2.2" stroke-dasharray="4,3" opacity="0.85"/>
+    <line x1="386.9" y1="412.3" x2="549.1" y2="585.5" stroke="#0284C7" stroke-width="2.2" stroke-dasharray="4,3" opacity="0.85"/>
+    <line x1="612.9" y1="737.5" x2="549.1" y2="585.5" stroke="#0284C7" stroke-width="2.2" stroke-dasharray="4,3" opacity="0.85"/>
+    <line x1="538.2" y1="811.5" x2="452.0" y2="937.1" stroke="#2563EB" stroke-width="2.2" stroke-dasharray="4,3" opacity="0.85"/>
+    <line x1="611.5" y1="840.0" x2="452.0" y2="937.1" stroke="#2563EB" stroke-width="2.2" stroke-dasharray="4,3" opacity="0.85"/>
+    <line x1="391.1" y1="985.8" x2="452.0" y2="937.1" stroke="#059669" stroke-width="2.6" stroke-dasharray="4,3" opacity="0.9"/>
+
+    <!-- 85+ Dense spoke lines connecting every provincial and satellite node into regional hubs -->
+    <line x1="342.3" y1="136.5" x2="397.9" y2="255.8" stroke="#60A5FA" stroke-width="1.1" stroke-dasharray="3,2.5" opacity="0.75"/>
+    <line x1="423.7" y1="147.0" x2="397.9" y2="255.8" stroke="#60A5FA" stroke-width="1.1" stroke-dasharray="3,2.5" opacity="0.75"/>
+    <line x1="396.7" y1="181.5" x2="397.9" y2="255.8" stroke="#60A5FA" stroke-width="1.1" stroke-dasharray="3,2.5" opacity="0.75"/>
+    <line x1="357.3" y1="203.0" x2="397.9" y2="255.8" stroke="#60A5FA" stroke-width="1.1" stroke-dasharray="3,2.5" opacity="0.75"/>
+    <line x1="277.6" y1="158.9" x2="397.9" y2="255.8" stroke="#60A5FA" stroke-width="1.1" stroke-dasharray="3,2.5" opacity="0.75"/>
+    <line x1="334.8" y1="210.0" x2="397.9" y2="255.8" stroke="#60A5FA" stroke-width="1.1" stroke-dasharray="3,2.5" opacity="0.75"/>
+    <line x1="245.5" y1="164.9" x2="397.9" y2="255.8" stroke="#60A5FA" stroke-width="1.1" stroke-dasharray="3,2.5" opacity="0.75"/>
+    <line x1="217.0" y1="232.0" x2="397.9" y2="255.8" stroke="#60A5FA" stroke-width="1.1" stroke-dasharray="3,2.5" opacity="0.75"/>
+    <line x1="274.0" y1="235.9" x2="397.9" y2="255.8" stroke="#60A5FA" stroke-width="1.1" stroke-dasharray="3,2.5" opacity="0.75"/>
+    <line x1="364.6" y1="269.9" x2="397.9" y2="255.8" stroke="#60A5FA" stroke-width="1.1" stroke-dasharray="3,2.5" opacity="0.75"/>
+    <line x1="357.9" y1="236.2" x2="397.9" y2="255.8" stroke="#60A5FA" stroke-width="1.1" stroke-dasharray="3,2.5" opacity="0.75"/>
+    <line x1="382.0" y1="237.2" x2="397.9" y2="255.8" stroke="#60A5FA" stroke-width="1.1" stroke-dasharray="3,2.5" opacity="0.75"/>
+    <line x1="397.5" y1="218.2" x2="397.9" y2="255.8" stroke="#60A5FA" stroke-width="1.1" stroke-dasharray="3,2.5" opacity="0.75"/>
+    <line x1="455.9" y1="200.9" x2="397.9" y2="255.8" stroke="#60A5FA" stroke-width="1.1" stroke-dasharray="3,2.5" opacity="0.75"/>
+    <line x1="419.7" y1="239.5" x2="397.9" y2="255.8" stroke="#60A5FA" stroke-width="1.1" stroke-dasharray="3,2.5" opacity="0.75"/>
+    <line x1="412.1" y1="245.3" x2="397.9" y2="255.8" stroke="#60A5FA" stroke-width="1.1" stroke-dasharray="3,2.5" opacity="0.75"/>
+    <line x1="475.8" y1="261.0" x2="451.2" y2="268.0" stroke="#60A5FA" stroke-width="1.1" stroke-dasharray="3,2.5" opacity="0.75"/>
+    <line x1="533.1" y1="222.5" x2="451.2" y2="268.0" stroke="#60A5FA" stroke-width="1.1" stroke-dasharray="3,2.5" opacity="0.75"/>
+    <line x1="427.3" y1="261.9" x2="397.9" y2="255.8" stroke="#93C5FD" stroke-width="0.8" stroke-dasharray="2.5,2.5" opacity="0.55"/>
+    <line x1="410.5" y1="281.2" x2="397.9" y2="255.8" stroke="#60A5FA" stroke-width="1.1" stroke-dasharray="3,2.5" opacity="0.75"/>
+    <line x1="401.6" y1="287.9" x2="397.9" y2="255.8" stroke="#60A5FA" stroke-width="1.1" stroke-dasharray="3,2.5" opacity="0.75"/>
+    <line x1="418.0" y1="295.3" x2="397.9" y2="255.8" stroke="#60A5FA" stroke-width="1.1" stroke-dasharray="3,2.5" opacity="0.75"/>
+    <line x1="428.7" y1="294.5" x2="397.9" y2="255.8" stroke="#60A5FA" stroke-width="1.1" stroke-dasharray="3,2.5" opacity="0.75"/>
+    <line x1="405.6" y1="307.5" x2="397.9" y2="255.8" stroke="#60A5FA" stroke-width="1.1" stroke-dasharray="3,2.5" opacity="0.75"/>
+    <line x1="375.6" y1="248.7" x2="397.9" y2="255.8" stroke="#93C5FD" stroke-width="0.8" stroke-dasharray="2.5,2.5" opacity="0.55"/>
+    <line x1="392.8" y1="259.5" x2="397.9" y2="255.8" stroke="#93C5FD" stroke-width="0.8" stroke-dasharray="2.5,2.5" opacity="0.55"/>
+    <line x1="397.3" y1="248.7" x2="397.9" y2="255.8" stroke="#93C5FD" stroke-width="0.8" stroke-dasharray="2.5,2.5" opacity="0.55"/>
+    <line x1="403.1" y1="255.4" x2="397.9" y2="255.8" stroke="#93C5FD" stroke-width="0.8" stroke-dasharray="2.5,2.5" opacity="0.55"/>
+    <line x1="367.6" y1="245.7" x2="397.9" y2="255.8" stroke="#93C5FD" stroke-width="0.8" stroke-dasharray="2.5,2.5" opacity="0.55"/>
+    <line x1="397.6" y1="239.7" x2="397.9" y2="255.8" stroke="#93C5FD" stroke-width="0.8" stroke-dasharray="2.5,2.5" opacity="0.55"/>
+    <line x1="405.3" y1="249.7" x2="397.9" y2="255.8" stroke="#93C5FD" stroke-width="0.8" stroke-dasharray="2.5,2.5" opacity="0.55"/>
+    <line x1="432.8" y1="249.0" x2="397.9" y2="255.8" stroke="#93C5FD" stroke-width="0.8" stroke-dasharray="2.5,2.5" opacity="0.55"/>
+    <line x1="456.4" y1="255.7" x2="451.2" y2="268.0" stroke="#93C5FD" stroke-width="0.8" stroke-dasharray="2.5,2.5" opacity="0.55"/>
+    <line x1="489.0" y1="256.4" x2="451.2" y2="268.0" stroke="#93C5FD" stroke-width="0.8" stroke-dasharray="2.5,2.5" opacity="0.55"/>
+    <line x1="393.5" y1="337.0" x2="386.9" y2="412.3" stroke="#60A5FA" stroke-width="1.1" stroke-dasharray="3,2.5" opacity="0.75"/>
+    <line x1="398.3" y1="318.8" x2="386.9" y2="412.3" stroke="#93C5FD" stroke-width="0.8" stroke-dasharray="2.5,2.5" opacity="0.55"/>
+    <line x1="380.4" y1="391.9" x2="386.9" y2="412.3" stroke="#93C5FD" stroke-width="0.8" stroke-dasharray="2.5,2.5" opacity="0.55"/>
+    <line x1="401.2" y1="434.2" x2="386.9" y2="412.3" stroke="#60A5FA" stroke-width="1.1" stroke-dasharray="3,2.5" opacity="0.75"/>
+    <line x1="425.1" y1="451.8" x2="549.1" y2="585.5" stroke="#93C5FD" stroke-width="0.8" stroke-dasharray="2.5,2.5" opacity="0.55"/>
+    <line x1="445.6" y1="492.3" x2="549.1" y2="585.5" stroke="#60A5FA" stroke-width="1.1" stroke-dasharray="3,2.5" opacity="0.75"/>
+    <line x1="434.1" y1="473.7" x2="549.1" y2="585.5" stroke="#93C5FD" stroke-width="0.8" stroke-dasharray="2.5,2.5" opacity="0.55"/>
+    <line x1="477.5" y1="535.7" x2="549.1" y2="585.5" stroke="#60A5FA" stroke-width="1.1" stroke-dasharray="3,2.5" opacity="0.75"/>
+    <line x1="508.9" y1="559.2" x2="549.1" y2="585.5" stroke="#60A5FA" stroke-width="1.1" stroke-dasharray="3,2.5" opacity="0.75"/>
+    <line x1="533.7" y1="568.7" x2="549.1" y2="585.5" stroke="#93C5FD" stroke-width="0.8" stroke-dasharray="2.5,2.5" opacity="0.55"/>
+    <line x1="556.1" y1="598.0" x2="549.1" y2="585.5" stroke="#93C5FD" stroke-width="0.8" stroke-dasharray="2.5,2.5" opacity="0.55"/>
+    <line x1="565.7" y1="618.6" x2="549.1" y2="585.5" stroke="#60A5FA" stroke-width="1.1" stroke-dasharray="3,2.5" opacity="0.75"/>
+    <line x1="579.7" y1="628.5" x2="549.1" y2="585.5" stroke="#93C5FD" stroke-width="0.8" stroke-dasharray="2.5,2.5" opacity="0.55"/>
+    <line x1="585.6" y1="648.5" x2="549.1" y2="585.5" stroke="#60A5FA" stroke-width="1.1" stroke-dasharray="3,2.5" opacity="0.75"/>
+    <line x1="584.8" y1="633.2" x2="549.1" y2="585.5" stroke="#93C5FD" stroke-width="0.8" stroke-dasharray="2.5,2.5" opacity="0.55"/>
+    <line x1="535.0" y1="699.7" x2="549.1" y2="585.5" stroke="#60A5FA" stroke-width="1.1" stroke-dasharray="3,2.5" opacity="0.75"/>
+    <line x1="535.0" y1="724.0" x2="549.1" y2="585.5" stroke="#60A5FA" stroke-width="1.1" stroke-dasharray="3,2.5" opacity="0.75"/>
+    <line x1="576.5" y1="724.9" x2="612.9" y2="737.5" stroke="#93C5FD" stroke-width="0.8" stroke-dasharray="2.5,2.5" opacity="0.55"/>
+    <line x1="618.7" y1="783.4" x2="612.9" y2="737.5" stroke="#60A5FA" stroke-width="1.1" stroke-dasharray="3,2.5" opacity="0.75"/>
+    <line x1="612.9" y1="754.2" x2="612.9" y2="737.5" stroke="#93C5FD" stroke-width="0.8" stroke-dasharray="2.5,2.5" opacity="0.55"/>
+    <line x1="514.8" y1="855.9" x2="538.2" y2="811.5" stroke="#60A5FA" stroke-width="1.1" stroke-dasharray="3,2.5" opacity="0.75"/>
+    <line x1="510.7" y1="825.9" x2="538.2" y2="811.5" stroke="#93C5FD" stroke-width="0.8" stroke-dasharray="2.5,2.5" opacity="0.55"/>
+    <line x1="608.5" y1="861.2" x2="611.5" y2="840.0" stroke="#93C5FD" stroke-width="0.8" stroke-dasharray="2.5,2.5" opacity="0.55"/>
+    <line x1="607.2" y1="822.6" x2="611.5" y2="840.0" stroke="#93C5FD" stroke-width="0.8" stroke-dasharray="2.5,2.5" opacity="0.55"/>
+    <line x1="598.2" y1="885.1" x2="611.5" y2="840.0" stroke="#60A5FA" stroke-width="1.1" stroke-dasharray="3,2.5" opacity="0.75"/>
+    <line x1="564.3" y1="859.8" x2="452.0" y2="937.1" stroke="#60A5FA" stroke-width="1.1" stroke-dasharray="3,2.5" opacity="0.75"/>
+    <line x1="522.9" y1="885.8" x2="452.0" y2="937.1" stroke="#60A5FA" stroke-width="1.1" stroke-dasharray="3,2.5" opacity="0.75"/>
+    <line x1="541.4" y1="927.0" x2="452.0" y2="937.1" stroke="#60A5FA" stroke-width="1.1" stroke-dasharray="3,2.5" opacity="0.75"/>
+    <line x1="520.3" y1="944.9" x2="452.0" y2="937.1" stroke="#93C5FD" stroke-width="0.8" stroke-dasharray="2.5,2.5" opacity="0.55"/>
+    <line x1="463.7" y1="886.9" x2="452.0" y2="937.1" stroke="#60A5FA" stroke-width="1.1" stroke-dasharray="3,2.5" opacity="0.75"/>
+    <line x1="450.7" y1="890.4" x2="452.0" y2="937.1" stroke="#93C5FD" stroke-width="0.8" stroke-dasharray="2.5,2.5" opacity="0.55"/>
+    <line x1="413.5" y1="901.7" x2="452.0" y2="937.1" stroke="#60A5FA" stroke-width="1.1" stroke-dasharray="3,2.5" opacity="0.75"/>
+    <line x1="418.7" y1="917.0" x2="452.0" y2="937.1" stroke="#93C5FD" stroke-width="0.8" stroke-dasharray="2.5,2.5" opacity="0.55"/>
+    <line x1="448.9" y1="923.6" x2="452.0" y2="937.1" stroke="#60A5FA" stroke-width="1.1" stroke-dasharray="3,2.5" opacity="0.75"/>
+    <line x1="445.6" y1="912.3" x2="452.0" y2="937.1" stroke="#93C5FD" stroke-width="0.8" stroke-dasharray="2.5,2.5" opacity="0.55"/>
+    <line x1="457.1" y1="929.0" x2="452.0" y2="937.1" stroke="#93C5FD" stroke-width="0.8" stroke-dasharray="2.5,2.5" opacity="0.55"/>
+    <line x1="461.1" y1="925.1" x2="452.0" y2="937.1" stroke="#60A5FA" stroke-width="1.1" stroke-dasharray="3,2.5" opacity="0.75"/>
+    <line x1="467.9" y1="936.9" x2="452.0" y2="937.1" stroke="#93C5FD" stroke-width="0.8" stroke-dasharray="2.5,2.5" opacity="0.55"/>
+    <line x1="486.4" y1="927.0" x2="452.0" y2="937.1" stroke="#93C5FD" stroke-width="0.8" stroke-dasharray="2.5,2.5" opacity="0.55"/>
+    <line x1="481.9" y1="955.8" x2="452.0" y2="937.1" stroke="#93C5FD" stroke-width="0.8" stroke-dasharray="2.5,2.5" opacity="0.55"/>
+    <line x1="476.2" y1="965.5" x2="452.0" y2="937.1" stroke="#60A5FA" stroke-width="1.1" stroke-dasharray="3,2.5" opacity="0.75"/>
+    <line x1="473.7" y1="953.6" x2="452.0" y2="937.1" stroke="#93C5FD" stroke-width="0.8" stroke-dasharray="2.5,2.5" opacity="0.55"/>
+    <line x1="439.2" y1="922.3" x2="452.0" y2="937.1" stroke="#93C5FD" stroke-width="0.8" stroke-dasharray="2.5,2.5" opacity="0.55"/>
+    <line x1="444.9" y1="930.3" x2="452.0" y2="937.1" stroke="#93C5FD" stroke-width="0.8" stroke-dasharray="2.5,2.5" opacity="0.55"/>
+    <line x1="456.4" y1="932.3" x2="452.0" y2="937.1" stroke="#93C5FD" stroke-width="0.8" stroke-dasharray="2.5,2.5" opacity="0.55"/>
+    <line x1="444.3" y1="943.6" x2="452.0" y2="937.1" stroke="#93C5FD" stroke-width="0.8" stroke-dasharray="2.5,2.5" opacity="0.55"/>
+    <line x1="453.9" y1="942.9" x2="452.0" y2="937.1" stroke="#93C5FD" stroke-width="0.8" stroke-dasharray="2.5,2.5" opacity="0.55"/>
+    <line x1="433.4" y1="953.6" x2="452.0" y2="937.1" stroke="#60A5FA" stroke-width="1.1" stroke-dasharray="3,2.5" opacity="0.75"/>
+    <line x1="437.9" y1="946.2" x2="452.0" y2="937.1" stroke="#93C5FD" stroke-width="0.8" stroke-dasharray="2.5,2.5" opacity="0.55"/>
+    <line x1="430.2" y1="964.9" x2="452.0" y2="937.1" stroke="#60A5FA" stroke-width="1.1" stroke-dasharray="3,2.5" opacity="0.75"/>
+    <line x1="449.4" y1="964.9" x2="452.0" y2="937.1" stroke="#93C5FD" stroke-width="0.8" stroke-dasharray="2.5,2.5" opacity="0.55"/>
+    <line x1="431.2" y1="972.6" x2="452.0" y2="937.1" stroke="#60A5FA" stroke-width="1.1" stroke-dasharray="3,2.5" opacity="0.75"/>
+    <line x1="429.3" y1="992.8" x2="391.1" y2="985.8" stroke="#60A5FA" stroke-width="1.1" stroke-dasharray="3,2.5" opacity="0.75"/>
+    <line x1="405.4" y1="971.9" x2="391.1" y2="985.8" stroke="#60A5FA" stroke-width="1.1" stroke-dasharray="3,2.5" opacity="0.75"/>
+    <line x1="383.8" y1="958.4" x2="391.1" y2="985.8" stroke="#60A5FA" stroke-width="1.1" stroke-dasharray="3,2.5" opacity="0.75"/>
+    <line x1="391.9" y1="968.8" x2="391.1" y2="985.8" stroke="#93C5FD" stroke-width="0.8" stroke-dasharray="2.5,2.5" opacity="0.55"/>
+    <line x1="370.1" y1="963.8" x2="391.1" y2="985.8" stroke="#60A5FA" stroke-width="1.1" stroke-dasharray="3,2.5" opacity="0.75"/>
+    <line x1="351.0" y1="942.3" x2="391.1" y2="985.8" stroke="#93C5FD" stroke-width="0.8" stroke-dasharray="2.5,2.5" opacity="0.55"/>
+    <line x1="348.5" y1="987.9" x2="391.1" y2="985.8" stroke="#60A5FA" stroke-width="1.1" stroke-dasharray="3,2.5" opacity="0.75"/>
+    <line x1="310.1" y1="963.5" x2="391.1" y2="985.8" stroke="#93C5FD" stroke-width="0.8" stroke-dasharray="2.5,2.5" opacity="0.55"/>
+    <line x1="373.4" y1="1003.1" x2="391.1" y2="985.8" stroke="#60A5FA" stroke-width="1.1" stroke-dasharray="3,2.5" opacity="0.75"/>
+    <line x1="395.7" y1="1002.1" x2="391.1" y2="985.8" stroke="#93C5FD" stroke-width="0.8" stroke-dasharray="2.5,2.5" opacity="0.55"/>
+    <line x1="405.9" y1="1015.1" x2="391.1" y2="985.8" stroke="#60A5FA" stroke-width="1.1" stroke-dasharray="3,2.5" opacity="0.75"/>
+    <line x1="389.6" y1="1035.7" x2="391.1" y2="985.8" stroke="#60A5FA" stroke-width="1.1" stroke-dasharray="3,2.5" opacity="0.75"/>
+    <line x1="353.1" y1="1043.5" x2="391.1" y2="985.8" stroke="#60A5FA" stroke-width="1.1" stroke-dasharray="3,2.5" opacity="0.75"/>
+    <line x1="343.3" y1="1071.9" x2="391.1" y2="985.8" stroke="#93C5FD" stroke-width="0.8" stroke-dasharray="2.5,2.5" opacity="0.55"/>
+
+    <!-- Linehaul Highway Backbone (QL1A & CT.01) -->
+    <path d="M 455.9 200.9 C 448.6 208.3, 421.8 236.2, 412.1 245.3 C 402.4 254.5, 399.0 245.4, 397.9 255.8 C 396.8 266.2, 406.3 294.0, 405.6 307.5 C 404.9 321.0, 396.6 319.5, 393.5 337.0 C 390.4 354.5, 385.6 396.1, 386.9 412.3 C 388.2 428.5, 391.4 420.9, 401.2 434.2 C 411.0 447.5, 432.9 475.4, 445.6 492.3 C 458.3 509.2, 466.9 524.6, 477.5 535.7 C 488.1 546.9, 497.0 550.9, 508.9 559.2 C 520.8 567.5, 539.6 575.6, 549.1 585.5 C 558.6 595.4, 559.6 608.1, 565.7 618.6 C 571.8 629.1, 577.7 628.7, 585.6 648.5 C 593.5 668.3, 607.4 715.0, 612.9 737.5 C 618.4 760.0, 618.9 766.3, 618.7 783.4 C 618.5 800.5, 614.9 823.0, 611.5 840.0 C 608.1 857.0, 609.9 870.6, 598.2 885.1 C 586.5 899.6, 564.2 920.3, 541.4 927.0 C 518.5 933.7, 476.0 923.4, 461.1 925.1 C 446.2 926.8, 456.6 932.4, 452.0 937.1 C 447.4 941.9, 437.0 949.0, 433.4 953.6 C 429.8 958.2, 434.9 961.9, 430.2 964.9 C 425.5 967.9, 411.9 968.4, 405.4 971.9 C 398.9 975.4, 399.8 973.9, 391.1 985.8 C 382.4 997.7, 359.4 1033.9, 353.1 1043.5" fill="none" stroke="#60A5FA" stroke-width="7" opacity="0.25"/>
+    <path d="M 455.9 200.9 C 448.6 208.3, 421.8 236.2, 412.1 245.3 C 402.4 254.5, 399.0 245.4, 397.9 255.8 C 396.8 266.2, 406.3 294.0, 405.6 307.5 C 404.9 321.0, 396.6 319.5, 393.5 337.0 C 390.4 354.5, 385.6 396.1, 386.9 412.3 C 388.2 428.5, 391.4 420.9, 401.2 434.2 C 411.0 447.5, 432.9 475.4, 445.6 492.3 C 458.3 509.2, 466.9 524.6, 477.5 535.7 C 488.1 546.9, 497.0 550.9, 508.9 559.2 C 520.8 567.5, 539.6 575.6, 549.1 585.5 C 558.6 595.4, 559.6 608.1, 565.7 618.6 C 571.8 629.1, 577.7 628.7, 585.6 648.5 C 593.5 668.3, 607.4 715.0, 612.9 737.5 C 618.4 760.0, 618.9 766.3, 618.7 783.4 C 618.5 800.5, 614.9 823.0, 611.5 840.0 C 608.1 857.0, 609.9 870.6, 598.2 885.1 C 586.5 899.6, 564.2 920.3, 541.4 927.0 C 518.5 933.7, 476.0 923.4, 461.1 925.1 C 446.2 926.8, 456.6 932.4, 452.0 937.1 C 447.4 941.9, 437.0 949.0, 433.4 953.6 C 429.8 958.2, 434.9 961.9, 430.2 964.9 C 425.5 967.9, 411.9 968.4, 405.4 971.9 C 398.9 975.4, 399.8 973.9, 391.1 985.8 C 382.4 997.7, 359.4 1033.9, 353.1 1043.5" fill="none" stroke="url(#linehaulGrad)" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M 455.9 200.9 C 448.6 208.3, 421.8 236.2, 412.1 245.3 C 402.4 254.5, 399.0 245.4, 397.9 255.8 C 396.8 266.2, 406.3 294.0, 405.6 307.5 C 404.9 321.0, 396.6 319.5, 393.5 337.0 C 390.4 354.5, 385.6 396.1, 386.9 412.3 C 388.2 428.5, 391.4 420.9, 401.2 434.2 C 411.0 447.5, 432.9 475.4, 445.6 492.3 C 458.3 509.2, 466.9 524.6, 477.5 535.7 C 488.1 546.9, 497.0 550.9, 508.9 559.2 C 520.8 567.5, 539.6 575.6, 549.1 585.5 C 558.6 595.4, 559.6 608.1, 565.7 618.6 C 571.8 629.1, 577.7 628.7, 585.6 648.5 C 593.5 668.3, 607.4 715.0, 612.9 737.5 C 618.4 760.0, 618.9 766.3, 618.7 783.4 C 618.5 800.5, 614.9 823.0, 611.5 840.0 C 608.1 857.0, 609.9 870.6, 598.2 885.1 C 586.5 899.6, 564.2 920.3, 541.4 927.0 C 518.5 933.7, 476.0 923.4, 461.1 925.1 C 446.2 926.8, 456.6 932.4, 452.0 937.1 C 447.4 941.9, 437.0 949.0, 433.4 953.6 C 429.8 958.2, 434.9 961.9, 430.2 964.9 C 425.5 967.9, 411.9 968.4, 405.4 971.9 C 398.9 975.4, 399.8 973.9, 391.1 985.8 C 382.4 997.7, 359.4 1033.9, 353.1 1043.5" fill="none" stroke="#FFFFFF" stroke-width="0.7" stroke-dasharray="4,3" opacity="0.95"/>
+
+
+    <!-- ================= DENSE NETWORK NODES (PROVINCES, DISTRICTS, SATELLITES) ================= -->
+    <g id="denseNetworkNodes">
+      <circle cx="342.3" cy="136.5" r="3.8" fill="#1D4ED8" stroke="#FFFFFF" stroke-width="1.2"/>
+    <text x="336.3" y="139.5" fill="#1E293B" font-size="8.5" font-weight="700" text-anchor="end">Hà Giang</text>
+    <circle cx="423.7" cy="147.0" r="3.8" fill="#1D4ED8" stroke="#FFFFFF" stroke-width="1.2"/>
+    <text x="429.7" y="150.0" fill="#1E293B" font-size="8.5" font-weight="700">Cao Bằng</text>
+    <circle cx="396.7" cy="181.5" r="3.8" fill="#1D4ED8" stroke="#FFFFFF" stroke-width="1.2"/>
+    <text x="402.7" y="184.5" fill="#1E293B" font-size="8.5" font-weight="700">Bắc Kạn</text>
+    <circle cx="357.3" cy="203.0" r="3.8" fill="#1D4ED8" stroke="#FFFFFF" stroke-width="1.2"/>
+    <text x="351.3" y="206.0" fill="#1E293B" font-size="8.5" font-weight="700" text-anchor="end">Tuyên Quang</text>
+    <circle cx="277.6" cy="158.9" r="3.8" fill="#1D4ED8" stroke="#FFFFFF" stroke-width="1.2"/>
+    <text x="271.6" y="161.9" fill="#1E293B" font-size="8.5" font-weight="700" text-anchor="end">Lào Cai</text>
+    <circle cx="334.8" cy="210.0" r="3.8" fill="#1D4ED8" stroke="#FFFFFF" stroke-width="1.2"/>
+    <circle cx="245.5" cy="164.9" r="3.8" fill="#1D4ED8" stroke="#FFFFFF" stroke-width="1.2"/>
+    <text x="239.5" y="167.9" fill="#1E293B" font-size="8.5" font-weight="700" text-anchor="end">Lai Châu</text>
+    <circle cx="217.0" cy="232.0" r="3.8" fill="#1D4ED8" stroke="#FFFFFF" stroke-width="1.2"/>
+    <text x="211.0" y="235.0" fill="#1E293B" font-size="8.5" font-weight="700" text-anchor="end">Điện Biên</text>
+    <circle cx="274.0" cy="235.9" r="3.8" fill="#1D4ED8" stroke="#FFFFFF" stroke-width="1.2"/>
+    <text x="268.0" y="238.9" fill="#1E293B" font-size="8.5" font-weight="700" text-anchor="end">Sơn La</text>
+    <circle cx="364.6" cy="269.9" r="3.8" fill="#1D4ED8" stroke="#FFFFFF" stroke-width="1.2"/>
+    <text x="358.6" y="272.9" fill="#1E293B" font-size="8.5" font-weight="700" text-anchor="end">Hòa Bình</text>
+    <circle cx="357.9" cy="236.2" r="3.8" fill="#1D4ED8" stroke="#FFFFFF" stroke-width="1.2"/>
+    <text x="351.9" y="239.2" fill="#1E293B" font-size="8.5" font-weight="700" text-anchor="end">Phú Thọ</text>
+    <circle cx="382.0" cy="237.2" r="3.8" fill="#1D4ED8" stroke="#FFFFFF" stroke-width="1.2"/>
+    <circle cx="397.5" cy="218.2" r="3.8" fill="#1D4ED8" stroke="#FFFFFF" stroke-width="1.2"/>
+    <text x="403.5" y="221.2" fill="#1E293B" font-size="8.5" font-weight="700">Thái Nguyên</text>
+    <circle cx="455.9" cy="200.9" r="3.8" fill="#1D4ED8" stroke="#FFFFFF" stroke-width="1.2"/>
+    <text x="461.9" y="203.9" fill="#1E293B" font-size="8.5" font-weight="700">Lạng Sơn</text>
+    <circle cx="419.7" cy="239.5" r="3.8" fill="#1D4ED8" stroke="#FFFFFF" stroke-width="1.2"/>
+    <text x="425.7" y="242.5" fill="#1E293B" font-size="8.5" font-weight="700">Bắc Giang</text>
+    <circle cx="412.1" cy="245.3" r="3.8" fill="#1D4ED8" stroke="#FFFFFF" stroke-width="1.2"/>
+    <text x="418.1" y="248.3" fill="#1E293B" font-size="8.5" font-weight="700">Bắc Ninh</text>
+    <circle cx="475.8" cy="261.0" r="3.8" fill="#1D4ED8" stroke="#FFFFFF" stroke-width="1.2"/>
+    <text x="481.8" y="264.0" fill="#1E293B" font-size="8.5" font-weight="700">Quảng Ninh</text>
+    <circle cx="533.1" cy="222.5" r="3.8" fill="#1D4ED8" stroke="#FFFFFF" stroke-width="1.2"/>
+    <text x="539.1" y="225.5" fill="#1E293B" font-size="8.5" font-weight="700">Móng Cái</text>
+    <circle cx="427.3" cy="261.9" r="2.6" fill="#3B82F6" stroke="#FFFFFF" stroke-width="0.8" opacity="0.9"/>
+    <circle cx="410.5" cy="281.2" r="3.8" fill="#1D4ED8" stroke="#FFFFFF" stroke-width="1.2"/>
+    <circle cx="401.6" cy="287.9" r="3.8" fill="#1D4ED8" stroke="#FFFFFF" stroke-width="1.2"/>
+    <text x="395.6" y="290.9" fill="#1E293B" font-size="8.5" font-weight="700" text-anchor="end">Hà Nam</text>
+    <circle cx="418.0" cy="295.3" r="3.8" fill="#1D4ED8" stroke="#FFFFFF" stroke-width="1.2"/>
+    <text x="424.0" y="298.3" fill="#1E293B" font-size="8.5" font-weight="700">Nam Định</text>
+    <circle cx="428.7" cy="294.5" r="3.8" fill="#1D4ED8" stroke="#FFFFFF" stroke-width="1.2"/>
+    <text x="434.7" y="297.5" fill="#1E293B" font-size="8.5" font-weight="700">Thái Bình</text>
+    <circle cx="405.6" cy="307.5" r="3.8" fill="#1D4ED8" stroke="#FFFFFF" stroke-width="1.2"/>
+    <text x="399.6" y="310.5" fill="#1E293B" font-size="8.5" font-weight="700" text-anchor="end">Ninh Bình</text>
+    <circle cx="375.6" cy="248.7" r="2.6" fill="#3B82F6" stroke="#FFFFFF" stroke-width="0.8" opacity="0.9"/>
+    <circle cx="392.8" cy="259.5" r="2.6" fill="#3B82F6" stroke="#FFFFFF" stroke-width="0.8" opacity="0.9"/>
+    <circle cx="397.3" cy="248.7" r="2.6" fill="#3B82F6" stroke="#FFFFFF" stroke-width="0.8" opacity="0.9"/>
+    <circle cx="403.1" cy="255.4" r="2.6" fill="#3B82F6" stroke="#FFFFFF" stroke-width="0.8" opacity="0.9"/>
+    <circle cx="367.6" cy="245.7" r="2.6" fill="#3B82F6" stroke="#FFFFFF" stroke-width="0.8" opacity="0.9"/>
+    <circle cx="397.6" cy="239.7" r="2.6" fill="#3B82F6" stroke="#FFFFFF" stroke-width="0.8" opacity="0.9"/>
+    <circle cx="405.3" cy="249.7" r="2.6" fill="#3B82F6" stroke="#FFFFFF" stroke-width="0.8" opacity="0.9"/>
+    <circle cx="432.8" cy="249.0" r="2.6" fill="#3B82F6" stroke="#FFFFFF" stroke-width="0.8" opacity="0.9"/>
+    <circle cx="456.4" cy="255.7" r="2.6" fill="#3B82F6" stroke="#FFFFFF" stroke-width="0.8" opacity="0.9"/>
+    <circle cx="489.0" cy="256.4" r="2.6" fill="#3B82F6" stroke="#FFFFFF" stroke-width="0.8" opacity="0.9"/>
+    <circle cx="393.5" cy="337.0" r="3.8" fill="#1D4ED8" stroke="#FFFFFF" stroke-width="1.2"/>
+    <text x="399.5" y="340.0" fill="#1E293B" font-size="8.5" font-weight="700">Thanh Hóa</text>
+    <circle cx="398.3" cy="318.8" r="2.6" fill="#3B82F6" stroke="#FFFFFF" stroke-width="0.8" opacity="0.9"/>
+    <circle cx="380.4" cy="391.9" r="2.6" fill="#3B82F6" stroke="#FFFFFF" stroke-width="0.8" opacity="0.9"/>
+    <circle cx="401.2" cy="434.2" r="3.8" fill="#1D4ED8" stroke="#FFFFFF" stroke-width="1.2"/>
+    <text x="407.2" y="437.2" fill="#1E293B" font-size="8.5" font-weight="700">Hà Tĩnh</text>
+    <circle cx="425.1" cy="451.8" r="2.6" fill="#3B82F6" stroke="#FFFFFF" stroke-width="0.8" opacity="0.9"/>
+    <circle cx="445.6" cy="492.3" r="3.8" fill="#1D4ED8" stroke="#FFFFFF" stroke-width="1.2"/>
+    <text x="451.6" y="495.3" fill="#1E293B" font-size="8.5" font-weight="700">Đồng Hới</text>
+    <circle cx="434.1" cy="473.7" r="2.6" fill="#3B82F6" stroke="#FFFFFF" stroke-width="0.8" opacity="0.9"/>
+    <circle cx="477.5" cy="535.7" r="3.8" fill="#1D4ED8" stroke="#FFFFFF" stroke-width="1.2"/>
+    <text x="471.5" y="538.7" fill="#1E293B" font-size="8.5" font-weight="700" text-anchor="end">Quảng Trị</text>
+    <circle cx="508.9" cy="559.2" r="3.8" fill="#1D4ED8" stroke="#FFFFFF" stroke-width="1.2"/>
+    <text x="502.9" y="562.2" fill="#1E293B" font-size="8.5" font-weight="700" text-anchor="end">Huế</text>
+    <circle cx="533.7" cy="568.7" r="2.6" fill="#3B82F6" stroke="#FFFFFF" stroke-width="0.8" opacity="0.9"/>
+    <circle cx="556.1" cy="598.0" r="2.6" fill="#3B82F6" stroke="#FFFFFF" stroke-width="0.8" opacity="0.9"/>
+    <circle cx="565.7" cy="618.6" r="3.8" fill="#1D4ED8" stroke="#FFFFFF" stroke-width="1.2"/>
+    <text x="571.7" y="621.6" fill="#1E293B" font-size="8.5" font-weight="700">Tam Kỳ</text>
+    <circle cx="579.7" cy="628.5" r="2.6" fill="#3B82F6" stroke="#FFFFFF" stroke-width="0.8" opacity="0.9"/>
+    <circle cx="585.6" cy="648.5" r="3.8" fill="#1D4ED8" stroke="#FFFFFF" stroke-width="1.2"/>
+    <text x="591.6" y="651.5" fill="#1E293B" font-size="8.5" font-weight="700">Quảng Ngãi</text>
+    <circle cx="584.8" cy="633.2" r="2.6" fill="#3B82F6" stroke="#FFFFFF" stroke-width="0.8" opacity="0.9"/>
+    <circle cx="535.0" cy="699.7" r="3.8" fill="#1D4ED8" stroke="#FFFFFF" stroke-width="1.2"/>
+    <text x="529.0" y="702.7" fill="#1E293B" font-size="8.5" font-weight="700" text-anchor="end">Kon Tum</text>
+    <circle cx="535.0" cy="724.0" r="3.8" fill="#1D4ED8" stroke="#FFFFFF" stroke-width="1.2"/>
+    <text x="529.0" y="727.0" fill="#1E293B" font-size="8.5" font-weight="700" text-anchor="end">Pleiku</text>
+    <circle cx="576.5" cy="724.9" r="2.6" fill="#3B82F6" stroke="#FFFFFF" stroke-width="0.8" opacity="0.9"/>
+    <circle cx="618.7" cy="783.4" r="3.8" fill="#1D4ED8" stroke="#FFFFFF" stroke-width="1.2"/>
+    <text x="624.7" y="786.4" fill="#1E293B" font-size="8.5" font-weight="700">Tuy Hòa</text>
+    <circle cx="612.9" cy="754.2" r="2.6" fill="#3B82F6" stroke="#FFFFFF" stroke-width="0.8" opacity="0.9"/>
+    <circle cx="514.8" cy="855.9" r="3.8" fill="#1D4ED8" stroke="#FFFFFF" stroke-width="1.2"/>
+    <text x="520.8" y="858.9" fill="#1E293B" font-size="8.5" font-weight="700">Gia Nghĩa</text>
+    <circle cx="510.7" cy="825.9" r="2.6" fill="#3B82F6" stroke="#FFFFFF" stroke-width="0.8" opacity="0.9"/>
+    <circle cx="608.5" cy="861.2" r="2.6" fill="#3B82F6" stroke="#FFFFFF" stroke-width="0.8" opacity="0.9"/>
+    <circle cx="607.2" cy="822.6" r="2.6" fill="#3B82F6" stroke="#FFFFFF" stroke-width="0.8" opacity="0.9"/>
+    <circle cx="598.2" cy="885.1" r="3.8" fill="#1D4ED8" stroke="#FFFFFF" stroke-width="1.2"/>
+    <text x="604.2" y="888.1" fill="#1E293B" font-size="8.5" font-weight="700">Phan Rang</text>
+    <circle cx="564.3" cy="859.8" r="3.8" fill="#1D4ED8" stroke="#FFFFFF" stroke-width="1.2"/>
+    <text x="570.3" y="862.8" fill="#1E293B" font-size="8.5" font-weight="700">Đà Lạt</text>
+    <circle cx="522.9" cy="885.8" r="3.8" fill="#1D4ED8" stroke="#FFFFFF" stroke-width="1.2"/>
+    <text x="516.9" y="888.8" fill="#1E293B" font-size="8.5" font-weight="700" text-anchor="end">Bảo Lộc</text>
+    <circle cx="541.4" cy="927.0" r="3.8" fill="#1D4ED8" stroke="#FFFFFF" stroke-width="1.2"/>
+    <text x="547.4" y="930.0" fill="#1E293B" font-size="8.5" font-weight="700">Phan Thiết</text>
+    <circle cx="520.3" cy="944.9" r="2.6" fill="#3B82F6" stroke="#FFFFFF" stroke-width="0.8" opacity="0.9"/>
+    <circle cx="463.7" cy="886.9" r="3.8" fill="#1D4ED8" stroke="#FFFFFF" stroke-width="1.2"/>
+    <text x="469.7" y="889.9" fill="#1E293B" font-size="8.5" font-weight="700">Đồng Xoài</text>
+    <circle cx="450.7" cy="890.4" r="2.6" fill="#3B82F6" stroke="#FFFFFF" stroke-width="0.8" opacity="0.9"/>
+    <circle cx="413.5" cy="901.7" r="3.8" fill="#1D4ED8" stroke="#FFFFFF" stroke-width="1.2"/>
+    <text x="407.5" y="904.7" fill="#1E293B" font-size="8.5" font-weight="700" text-anchor="end">Tây Ninh</text>
+    <circle cx="418.7" cy="917.0" r="2.6" fill="#3B82F6" stroke="#FFFFFF" stroke-width="0.8" opacity="0.9"/>
+    <circle cx="448.9" cy="923.6" r="3.8" fill="#1D4ED8" stroke="#FFFFFF" stroke-width="1.2"/>
+    <text x="442.9" y="926.6" fill="#1E293B" font-size="8.5" font-weight="700" text-anchor="end">Bình Dương</text>
+    <circle cx="445.6" cy="912.3" r="2.6" fill="#3B82F6" stroke="#FFFFFF" stroke-width="0.8" opacity="0.9"/>
+    <circle cx="457.1" cy="929.0" r="2.6" fill="#3B82F6" stroke="#FFFFFF" stroke-width="0.8" opacity="0.9"/>
+    <circle cx="461.1" cy="925.1" r="3.8" fill="#1D4ED8" stroke="#FFFFFF" stroke-width="1.2"/>
+    <text x="467.1" y="928.1" fill="#1E293B" font-size="8.5" font-weight="700">Đồng Nai</text>
+    <circle cx="467.9" cy="936.9" r="2.6" fill="#3B82F6" stroke="#FFFFFF" stroke-width="0.8" opacity="0.9"/>
+    <circle cx="486.4" cy="927.0" r="2.6" fill="#3B82F6" stroke="#FFFFFF" stroke-width="0.8" opacity="0.9"/>
+    <circle cx="481.9" cy="955.8" r="2.6" fill="#3B82F6" stroke="#FFFFFF" stroke-width="0.8" opacity="0.9"/>
+    <circle cx="476.2" cy="965.5" r="3.8" fill="#1D4ED8" stroke="#FFFFFF" stroke-width="1.2"/>
+    <text x="482.2" y="968.5" fill="#1E293B" font-size="8.5" font-weight="700">Vũng Tàu</text>
+    <circle cx="473.7" cy="953.6" r="2.6" fill="#3B82F6" stroke="#FFFFFF" stroke-width="0.8" opacity="0.9"/>
+    <circle cx="439.2" cy="922.3" r="2.6" fill="#3B82F6" stroke="#FFFFFF" stroke-width="0.8" opacity="0.9"/>
+    <circle cx="444.9" cy="930.3" r="2.6" fill="#3B82F6" stroke="#FFFFFF" stroke-width="0.8" opacity="0.9"/>
+    <circle cx="456.4" cy="932.3" r="2.6" fill="#3B82F6" stroke="#FFFFFF" stroke-width="0.8" opacity="0.9"/>
+    <circle cx="444.3" cy="943.6" r="2.6" fill="#3B82F6" stroke="#FFFFFF" stroke-width="0.8" opacity="0.9"/>
+    <circle cx="453.9" cy="942.9" r="2.6" fill="#3B82F6" stroke="#FFFFFF" stroke-width="0.8" opacity="0.9"/>
+    <circle cx="433.4" cy="953.6" r="3.8" fill="#1D4ED8" stroke="#FFFFFF" stroke-width="1.2"/>
+    <text x="427.4" y="956.6" fill="#1E293B" font-size="8.5" font-weight="700" text-anchor="end">Long An</text>
+    <circle cx="437.9" cy="946.2" r="2.6" fill="#3B82F6" stroke="#FFFFFF" stroke-width="0.8" opacity="0.9"/>
+    <circle cx="430.2" cy="964.9" r="3.8" fill="#1D4ED8" stroke="#FFFFFF" stroke-width="1.2"/>
+    <text x="424.2" y="967.9" fill="#1E293B" font-size="8.5" font-weight="700" text-anchor="end">Tiền Giang</text>
+    <circle cx="449.4" cy="964.9" r="2.6" fill="#3B82F6" stroke="#FFFFFF" stroke-width="0.8" opacity="0.9"/>
+    <circle cx="431.2" cy="972.6" r="3.8" fill="#1D4ED8" stroke="#FFFFFF" stroke-width="1.2"/>
+    <circle cx="429.3" cy="992.8" r="3.8" fill="#1D4ED8" stroke="#FFFFFF" stroke-width="1.2"/>
+    <circle cx="405.4" cy="971.9" r="3.8" fill="#1D4ED8" stroke="#FFFFFF" stroke-width="1.2"/>
+    <circle cx="383.8" cy="958.4" r="3.8" fill="#1D4ED8" stroke="#FFFFFF" stroke-width="1.2"/>
+    <circle cx="391.9" cy="968.8" r="2.6" fill="#3B82F6" stroke="#FFFFFF" stroke-width="0.8" opacity="0.9"/>
+    <circle cx="370.1" cy="963.8" r="3.8" fill="#1D4ED8" stroke="#FFFFFF" stroke-width="1.2"/>
+    <circle cx="351.0" cy="942.3" r="2.6" fill="#3B82F6" stroke="#FFFFFF" stroke-width="0.8" opacity="0.9"/>
+    <circle cx="348.5" cy="987.9" r="3.8" fill="#1D4ED8" stroke="#FFFFFF" stroke-width="1.2"/>
+    <text x="342.5" y="990.9" fill="#1E293B" font-size="8.5" font-weight="700" text-anchor="end">Rạch Giá</text>
+    <circle cx="310.1" cy="963.5" r="2.6" fill="#3B82F6" stroke="#FFFFFF" stroke-width="0.8" opacity="0.9"/>
+    <circle cx="373.4" cy="1003.1" r="3.8" fill="#1D4ED8" stroke="#FFFFFF" stroke-width="1.2"/>
+    <circle cx="395.7" cy="1002.1" r="2.6" fill="#3B82F6" stroke="#FFFFFF" stroke-width="0.8" opacity="0.9"/>
+    <circle cx="405.9" cy="1015.1" r="3.8" fill="#1D4ED8" stroke="#FFFFFF" stroke-width="1.2"/>
+    <circle cx="389.6" cy="1035.7" r="3.8" fill="#1D4ED8" stroke="#FFFFFF" stroke-width="1.2"/>
+    <circle cx="353.1" cy="1043.5" r="3.8" fill="#1D4ED8" stroke="#FFFFFF" stroke-width="1.2"/>
+    <text x="347.1" y="1046.5" fill="#1E293B" font-size="8.5" font-weight="700" text-anchor="end">Cà Mau</text>
+    <circle cx="343.3" cy="1071.9" r="2.6" fill="#3B82F6" stroke="#FFFFFF" stroke-width="0.8" opacity="0.9"/>
+    </g>
+
+    <!-- Regional Sub-Hub Nodes -->
+    <g id="regionalSubHubs">
+      <circle cx="451.2" cy="268.0" r="6.2" fill="#0284C7" stroke="#FFFFFF" stroke-width="1.8"/>
+    <circle cx="451.2" cy="268.0" r="2.2" fill="#FFFFFF"/>
+    <text x="460.2" y="271.5" fill="#0284C7" font-size="9.5" font-weight="800">Hải Phòng (Cảng)</text>
+    <circle cx="386.9" cy="412.3" r="6.2" fill="#0284C7" stroke="#FFFFFF" stroke-width="1.8"/>
+    <circle cx="386.9" cy="412.3" r="2.2" fill="#FFFFFF"/>
+    <text x="395.9" y="415.8" fill="#0284C7" font-size="9.5" font-weight="800">Vinh (Bắc Trung Bộ)</text>
+    <circle cx="612.9" cy="737.5" r="6.2" fill="#0284C7" stroke="#FFFFFF" stroke-width="1.8"/>
+    <circle cx="612.9" cy="737.5" r="2.2" fill="#FFFFFF"/>
+    <text x="621.9" y="741.0" fill="#0284C7" font-size="9.5" font-weight="800">Quy Nhơn (Duyên Hải)</text>
+    <circle cx="538.2" cy="811.5" r="6.2" fill="#0284C7" stroke="#FFFFFF" stroke-width="1.8"/>
+    <circle cx="538.2" cy="811.5" r="2.2" fill="#FFFFFF"/>
+    <text x="547.2" y="815.0" fill="#0284C7" font-size="9.5" font-weight="800">Buôn Ma Thuột (Tây Nguyên)</text>
+    <circle cx="611.5" cy="840.0" r="6.2" fill="#0284C7" stroke="#FFFFFF" stroke-width="1.8"/>
+    <circle cx="611.5" cy="840.0" r="2.2" fill="#FFFFFF"/>
+    <text x="620.5" y="843.5" fill="#0284C7" font-size="9.5" font-weight="800">Nha Trang (Nam Trung Bộ)</text>
+    <circle cx="391.1" cy="985.8" r="6.2" fill="#059669" stroke="#FFFFFF" stroke-width="1.8"/>
+    <circle cx="391.1" cy="985.8" r="2.2" fill="#FFFFFF"/>
+    <text x="391.1" y="976.8" fill="#059669" font-size="9.5" font-weight="800" text-anchor="middle">Cần Thơ (Sub-Hub ĐBSCL)</text>
+    </g>
+
+
+    <!-- ================= 3 REGIONAL MEGA SORTING HUBS (LEVEL 1) ================= -->
+
+    <!-- MEGA HUB 1: HÀ NỘI (001N001) -->
+    <g transform="translate(397.9, 255.8)" filter="url(#hubPulse)">
+      <circle cx="0" cy="0" r="26" fill="#2563EB" fill-opacity="0.12"/>
+      <circle cx="0" cy="0" r="17" fill="#2563EB" fill-opacity="0.22"/>
+      <circle cx="0" cy="0" r="11" fill="#1D4ED8" stroke="#FFFFFF" stroke-width="2.2"/>
+      <circle cx="0" cy="0" r="4" fill="#FFFFFF"/>
+      
+      <rect x="18" y="-18" width="155" height="36" rx="6" fill="#FFFFFF" fill-opacity="0.97" stroke="#2563EB" stroke-width="1.2" filter="url(#cleanShadow)"/>
+      <text x="26" y="-5" fill="#1E293B" font-size="10" font-weight="800">MEGA HUB MIỀN BẮC</text>
+      <rect x="122" y="-16" width="45" height="14" rx="3" fill="#EFF6FF"/>
+      <text x="144" y="-6" fill="#1D4ED8" font-size="7.5" font-weight="800" text-anchor="middle">001N001</text>
+      <text x="26" y="10" fill="#64748B" font-size="8" font-weight="600">Hà Nội • &gt;50,000 kiện/h</text>
+    </g>
+
+    <!-- MEGA HUB 2: ĐÀ NẴNG (002C001) -->
+    <g transform="translate(549.1, 585.5)" filter="url(#hubPulse)">
+      <circle cx="0" cy="0" r="25" fill="#0284C7" fill-opacity="0.12"/>
+      <circle cx="0" cy="0" r="16" fill="#0284C7" fill-opacity="0.22"/>
+      <circle cx="0" cy="0" r="10.5" fill="#0284C7" stroke="#FFFFFF" stroke-width="2.2"/>
+      <circle cx="0" cy="0" r="4" fill="#FFFFFF"/>
+
+      <rect x="-175" y="-18" width="160" height="36" rx="6" fill="#FFFFFF" fill-opacity="0.97" stroke="#0284C7" stroke-width="1.2" filter="url(#cleanShadow)"/>
+      <text x="-167" y="-5" fill="#1E293B" font-size="10" font-weight="800">MEGA HUB MIỀN TRUNG</text>
+      <rect x="-62" y="-16" width="42" height="14" rx="3" fill="#F0F9FF"/>
+      <text x="-41" y="-6" fill="#0284C7" font-size="7.5" font-weight="800" text-anchor="middle">002C001</text>
+      <text x="-167" y="10" fill="#64748B" font-size="8" font-weight="600">Đà Nẵng • &gt;40,000 kiện/h</text>
+    </g>
+
+    <!-- MEGA HUB 3: TP. HỒ CHÍ MINH (003S001) -->
+    <g transform="translate(452.0, 937.1)" filter="url(#hubPulse)">
+      <circle cx="0" cy="0" r="28" fill="#2563EB" fill-opacity="0.12"/>
+      <circle cx="0" cy="0" r="18" fill="#2563EB" fill-opacity="0.22"/>
+      <circle cx="0" cy="0" r="12" fill="#1D4ED8" stroke="#FFFFFF" stroke-width="2.2"/>
+      <circle cx="0" cy="0" r="4.5" fill="#FFFFFF"/>
+
+      <rect x="20" y="-18" width="160" height="36" rx="6" fill="#FFFFFF" fill-opacity="0.97" stroke="#2563EB" stroke-width="1.2" filter="url(#cleanShadow)"/>
+      <text x="28" y="-5" fill="#1E293B" font-size="10" font-weight="800">MEGA HUB MIỀN NAM</text>
+      <rect x="127" y="-16" width="45" height="14" rx="3" fill="#EFF6FF"/>
+      <text x="149" y="-6" fill="#1D4ED8" font-size="7.5" font-weight="800" text-anchor="middle">003S001</text>
+      <text x="28" y="10" fill="#64748B" font-size="8" font-weight="600">TP.HCM • &gt;60,000 kiện/h</text>
+    </g>
+
+
+    <!-- ================= SUBTLE 5-STEP JOURNEY CALLOUT POINTS ================= -->
+    <!-- Point 1: Gò Vấp Pickup -->
+    <g transform="translate(424.0, 919.1)">
+      <circle cx="0" cy="0" r="10" fill="#F59E0B" stroke="#FFFFFF" stroke-width="1.8"/>
+      <text x="0" y="3.5" fill="#FFFFFF" font-size="9" font-weight="900" text-anchor="middle">1</text>
+      <line x1="0" y1="0" x2="28.0" y2="18.0" stroke="#F59E0B" stroke-width="1.5" stroke-dasharray="2,2"/>
+    </g>
+
+    <!-- Point 2: Hub SGN Inbound -->
+    <g transform="translate(434.0, 957.1)">
+      <circle cx="0" cy="0" r="9" fill="#2563EB" stroke="#FFFFFF" stroke-width="1.8"/>
+      <text x="0" y="3" fill="#FFFFFF" font-size="8.5" font-weight="900" text-anchor="middle">2</text>
+    </g>
+
+    <!-- Point 3: Linehaul Trunk North-South -->
+    <g transform="translate(460, 485)">
+      <circle cx="0" cy="0" r="10" fill="#10B981" stroke="#FFFFFF" stroke-width="1.8"/>
+      <text x="0" y="3.5" fill="#FFFFFF" font-size="9" font-weight="900" text-anchor="middle">3</text>
+    </g>
+
+    <!-- Point 4: Hub HAN Outbound -->
+    <g transform="translate(381.9, 273.8)">
+      <circle cx="0" cy="0" r="9" fill="#7C3AED" stroke="#FFFFFF" stroke-width="1.8"/>
+      <text x="0" y="3" fill="#FFFFFF" font-size="8.5" font-weight="900" text-anchor="middle">4</text>
+    </g>
+
+    <!-- Point 5: Ba Đình Last-Mile Delivery -->
+    <g transform="translate(373.9, 237.8)">
+      <circle cx="0" cy="0" r="10" fill="#059669" stroke="#FFFFFF" stroke-width="1.8"/>
+      <text x="0" y="3.5" fill="#FFFFFF" font-size="9" font-weight="900" text-anchor="middle">5</text>
+      <line x1="0" y1="0" x2="24.0" y2="18.0" stroke="#059669" stroke-width="1.5" stroke-dasharray="2,2"/>
+    </g>
+
+
+    <!-- ================= FLOATING MAP OVERLAY (TOP-LEFT HUD) ================= -->
+    <g transform="translate(45, 45)">
+      <rect x="0" y="0" width="280" height="42" rx="7" fill="#FFFFFF" fill-opacity="0.96" stroke="#CBD5E1" stroke-width="1" filter="url(#cleanShadow)"/>
+      <rect x="11" y="11" width="58" height="20" rx="4" fill="#1E3A8A"/>
+      <text x="40" y="25" fill="#FFFFFF" font-size="10" font-weight="900" letter-spacing="1" text-anchor="middle">NEXUS</text>
+      <text x="78" y="25.5" fill="#1E293B" font-size="12" font-weight="800" letter-spacing="0.5">LOGISTICS NETWORK MAP</text>
+    </g>
+
+    <!-- Nautical Compass Rose -->
+    <g transform="translate(760, 85)">
+      <circle cx="0" cy="0" r="28" fill="#FFFFFF" fill-opacity="0.95" stroke="#CBD5E1" stroke-width="1" filter="url(#cleanShadow)"/>
+      <polygon points="0,-20 4,-5 0,0" fill="#EF4444"/>
+      <polygon points="0,-20 -4,-5 0,0" fill="#DC2626"/>
+      <polygon points="0,20 4,5 0,0" fill="#1E293B"/>
+      <polygon points="0,20 -4,5 0,0" fill="#334155"/>
+      <polygon points="20,0 5,4 0,0" fill="#1E293B"/>
+      <polygon points="20,0 5,-4 0,0" fill="#334155"/>
+      <polygon points="-20,0 -5,4 0,0" fill="#1E293B"/>
+      <polygon points="-20,0 -5,-4 0,0" fill="#334155"/>
+      <circle cx="0" cy="0" r="2.5" fill="#FFFFFF" stroke="#0F172A" stroke-width="0.8"/>
+      <text x="0" y="-24" fill="#EF4444" font-size="9" font-weight="900" text-anchor="middle">N</text>
+    </g>
+
+    <!-- Scale Bar -->
+    <g transform="translate(480, 1140)">
+      <rect x="-8" y="-14" width="200" height="24" rx="4" fill="#FFFFFF" fill-opacity="0.92" stroke="#CBD5E1" stroke-width="0.8"/>
+      <line x1="0" y1="0" x2="180" y2="0" stroke="#0F172A" stroke-width="2"/>
+      <line x1="0" y1="-3" x2="0" y2="3" stroke="#0F172A" stroke-width="1"/>
+      <line x1="90" y1="-3" x2="90" y2="3" stroke="#0F172A" stroke-width="1"/>
+      <line x1="180" y1="-3" x2="180" y2="3" stroke="#0F172A" stroke-width="1"/>
+      <text x="0" y="-5" fill="#0F172A" font-size="7.5" font-weight="700">0</text>
+      <text x="85" y="-5" fill="#0F172A" font-size="7.5" font-weight="700">150</text>
+      <text x="165" y="-5" fill="#0F172A" font-size="7.5" font-weight="700">300 km</text>
+      <text x="90" y="8" fill="#64748B" font-size="7" font-weight="600" text-anchor="middle">TỶ LỆ BẢN ĐỒ 1 : 4,000,000</text>
+    </g>
+
+  </g> <!-- End mapClip -->
+
+
+</svg>

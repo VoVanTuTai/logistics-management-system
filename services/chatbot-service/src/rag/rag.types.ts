@@ -66,6 +66,29 @@ export interface ChatResponseDto {
   shipmentCards?: ShipmentCardDto[];
   actionChips?: ActionChipDto[];
   orderFormRequested?: boolean;
+  orderFormData?: {
+    senderName?: string;
+    senderPhone?: string;
+    senderAddress?: string;
+    senderCity?: string;
+    senderDistrict?: string;
+    senderWard?: string;
+    receiverName?: string;
+    receiverPhone?: string;
+    receiverAddress?: string;
+    receiverCity?: string;
+    receiverDistrict?: string;
+    receiverWard?: string;
+    itemName?: string;
+    weightKg?: number;
+    lengthCm?: number;
+    widthCm?: number;
+    heightCm?: number;
+    codAmount?: number;
+    payer?: 'SENDER' | 'RECEIVER';
+    shippingFee?: number;
+    notes?: string;
+  };
   orderConfirmation?: {
     senderName?: string;
     senderPhone?: string;

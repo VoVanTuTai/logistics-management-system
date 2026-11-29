@@ -162,11 +162,24 @@ export function HomeScreen(): React.JSX.Element {
     });
   }, [tasks]);
 
+  const rescheduledTasks = useMemo(() => {
+    return tasks.filter((task) => {
+      const noteText = (task.note || '').toLowerCase();
+      return (
+        noteText.includes('hẹn') ||
+        noteText.includes('reschedule') ||
+        noteText.includes('giao lại') ||
+        noteText.includes('chatbot')
+      );
+    });
+  }, [tasks]);
+
   const newTasks = useMemo(() => {
     return tasks.filter((task) => task.status === 'ASSIGNED');
   }, [tasks]);
 
   const prevAssignedIdsRef = React.useRef<Set<string>>(new Set());
+  const prevRescheduledIdsRef = React.useRef<Set<string>>(new Set());
   const isInitialLoadRef = React.useRef(true);
 
   React.useEffect(() => {
@@ -177,15 +190,35 @@ export function HomeScreen(): React.JSX.Element {
         .map((t) => t.id),
     );
 
+    const currentRescheduledIds = new Set(
+      tasksQuery.data
+        .filter((t) => {
+          const noteText = (t.note || '').toLowerCase();
+          return (
+            noteText.includes('hẹn') ||
+            noteText.includes('reschedule') ||
+            noteText.includes('giao lại') ||
+            noteText.includes('chatbot')
+          );
+        })
+        .map((t) => t.id),
+    );
+
     if (!isInitialLoadRef.current) {
-      let hasNewAssigned = false;
+      let hasNewNotification = false;
       for (const id of currentAssignedIds) {
         if (!prevAssignedIdsRef.current.has(id)) {
-          hasNewAssigned = true;
+          hasNewNotification = true;
           break;
         }
       }
-      if (hasNewAssigned) {
+      for (const id of currentRescheduledIds) {
+        if (!prevRescheduledIdsRef.current.has(id)) {
+          hasNewNotification = true;
+          break;
+        }
+      }
+      if (hasNewNotification) {
         playNotificationChimeSound();
       }
     } else {
@@ -193,9 +226,11 @@ export function HomeScreen(): React.JSX.Element {
     }
 
     prevAssignedIdsRef.current = currentAssignedIds;
+    prevRescheduledIdsRef.current = currentRescheduledIds;
   }, [tasksQuery.data]);
 
-  const notificationCount = transferredTasks.length + newTasks.length;
+  const notificationCount =
+    transferredTasks.length + newTasks.length + rescheduledTasks.length;
 
   const todayTasksCount = useMemo(() => {
     const todayStr = new Date().toDateString();
@@ -281,14 +316,25 @@ export function HomeScreen(): React.JSX.Element {
           ) : null}
 
           <NotificationBanner
-            title={transferredTasks.length > 0 ? 'Có đơn điều phối mới' : 'Thông báo vận hành'}
+            title={
+              rescheduledTasks.length > 0
+                ? 'Khách hẹn giao lại (Chatbot)'
+                : transferredTasks.length > 0
+                ? 'Có đơn điều phối mới'
+                : 'Thông báo vận hành'
+            }
             message={
-              transferredTasks.length > 0
+              rescheduledTasks.length > 0
+                ? `Có ${rescheduledTasks.length} đơn người nhận đã hẹn lại lịch giao qua Chatbot.`
+                : transferredTasks.length > 0
                 ? `Có ${transferredTasks.length} đơn chuyển từ shipper khác & ${newTasks.length} đơn cần giao nhận.`
                 : `Đã nhận ${todayTasksCount} nhiệm vụ trong ca hôm nay.`
             }
             badgeCount={notificationCount}
-            onPress={() => setNotificationModalVisible(true)}
+            onPress={() => {
+              playNotificationChimeSound();
+              setNotificationModalVisible(true);
+            }}
           />
 
           <QuickStatsRow

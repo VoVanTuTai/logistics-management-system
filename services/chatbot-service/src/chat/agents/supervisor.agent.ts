@@ -132,6 +132,7 @@ export class SupervisorAgent {
       `Khách đang chat: ${userLabel}.\n` +
       `Phong cách: Trò chuyện tự nhiên, ngắn gọn, thân thiện (xưng "em", gọi "anh/chị"), tổng hợp mạch lạc thông tin từ các Agent chuyên trách dưới đây, văn bản thuần không emoji/LaTeX.\n` +
       `Quy tắc hoàn thành: Luôn trả lời dứt điểm và trọn vẹn từng câu ý. Tuyệt đối không dừng giữa chừng, không bỏ lửng câu với công thức hay ký tự dở dang như '=', ':', 'theo'.\n` +
+      `Quy tắc bồi thường: Tránh lạm dụng trích dẫn khô khan điều luật (như "Điều 25 Nghị định 47", "Điều 40 Luật Bưu chính") trừ khi khách hỏi đích danh về căn cứ luật. Hãy giải thích trực tiếp quyền lợi, mức đền bù (4 lần cước với gói tiêu chuẩn hoặc 100% khi có bảo hiểm khai giá) và quy trình khiếu nại thân thiện, dễ hiểu.\n` +
       (fullContext ? `\n${fullContext}` : '');
 
     // Route directly to Supervisor LLM (Gemini / fallback) when merging multi-agent work or Supervisor-direct turns

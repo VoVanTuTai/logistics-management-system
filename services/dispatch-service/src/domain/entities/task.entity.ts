@@ -49,6 +49,7 @@ export interface ReassignTaskInput {
 
 export interface UpdateTaskStatusInput {
   status: Extract<TaskStatus, 'COMPLETED' | 'CANCELLED'>;
+  note?: string | null;
 }
 
 export interface ListTasksFilters {

@@ -98,27 +98,31 @@ export const HmasStateAnnotation = Annotation.Root({
     default: () => [],
   }),
   shipmentCards: Annotation<ShipmentCardDto[] | undefined>({
-    reducer: (curr, update) => (update !== undefined ? update : curr),
+    reducer: (curr, update) => (update !== undefined ? (update === null ? undefined : update) : curr),
     default: () => undefined,
   }),
   actionChips: Annotation<ActionChipDto[] | undefined>({
-    reducer: (curr, update) => (update !== undefined ? update : curr),
+    reducer: (curr, update) => (update !== undefined ? (update === null ? undefined : update) : curr),
     default: () => undefined,
   }),
   orderFormRequested: Annotation<boolean | undefined>({
-    reducer: (curr, update) => (update !== undefined ? update : curr),
+    reducer: (curr, update) => (update !== undefined ? (update === null ? undefined : update) : curr),
+    default: () => undefined,
+  }),
+  orderFormData: Annotation<OrderDataDto | undefined>({
+    reducer: (curr, update) => (update !== undefined ? (update === null ? undefined : update) : curr),
     default: () => undefined,
   }),
   orderConfirmation: Annotation<OrderDataDto | undefined>({
-    reducer: (curr, update) => (update !== undefined ? update : curr),
+    reducer: (curr, update) => (update !== undefined ? (update === null ? undefined : update) : curr),
     default: () => undefined,
   }),
   claimFormRequested: Annotation<boolean | undefined>({
-    reducer: (curr, update) => (update !== undefined ? update : curr),
+    reducer: (curr, update) => (update !== undefined ? (update === null ? undefined : update) : curr),
     default: () => undefined,
   }),
   claimFormData: Annotation<any | undefined>({
-    reducer: (curr, update) => (update !== undefined ? update : curr),
+    reducer: (curr, update) => (update !== undefined ? (update === null ? undefined : update) : curr),
     default: () => undefined,
   }),
   sessionPatch: Annotation<Partial<ChatSessionContext>>({

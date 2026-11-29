@@ -127,6 +127,17 @@ export function CustomerServiceTicketsPage(): React.JSX.Element {
 
   useEffect(() => {
     loadTickets();
+    const interval = setInterval(() => {
+      loadTickets();
+    }, 15000);
+    const handleFocus = () => {
+      loadTickets();
+    };
+    window.addEventListener('focus', handleFocus);
+    return () => {
+      clearInterval(interval);
+      window.removeEventListener('focus', handleFocus);
+    };
   }, []);
 
   // Compute stats

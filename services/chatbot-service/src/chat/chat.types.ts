@@ -138,6 +138,7 @@ export interface OrchestrationResult {
   shipmentCards?: ShipmentCardDto[];
   actionChips?: ActionChipDto[];
   orderFormRequested?: boolean;
+  orderFormData?: OrderDataDto;
   orderConfirmation?: OrderDataDto;
   claimFormRequested?: boolean;
   claimFormData?: {

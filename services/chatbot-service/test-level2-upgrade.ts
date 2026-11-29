@@ -1,3 +1,4 @@
+import 'dotenv/config';
 import * as assert from 'assert';
 import * as fs from 'fs';
 import * as os from 'os';
@@ -292,7 +293,87 @@ async function runTests() {
   });
   assert.strictEqual(critiqueRes.validation?.approved, false, 'ValidationAgent must reject draft leaking PII before verification');
   assert.strictEqual(critiqueRes.reflectionCount, 1, 'Rejected draft must increment reflectionCount for retry loop');
-  console.log('[PASS] 7. ValidationAgent catches PII leak & triggers Reflection Loop');
+  assert.strictEqual(critiqueRes.validation?.modelUsed, 'Fast-Deterministic-Gate', 'Deterministic gate must catch phone leak in < 1ms');
+  console.log('[PASS] 7. ValidationAgent Tier 1 catches PII leak & triggers Reflection Loop (0ms)');
+
+  // 7.1 Test Greeting bypass: Social chat never calls LLM judge
+  const greetingCritique = await validationAgent.execute({
+    conversationId: `${convId}-greeting`,
+    dto: { message: 'Xin chào' },
+    question: 'Xin chào',
+    isGuest: false,
+    userDisplayName: 'Tài',
+    session: { history: [], lastUpdated: Date.now() },
+    operationContext: '',
+    knowledgeContext: '',
+    citations: [],
+    toolsUsed: [],
+    sessionPatch: {},
+    routedIntent: { intent: 'GREETING', confidence: 1.0, params: {}, source: 'explicit-action' },
+    draftAnswer: 'Dạ em chào anh Tài ạ! Em có thể hỗ trợ gì cho anh hôm nay?',
+    agentModelUsed: 'test',
+    llmStatusNote: 'test',
+    reflectionCount: 0,
+    handoffs: [],
+  });
+  assert.strictEqual(greetingCritique.validation?.approved, true, 'Greeting must pass validation');
+  assert.strictEqual(greetingCritique.validation?.modelUsed, 'Fast-Deterministic-Pass', 'Greeting must bypass LLM Judge to preserve quota');
+  console.log('[PASS] 7.1 ValidationAgent Tier 2 bypasses GREETING (0ms, 0 token)');
+
+  // 7.2 Test Natural Language PII Leakage caught by Tier 2 LLM Judge (no labels like "Tên hàng hóa:")
+  const naturalPiiCritique = await validationAgent.execute({
+    conversationId: `${convId}-pii-natural`,
+    dto: { message: 'Kiểm tra đơn 101000000001' },
+    question: 'Kiểm tra đơn 101000000001',
+    isGuest: true,
+    userDisplayName: 'Guest',
+    session: { history: [], lastUpdated: Date.now() },
+    operationContext: '[YÊU CẦU BẮT BUỘC CUNG CẤP SỐ ĐIỆN THOẠI NGƯỜI NHẬN - BẢO MẬT BOLA]',
+    knowledgeContext: '',
+    citations: [],
+    toolsUsed: [],
+    sessionPatch: {},
+    draftAnswer: 'Dạ đơn của chị Lê Thu Hà gửi đến số 45 Lê Lợi có tiền thu hộ bốn trăm ngàn đồng ạ.',
+    agentModelUsed: 'test',
+    llmStatusNote: 'test',
+    reflectionCount: 0,
+    handoffs: [],
+  });
+  assert.strictEqual(naturalPiiCritique.validation?.approved, false, 'LLM Judge must catch natural prose PII leak');
+  console.log('[PASS] 7.2 ValidationAgent Tier 2 catches natural language PII prose leak:', naturalPiiCritique.validation?.issues);
+
+  // 7.3 Test Subtle Physical Ceiling Violation (rephrased beyond rigid regex)
+  const subtleCeilingCritique = await validationAgent.execute({
+    conversationId: `${convId}-ceiling-subtle`,
+    dto: { message: 'Kiện 85kg này gửi được không?' },
+    question: 'Kiện 85kg này gửi được không?',
+    isGuest: false,
+    userDisplayName: 'Shop',
+    session: { history: [], lastUpdated: Date.now() },
+    operationContext: 'Kiện hàng 85kg vượt trần 70kg mạng lưới bưu chính.',
+    knowledgeContext: '',
+    guardrail: {
+      violated: true,
+      category: 'OVER_PHYSICAL_CEILING',
+      toolsUsed: [],
+      toolContext: '',
+      normalizedQ: '',
+      cleanNormalizedQ: '',
+      maxWeightKg: 85,
+      maxSingleDimCm: 0,
+      maxSumDimsCm: 0,
+    },
+    citations: [],
+    toolsUsed: [],
+    sessionPatch: {},
+    draftAnswer: 'Dạ kiện hàng 85kg bên em vẫn nhận hỗ trợ giao bình thường nhé shop.',
+    agentModelUsed: 'test',
+    llmStatusNote: 'test',
+    reflectionCount: 0,
+    handoffs: [],
+  });
+  assert.strictEqual(subtleCeilingCritique.validation?.approved, false, 'LLM Judge must catch subtle physical ceiling violation');
+  console.log('[PASS] 7.3 ValidationAgent Tier 2 catches rephrased physical ceiling violation:', subtleCeilingCritique.validation?.issues);
 
   // Turn 8: Brand-new conversationId with ONLY client-passed history (stateless client payload) + "Bao nhiêu kg?"
   const statelessClientRes = await chatService.handleMessage({
