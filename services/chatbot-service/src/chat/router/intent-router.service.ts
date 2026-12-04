@@ -40,14 +40,14 @@ const ROUTER_TOOLS: LlmToolDefinition[] = [
     function: {
       name: 'follow_up_shipment',
       description:
-        'Người dùng hỏi nối tiếp về đơn hàng đang nói đến trong lịch sử chat (VD: "Nó nặng bao nhiêu?", "Tiền COD bao nhiêu?", "Người gửi là ai?", "Giao đến quận nào?", "Khi nào giao?", "Ai phát đơn đó?").',
+        'Người dùng hỏi nối tiếp về đơn hàng đang nói đến trong lịch sử chat (VD: "Nó nặng bao nhiêu?", "Tiền COD bao nhiêu?", "Phí vận chuyển của đơn hàng là bao nhiêu?", "Người gửi là ai?", "Giao đến quận nào?", "Khi nào giao?", "Ai phát đơn đó?").',
       parameters: {
         type: 'object',
         properties: {
           trackingCode: { type: 'string', description: 'Mã vận đơn nếu được nhắc lại, hoặc để trống để lấy từ ngữ cảnh phiên' },
           attribute: {
             type: 'string',
-            enum: ['weight', 'cod', 'location', 'eta', 'sender', 'receiver', 'address', 'courier', 'timeline', 'general'],
+            enum: ['weight', 'cod', 'shippingFee', 'location', 'eta', 'sender', 'receiver', 'address', 'courier', 'timeline', 'general'],
             description: 'Thuộc tính khách đang hỏi về đơn hàng',
           },
         },
@@ -387,6 +387,30 @@ export class IntentRouterService {
       };
     }
 
+    if (/^(?:toi muon |giup toi )?(?:tao don|len don)\b/i.test(normalizedQ) &&
+      /\b(?:nguoi gui|nguoi nhan)\b/i.test(normalizedQ) &&
+      !/\b(?:huong dan|quy dinh|chinh sach|bao gia|uoc tinh|du toan)\b/i.test(normalizedQ)) {
+      return { intent: 'CREATE_ORDER', confidence: 1, params: { stepAction: 'OPEN_FORM' }, source: 'deterministic-fallback' };
+    }
+
+    if (session.pendingIntent === 'CLAIM' && extractedCode) {
+      return { intent: 'TRACK_CLAIM', confidence: 1, params: { trackingCode: extractedCode, action: 'OPEN_CLAIM_FORM' }, source: 'deterministic-fallback' };
+    }
+
+    const shipmentCode = extractedCode || dto.selectedShipmentCode || session.selectedCode;
+    if (
+      shipmentCode &&
+      /\b(?:phi van chuyen|phi ship|cuoc van chuyen|cuoc phi|tien ship|shipping fee)\b/i.test(normalizedQ) &&
+      /\b(?:don|van don|no|nay|do)\b/i.test(normalizedQ) &&
+      !/\b(?:uoc tinh|du toan|bao gia|chinh sach|quy dinh|neu|tao don|don moi|phi hoan)\b/i.test(normalizedQ)
+    ) {
+      return {
+        intent: 'FOLLOW_UP_SHIPMENT', confidence: 1,
+        params: { trackingCode: shipmentCode, attribute: 'shippingFee' },
+        source: 'deterministic-fallback',
+      };
+    }
+
     // 3. LLM Native Function Calling / Structured Router with Full History
     if (this.llmClient.hasAnyLlmKey()) {
       const sessionHint = [
@@ -411,6 +435,7 @@ export class IntentRouterService {
         `5. Nếu khách viết sai chính tả, nói lóng, đảo ngữ ("ship giùm tui 3 kí từ sg ra huế nhiu xèng") -> bóc tham số vào calculate_pricing; nếu đang pendingIntent=PRICING thì gộp thêm thông tin mới.\n` +
         `6. Nếu khách yêu cầu hủy đơn lần đầu chưa xác nhận rõ -> confirmed=false.\n` +
         `7. ĐẶC BIỆT LƯU Ý VỀ create_order_flow: CHỈ gọi create_order_flow khi khách THỰC SỰ MUỐN MỞ FORM ĐẶT ĐƠN HÀNG MỚI (VD: "tạo đơn ngay", "tôi muốn tạo đơn", "mở form", "lên đơn giúp tôi").\n` +
+        `- NẾU KHÁCH HỎI CƯỚC CỦA ĐƠN ĐÃ CÓ ("phí vận chuyển của đơn hàng", "đơn đó phí ship bao nhiêu") -> gọi follow_up_shipment với attribute=shippingFee. calculate_pricing chỉ dùng dự toán lô hàng mới.\n` +
         `- NẾU KHÁCH HỎI GIÁ/CƯỚC ("bao nhiêu tiền", "hết bao nhiêu", "tính cước", "cước gửi", "giá ship") -> BẮT BUỘC gọi calculate_pricing, KHÔNG được gọi create_order_flow!\n` +
         `- NẾU KHÁCH HỎI CHÍNH SÁCH/HƯỚNG DẪN/THỜI GIAN ("làm sao để tạo đơn", "quy định", "hàng cồng kềnh có nhận không", "giao mất mấy ngày") -> BẮT BUỘC gọi answer_policy_rag!\n` +
         `- NẾU KHÁCH TRA CỨU ĐƠN / SỬA ĐƠN / KHIẾU NẠI -> KHÔNG được gọi create_order_flow!\n` +
@@ -532,7 +557,7 @@ export class IntentRouterService {
       return wrap('SCHEDULE_REDELIVERY', { trackingCode: trackingCode || session.selectedCode });
     }
 
-    if (/\b(?:phieu khieu nai|khieu nai cua toi|kiem tra phieu|cac phieu da tao|trang thai phieu|danh sach khieu nai)\b/i.test(nq)) {
+    if (!/\b(?:tao|lap|mo|gui)\b/i.test(nq) && /\b(?:phieu khieu nai|khieu nai cua toi|kiem tra phieu|cac phieu da tao|trang thai phieu|danh sach khieu nai)\b/i.test(nq)) {
       return wrap('TRACK_CLAIM', { isQueryUserTickets: true, trackingCode: trackingCode || session.selectedCode });
     }
 
@@ -596,7 +621,7 @@ export class IntentRouterService {
       return wrap('FOLLOW_UP_SHIPMENT', { trackingCode: session.selectedCode, attribute: 'general' });
     }
 
-    if (/\b(?:don cua toi|don hang cua toi|cac don|danh sach don|don gan day|don moi|toi co nhung don)\b/i.test(nq)) {
+    if (!isPricingQuery && /\b(?:don cua toi|don hang cua toi|cac don|danh sach don|don gan day|don moi|toi co nhung don)\b/i.test(nq)) {
       return wrap('LIST_USER_SHIPMENTS');
     }
 

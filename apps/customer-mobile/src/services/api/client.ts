@@ -107,7 +107,11 @@ export class CustomerApiClient {
         return result;
       } catch (error) {
         if (error instanceof ApiClientError && !error.isNetworkError) {
-          throw error;
+          // A misrouted Vite host is an unavailable gateway, not an authorization denial.
+          // Retry only this known proxy error; real API 403 responses remain terminal.
+          const hostBlocked = error.status === 403 && typeof error.details === 'string' &&
+            error.details.includes('Blocked request.') && error.details.includes('server.allowedHosts');
+          if (!hostBlocked) throw error;
         }
         lastNetworkError = error;
       }

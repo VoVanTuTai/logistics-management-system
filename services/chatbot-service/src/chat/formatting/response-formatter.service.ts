@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { Citation } from '../../rag/rag.types';
+import { normalizeVietnamese } from '../guardrails/carrier-guardrails.service';
 
 /**
  * Normalizes LLM / fallback text to comply with Carrier tone & formatting policy:
@@ -299,7 +300,13 @@ export class ResponseFormatterService {
       const eta = this.extractLineValue(section, 'Thời gian dự kiến giao');
       const cod = this.extractLineValue(section, 'Tiền thu hộ COD');
       const weight = this.extractLineValue(section, 'Khối lượng');
-      const cleanQ = question.toLowerCase();
+      const cleanQ = normalizeVietnamese(question);
+      if (/\b(?:phi van chuyen|phi ship|cuoc van chuyen|cuoc phi|tien ship|shipping fee)\b/i.test(cleanQ)) {
+        const fee = this.extractLineValue(section, 'Cước vận chuyển');
+        return /^\d/.test(fee)
+          ? `Dạ phí vận chuyển của đơn hàng **${code}** là **${fee}** ạ.`
+          : `Dạ đơn hàng **${code}** chưa có dữ liệu cước vận chuyển trên hệ thống ạ.`;
+      }
       if ((cleanQ.includes('cod') || cleanQ.includes('thu ho')) && (cleanQ.includes('o dau') || cleanQ.includes('o cho nao') || cleanQ.includes('vi tri') || cleanQ.includes('den dau'))) {
         return `Dạ đơn hàng **${code}** hiện đang ở **${loc}** (trạng thái: ${status}) và có tiền thu hộ COD là **${cod || '0 VNĐ'}** ạ.`;
       }
