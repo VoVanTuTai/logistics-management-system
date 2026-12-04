@@ -173,7 +173,7 @@ export class LogisticsOrchestratorService {
         break;
 
       case 'ESCALATE_HUMAN':
-        result = this.handleEscalation(dto, session, routed.params);
+        result = await this.handleEscalation(dto, session, routed.params);
         break;
 
       case 'STORAGE_AGING_POLICY':
@@ -436,6 +436,7 @@ export class LogisticsOrchestratorService {
       `- Trạng thái: ${trackRes.statusText} (${trackRes.status})\n` +
       `- Tên hàng hóa: ${trackRes.itemName || 'Bưu phẩm tiêu chuẩn'}\n` +
       `- Khối lượng: ${trackRes.weightKg ? `${trackRes.weightKg} kg` : 'Chưa ghi nhận chi tiết trên vận đơn (mặc định tiêu chuẩn)'}\n` +
+      `- Cước vận chuyển: ${trackRes.shippingFee === undefined ? 'Chưa có dữ liệu cước trên vận đơn; không tự dự toán hoặc dùng tiền COD thay cước' : `${trackRes.shippingFee.toLocaleString('vi-VN')} VNĐ`}\n` +
       `- Tiền thu hộ COD: ${(trackRes.codAmount ?? 0).toLocaleString('vi-VN')} VNĐ\n` +
       `- Người gửi: ${trackRes.senderName || 'Không rõ'}${trackRes.senderAddress ? ` (${trackRes.senderAddress})` : ''}\n` +
       `- Người nhận: ${trackRes.receiverName || 'Không rõ'}\n` +
@@ -1117,22 +1118,31 @@ export class LogisticsOrchestratorService {
     params: Record<string, any>,
   ): Promise<OrchestrationResult> {
     const claimCode = (params.claimCode || extractClaimCode(dto.message || '') || '').toUpperCase();
-    const trackingCode = (params.trackingCode || extractTrackingCode(dto.message || '') || session.selectedCode || '').toUpperCase();
+    const trackingCode = (dto.claimData?.shipmentCode || params.trackingCode || extractTrackingCode(dto.message || '') || dto.selectedShipmentCode || session.selectedCode || '').toUpperCase();
     const uiAction = dto.action || params.action;
+    const accountPhone = dto.userPhone;
+    const receiverPhone = dto.receiverPhone || session.receiverPhone;
+    if (!trackingCode && !claimCode && (uiAction || params.isDamageReport)) {
+      return {
+        toolsUsed: [], citations: [],
+        toolAugmentedContext: 'Chưa có mã vận đơn để lập phiếu. Hãy hỏi khách mã vận đơn cần khiếu nại; chưa tạo hay chuyển phiếu tới OPS.',
+        sessionPatch: { pendingIntent: 'CLAIM' },
+      };
+    }
 
     // 1. SUBMIT CLAIM TICKET FROM FORM
     if (uiAction === 'SUBMIT_CLAIM_TICKET' && (dto.claimData || params.claimData)) {
       const claimPayload = dto.claimData || params.claimData;
-      const targetCode = (claimPayload.shipmentCode || trackingCode || session.selectedCode || '09412832109').toUpperCase();
-      const shipment = await this.toolsService.trackShipment(targetCode, false);
+      const targetCode = (claimPayload.shipmentCode || trackingCode || session.selectedCode || '').toUpperCase();
+      const shipment = await this.toolsService.trackShipment(targetCode, !accountPhone, receiverPhone, accountPhone);
       const deliveryHub = resolveDeliveringHubFromShipment(shipment);
       const hubName = claimPayload.assignedHubName || deliveryHub.hubName;
       const hubCode = claimPayload.assignedHubCode || deliveryHub.hubCode;
 
       const createdTicket = await this.toolsService.createClaimTicket({
         shipmentCode: targetCode,
-        customerName: claimPayload.customerName || dto.userName || shipment?.receiverName || 'Tài Trần',
-        customerPhone: claimPayload.customerPhone || dto.userPhone || shipment?.receiverPhone || '0941283210',
+        customerName: claimPayload.customerName || dto.userName || shipment?.receiverName || '',
+        customerPhone: claimPayload.customerPhone || dto.userPhone || shipment?.receiverPhone || '',
         category: claimPayload.category || 'DAMAGE_COMPLAINT',
         priority: claimPayload.priority || 'P1_CRITICAL',
         title: claimPayload.title || `Khiếu nại bể vỡ bưu kiện ${targetCode}`,
@@ -1141,6 +1151,14 @@ export class LogisticsOrchestratorService {
         assignedHubName: hubName,
         images: claimPayload.images || [],
       });
+
+      if (!createdTicket.success) {
+        return {
+          toolsUsed: ['createClaimTicket(FAILED)'], citations: [],
+          toolAugmentedContext: createdTicket.message + ' Chưa chuyển phiếu tới OPS; không thông báo thành công hay tự sinh mã phiếu.',
+          sessionPatch: { selectedCode: targetCode, pendingIntent: 'CLAIM' },
+        };
+      }
 
       return {
         toolsUsed: [`createClaimTicket(POST /cskh/tickets -> Postgres: ${createdTicket.ticketCode})`],
@@ -1163,8 +1181,8 @@ export class LogisticsOrchestratorService {
 
     // 2. OPEN CLAIM FORM
     if (uiAction === 'OPEN_CLAIM_FORM') {
-      const code = trackingCode || session.selectedCode || '09412832109';
-      const shipment = await this.toolsService.trackShipment(code, false);
+      const code = trackingCode || session.selectedCode || '';
+      const shipment = await this.toolsService.trackShipment(code, !accountPhone, receiverPhone, accountPhone);
       const { hubCode, hubName } = resolveDeliveringHubFromShipment(shipment);
 
       return {
@@ -1176,11 +1194,11 @@ export class LogisticsOrchestratorService {
         claimFormData: {
           trackingCode: code,
           category: 'DAMAGE_COMPLAINT',
-          customerName: dto.userName || shipment?.receiverName || 'Tài Trần',
-          customerPhone: dto.userPhone || shipment?.receiverPhone || '0941283210',
+          customerName: dto.userName || shipment?.receiverName || '',
+          customerPhone: dto.userPhone || shipment?.receiverPhone || '',
           assignedHubCode: hubCode,
           assignedHubName: hubName,
-          defaultDescription: `Kiện hàng ${code} bị bể vỡ khi nhận hàng, yêu cầu bồi thường theo quy chuẩn bưu chính.`,
+          defaultDescription: '',
         },
         actionChips: [
           { label: 'Khiếu nại của tôi', query: 'Kiểm tra phiếu khiếu nại của tôi' },
@@ -1192,9 +1210,8 @@ export class LogisticsOrchestratorService {
     // 3. QUERY USER'S TICKETS
     const isQueryTickets =
       params.isQueryUserTickets ||
-      /\b(?:kiem tra phieu|danh sach phieu|cac phieu|phieu khieu nai|khieu nai cua toi|trang thai khieu nai)\b/i.test(
-        normalizeVietnamese(dto.message || ''),
-      );
+      (!/\b(?:tao|lap|mo|gui)\b/i.test(normalizeVietnamese(dto.message || '')) &&
+        /\b(?:kiem tra phieu|danh sach phieu|cac phieu|phieu khieu nai|khieu nai cua toi|trang thai khieu nai)\b/i.test(normalizeVietnamese(dto.message || '')));
 
     if (isQueryTickets) {
       const accountPhone = dto.userPhone || (dto.userId && /^\d{9,11}$/.test(dto.userId) ? dto.userId : undefined);
@@ -1219,7 +1236,7 @@ export class LogisticsOrchestratorService {
           citations: [],
           actionChips: [
             { label: 'Tạo phiếu khiếu nại mới', query: 'Mở form khiếu nại' },
-            { label: 'Tra cứu vận đơn', query: `Kiểm tra đơn hàng ${trackingCode || '09412832109'}` },
+            { label: 'Tra cứu vận đơn', query: `Kiểm tra đơn hàng ${trackingCode || ''}` },
           ],
           sessionPatch: {},
         };
@@ -1246,8 +1263,8 @@ export class LogisticsOrchestratorService {
     }
 
     // 5. UNRESOLVABLE INCIDENT / DAMAGE REPORT
-    const code = trackingCode || session.selectedCode || '09412832109';
-    const shipment = await this.toolsService.trackShipment(code, false);
+    const code = trackingCode || session.selectedCode || '';
+    const shipment = await this.toolsService.trackShipment(code, !accountPhone, receiverPhone, accountPhone);
     const { hubCode, hubName } = resolveDeliveringHubFromShipment(shipment);
 
     const userMsgNorm = normalizeVietnamese(dto.message || '');
@@ -1263,8 +1280,8 @@ export class LogisticsOrchestratorService {
       ? {
           trackingCode: code,
           category: 'DAMAGE_COMPLAINT',
-          customerName: dto.userName || shipment?.receiverName || 'Tài Trần',
-          customerPhone: dto.userPhone || shipment?.receiverPhone || '0941283210',
+          customerName: dto.userName || shipment?.receiverName || '',
+          customerPhone: dto.userPhone || shipment?.receiverPhone || '',
           assignedHubCode: hubCode,
           assignedHubName: hubName,
           defaultDescription: `Kiện hàng ${code} bị bể vỡ khi nhận hàng, yêu cầu bồi thường giá trị sản phẩm.`,
@@ -1496,10 +1513,14 @@ export class LogisticsOrchestratorService {
       senderPhone: extracted.senderPhone || accountPhone || '',
       senderCity: extracted.senderCity || 'TP. Hồ Chí Minh',
       senderAddress: extracted.senderAddress || '',
+      senderWard: extracted.senderWard,
+      senderDistrict: extracted.senderDistrict,
       receiverName: extracted.receiverName || '',
       receiverPhone: extracted.receiverPhone || '',
       receiverCity: extracted.receiverCity || 'Hà Nội',
       receiverAddress: extracted.receiverAddress || '',
+      receiverWard: extracted.receiverWard,
+      receiverDistrict: extracted.receiverDistrict,
       itemName: extracted.itemName || 'Bưu phẩm tiêu chuẩn',
       weightKg,
       lengthCm,
@@ -1597,6 +1618,38 @@ export class LogisticsOrchestratorService {
     const extracted: Partial<OrderDataDto> = {};
     if (!text || typeof text !== 'string') return extracted;
 
+    // Labeled parties own their names, phone numbers and addresses. Keep them out of item extraction.
+    let itemText = text;
+    const partyBlocks = Array.from(text.matchAll(/người\s+(gửi|nhận)\s*(?:là\s*|:\s*)?([\s\S]*?)(?=người\s+(?:gửi|nhận)|(?:^|[.;\n])\s*(?:gửi|hàng hóa|tên hàng|thu hộ|cod)\b|$)/gi));
+    for (const block of partyBlocks) {
+      const details = block[2].trim().replace(/[.;\s]+$/, '');
+      const phone = details.match(/(?:\+?84|0)[35789]\d{8}\b/);
+      const name = (phone ? details.slice(0, phone.index) : details.split(/[,;\n]/)[0])
+        .replace(/[,;\s]+$/, '').trim();
+      const address = phone ? details.slice(phone.index! + phone[0].length)
+        .replace(/^[,;\s]+/, '').replace(/^(?:địa chỉ|tại)\s*:?\s*/i, '').trim() : '';
+      const cityPart = address.split(',').at(-1)?.trim() || '';
+      const normalizedCity = normalizeCityName(cityPart.replace(/^TP\.?\s*/i, ''));
+      const city = normalizedCity === 'HO CHI MINH' ? 'TP. Hồ Chí Minh'
+        : normalizedCity === 'HA NOI' ? 'Hà Nội' : cityPart;
+      const ward = address.match(/(?:^|,)\s*((?:Phường|Xã|Thị trấn)\s+[^,]+)/i)?.[1]?.trim();
+      const street = address.split(',')[0]?.trim();
+      if (block[1].toLowerCase() === 'gửi') {
+        if (name) extracted.senderName = name;
+        if (phone) extracted.senderPhone = phone[0];
+        if (address) extracted.senderAddress = street;
+        if (city) extracted.senderCity = city;
+        if (ward) extracted.senderWard = ward;
+      } else {
+        if (name) extracted.receiverName = name;
+        if (phone) extracted.receiverPhone = phone[0];
+        if (address) extracted.receiverAddress = street;
+        if (city) extracted.receiverCity = city;
+        if (ward) extracted.receiverWard = ward;
+      }
+      itemText = itemText.replace(block[0], ' ');
+    }
+
     // 1. Khối lượng (Weight)
     const gramMatch = text.match(/(?:nặng|khoảng|cân nặng|trọng lượng|tầm|cỡ)?\s*(\d+(?:[.,]\d+)?)\s*(?:g|gram|gam)\b/i);
     if (gramMatch) {
@@ -1620,7 +1673,7 @@ export class LogisticsOrchestratorService {
 
     // 3. Tiền thu hộ COD
     const codMatch =
-      text.match(/(?:thu hộ|tiền thu|cod|thu cod|thu tiền)\s*(?:là|khoảng|tầm)?\s*(\d+(?:[.,]\d+)?)\s*(k|nghìn|ngàn|tr|triệu|đ|vnd|vnđ)?\b/i) ||
+      text.match(/(?:thu hộ(?:\s+cod)?|tiền thu|cod|thu cod|thu tiền)\s*(?:là|khoảng|tầm)?\s*(\d+(?:[.,]\d+)?)\s*(k|nghìn|ngàn|tr|triệu|đ|vnd|vnđ)?\b/i) ||
       text.match(/\b(\d+(?:[.,]\d+)?)\s*(k|nghìn|ngàn|tr|triệu)\s*(?:cod|tiền thu|thu hộ)\b/i);
     if (codMatch) {
       const valStr = codMatch[1].replace(/\./g, '').replace(',', '.');
@@ -1706,7 +1759,7 @@ export class LogisticsOrchestratorService {
 
     // 5. Số điện thoại & Người nhận
     const allPhones = Array.from(text.matchAll(/(?:\+?84|0)[35789]\d{8}\b/g)).map((m) => m[0]);
-    if (allPhones.length > 0) {
+    if (!extracted.receiverPhone && allPhones.length > 0) {
       const candidateReceiverPhone = allPhones.find((p) => !phonesMatch(p, defaultSenderPhone));
       extracted.receiverPhone = candidateReceiverPhone || allPhones[0];
     }
@@ -1714,7 +1767,7 @@ export class LogisticsOrchestratorService {
     const receiverNameMatch = text.match(
       /(?:cho|gửi cho|tới|người nhận(?: là)?|khách nhận(?: là)?)\s+(?:anh|chị|em|bác|cô|chú|bạn)?\s*([A-ZÀ-Ỹa-zà-ỹ]+(?:\s+[A-ZÀ-Ỹa-zà-ỹ]+){0,3})/i,
     );
-    if (receiverNameMatch) {
+    if (!extracted.receiverName && receiverNameMatch) {
       const rawName = receiverNameMatch[1].trim();
       const cleanedName = rawName.replace(/\b(?:ở|tại|sđt|sdt|số|đt|cod|thu|tiền|kg|g|từ)\b.*$/i, '').trim();
       if (cleanedName.length >= 2 && !/^(đơn|hàng|gói|thùng)$/i.test(cleanedName)) {
@@ -1726,7 +1779,7 @@ export class LogisticsOrchestratorService {
     }
 
     // 6. Tên hàng hóa
-    const itemMatch = text.match(
+    const itemMatch = itemText.match(
       /(?:gửi|gui|ship|chuyển|chuyen)\s+(?:1\s+|một\s+|gói\s+|thùng\s+|kiện\s+|hộp\s+|cái\s+|chiếc\s+|đơn\s+)?([A-Za-zÀ-ỹ0-9\s\-]+?)(?=\s+(?:nặng|khoảng|tầm|từ|tu|ra|vào|vao|đến|den|tới|toi|cho|cod|thu hộ|\d+\s*kg|\d+\s*g)|\s*$|[,\.])/i,
     );
     if (itemMatch) {
@@ -1748,29 +1801,29 @@ export class LogisticsOrchestratorService {
     return extracted;
   }
 
-  private handleEscalation(
+  private async handleEscalation(
     dto: ChatRequestDto,
     session: ChatSessionContext,
     params: Record<string, any>,
-  ): OrchestrationResult {
-    const trackingNumber = (params.trackingCode || extractTrackingCode(dto.message || '') || session.selectedCode || '').toUpperCase() || undefined;
-    const handover = this.toolsService.escalateToHumanAgent({
-      userId: dto.userId,
-      trackingNumber,
+  ): Promise<OrchestrationResult> {
+    const trackingNumber = (params.trackingCode || extractTrackingCode(dto.message || '') || session.selectedCode || dto.selectedShipmentCode || '').toUpperCase();
+    if (!trackingNumber) {
+      return {
+        toolsUsed: [], citations: [], sessionPatch: {},
+        toolAugmentedContext: 'Hãy hỏi khách mã vận đơn cần CSKH hỗ trợ để chuyển yêu cầu đến đúng bưu cục. Chưa tạo phiếu.',
+      };
+    }
+    const handover = await this.toolsService.escalateToHumanAgent({
+      userId: dto.userId, trackingNumber,
+      customerName: dto.userName, customerPhone: dto.userPhone,
       reason: params.reason || dto.message,
     });
-
     return {
-      toolsUsed: ['escalateToHumanAgent()'],
-      toolAugmentedContext:
-        `\n[KẾT QUẢ ĐIỀU HƯỚNG CHUYÊN VIÊN CSKH CON NGƯỜI]:\n` +
-        `- Mã phiếu yêu cầu hỗ trợ: ${handover.ticketId}\n` +
-        `- Hàng đợi: ${handover.queue} (Ưu tiên: ${handover.priority})\n` +
-        `- Hotline: ${handover.hotline} (${handover.operatingHours})\n` +
-        `- Thời gian chờ dự kiến: ${handover.estimatedWaitTimeSeconds} giây\n` +
-        `- Thông báo hệ thống: ${handover.message}\n`,
-      citations: [],
-      sessionPatch: {},
+      toolsUsed: ['escalateToHumanAgent()'], citations: [],
+      toolAugmentedContext: handover.success
+        ? `Đã lưu phiếu hỗ trợ ${handover.ticketCode} cho vận đơn ${handover.shipmentCode} và chuyển tới OPS ${handover.assignedHubName} (${handover.assignedHubCode}). Trạng thái ${handover.status}. Chuyên viên sẽ tiếp nhận theo SLA ${handover.slaLimitHours} giờ.`
+        : handover.message + ' Chưa chuyển tới OPS, không thông báo đã kết nối nhân viên.',
+      sessionPatch: { selectedCode: trackingNumber },
     };
   }
 

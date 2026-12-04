@@ -958,7 +958,7 @@ const ClaimTicketFormCard: React.FC<{
   assignedHubCode?: string;
   assignedHubName?: string;
   defaultDescription?: string;
-  onSubmit: (data: ClaimFormData) => void;
+  onSubmit: (data: ClaimFormData) => Promise<boolean>;
   onCancel: () => void;
   disabled?: boolean;
 }> = ({
@@ -973,21 +973,14 @@ const ClaimTicketFormCard: React.FC<{
   onCancel,
   disabled = false,
 }) => {
-  const [shipmentCode, setShipmentCode] = useState(defaultTrackingCode || '09412832109');
-  const [customerName, setCustomerName] = useState(defaultCustomerName || 'Tài Trần');
-  const [customerPhone, setCustomerPhone] = useState(defaultCustomerPhone || '0941283210');
+  const [shipmentCode, setShipmentCode] = useState(defaultTrackingCode);
+  const [customerName, setCustomerName] = useState(defaultCustomerName);
+  const [customerPhone, setCustomerPhone] = useState(defaultCustomerPhone);
   const [category, setCategory] = useState(suggestedCategory || 'DAMAGE_COMPLAINT');
   const [description, setDescription] = useState(
-    defaultDescription || 'Tôi mở hộp đồng kiểm trước mặt bưu tá phát hiện ấm trà bị vỡ quai và rạn nắp. Đề nghị bồi thường theo gói bảo hiểm toàn diện 100%.'
+    defaultDescription
   );
-  const [images, setImages] = useState<Array<{ fileName: string; url: string; fileSizeBytes?: number; type?: string }>>([
-    {
-      fileName: 'anh_hien_truong_vo_am_chen.jpg',
-      url: 'https://images.unsplash.com/photo-1544816155-12df9643f363?w=800&auto=format&fit=crop&q=80',
-      fileSizeBytes: 420000,
-      type: 'IMAGE',
-    },
-  ]);
+  const [images, setImages] = useState<Array<{ fileName: string; url: string; fileSizeBytes?: number; type?: string }>>([]);
   const [errorMsg, setErrorMsg] = useState('');
   const [submitted, setSubmitted] = useState(false);
 
@@ -1015,7 +1008,7 @@ const ClaimTicketFormCard: React.FC<{
     setImages((prev) => prev.filter((_, i) => i !== index));
   };
 
-  const handleFormSubmit = (e: React.FormEvent) => {
+  const handleFormSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!shipmentCode.trim()) {
       setErrorMsg('Vui lòng nhập mã vận đơn cần khiếu nại.');
@@ -1025,8 +1018,8 @@ const ClaimTicketFormCard: React.FC<{
       setErrorMsg('Vui lòng mô tả chi tiết sự cố hàng hóa.');
       return;
     }
-    setSubmitted(true);
-    onSubmit({
+    setErrorMsg('');
+    const saved = await onSubmit({
       shipmentCode: shipmentCode.trim().toUpperCase(),
       customerName: customerName.trim(),
       customerPhone: customerPhone.trim(),
@@ -1037,6 +1030,8 @@ const ClaimTicketFormCard: React.FC<{
       assignedHubName,
       images,
     });
+    setSubmitted(saved);
+    if (!saved) setErrorMsg('Chưa gửi được phiếu tới OPS. Vui lòng thử lại.');
   };
 
   if (submitted) {
@@ -1595,9 +1590,9 @@ export const FloatingAiChatWidget: React.FC = () => {
       orderData?: OrderFormData;
       claimData?: ClaimFormData;
     }
-  ) => {
+  ): Promise<boolean> => {
     const query = (textToSend || inputMessage).trim();
-    if (!query || isLoading) return;
+    if (!query || isLoading) return false;
 
     const userMsgId = 'usr_' + Date.now();
     const userMsg: ChatMessage = {
@@ -1702,7 +1697,16 @@ export const FloatingAiChatWidget: React.FC = () => {
       if (responseData.claimFormRequested || options?.action === 'SUBMIT_CLAIM_TICKET') {
         loadCustomerTickets();
       }
+      return options?.action !== 'SUBMIT_CLAIM_TICKET' || Boolean(responseData.toolsUsed?.some((tool: string) => tool.startsWith('createClaimTicket(POST')));
     } catch {
+      if (options?.action === 'SUBMIT_CLAIM_TICKET') {
+        setMessages((prev) => [...prev, {
+          id: 'error_' + Date.now(), sender: 'bot',
+          text: 'Chưa gửi được phiếu khiếu nại tới OPS. Vui lòng thử lại.',
+          time: new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' }),
+        }]);
+        return false;
+      }
       const isZaloQuery = /zalo|tác giả|xin việc|tuyển dụng|liên hệ|developer|contact|cv/i.test(query);
       const isClaimQuery = /CLM|khiếu nại|bồi thường|đền bù/i.test(query);
       const isDamageQuery = /hỏng|hư|bể|vỡ|móp|thiệt hại/i.test(query);
@@ -1744,6 +1748,7 @@ export const FloatingAiChatWidget: React.FC = () => {
     } finally {
       setIsLoading(false);
     }
+    return false;
   };
 
   return (
@@ -1904,7 +1909,7 @@ export const FloatingAiChatWidget: React.FC = () => {
               onBackToChat={() => setActiveTab('chat')}
               onCreateNewClaim={() => {
                 setActiveTab('chat');
-                handleSendMessage('Mở biểu mẫu khiếu nại bưu kiện 09412832109', {
+                handleSendMessage('Mở biểu mẫu khiếu nại', {
                   action: 'OPEN_CLAIM_FORM',
                 });
               }}
@@ -2057,7 +2062,7 @@ export const FloatingAiChatWidget: React.FC = () => {
                       {/* Interactive Claim Ticket Form */}
                       {msg.claimFormRequested && (
                         <ClaimTicketFormCard
-                          defaultTrackingCode={msg.claimFormData?.trackingCode || '09412832109'}
+                          defaultTrackingCode={msg.claimFormData?.trackingCode || ''}
                           defaultCustomerName={userDisplayName || msg.claimFormData?.customerName || ''}
                           defaultCustomerPhone={phone || msg.claimFormData?.customerPhone || ''}
                           suggestedCategory={msg.claimFormData?.category || 'DAMAGE_COMPLAINT'}
@@ -2065,18 +2070,16 @@ export const FloatingAiChatWidget: React.FC = () => {
                           assignedHubName={msg.claimFormData?.assignedHubName || 'Bưu cục phát tiếp nhận'}
                           defaultDescription={msg.claimFormData?.defaultDescription || ''}
                           onSubmit={(claimData) => {
-                            handleSendMessage(
+                            return handleSendMessage(
                               `Gửi khiếu nại đơn hàng ${claimData.shipmentCode}: ${claimData.title}`,
                               {
                                 action: 'SUBMIT_CLAIM_TICKET',
                                 claimData,
                               }
                             );
-                            loadCustomerTickets();
                           }}
-                          onCancel={() => {
-                            handleSendMessage('Hủy tạo phiếu khiếu nại', { action: 'CANCEL_ORDER' });
-                          }}
+                          disabled={isLoading}
+                          onCancel={() => setMessages((prev) => prev.map((item) => item.id === msg.id ? { ...item, claimFormRequested: false } : item))}
                         />
                       )}
 
@@ -2109,7 +2112,7 @@ export const FloatingAiChatWidget: React.FC = () => {
                                 } else if (chip.label === 'Hủy tạo đơn' || chip.query === 'Hủy tạo đơn') {
                                   handleSendMessage('Hủy tạo đơn', { action: 'CANCEL_ORDER' });
                                 } else if (chip.label === 'Tạo phiếu khiếu nại' || chip.query === 'Mở form khiếu nại') {
-                                  handleSendMessage('Mở biểu mẫu khiếu nại bưu kiện 09412832109', { action: 'OPEN_CLAIM_FORM' });
+                                  handleSendMessage('Mở biểu mẫu khiếu nại', { action: 'OPEN_CLAIM_FORM' });
                                 } else if (chip.label === 'Khiếu nại của tôi' || chip.query === 'Kiểm tra phiếu khiếu nại của tôi') {
                                   setActiveTab('tickets');
                                   loadCustomerTickets();

@@ -25,6 +25,7 @@ import {
 import { customerApiClient } from '../services/api/client';
 import { authStore } from '../store/authStore';
 import { appEnv } from '../utils/env';
+import { ClaimTicketForm, type ClaimTicketData, type ClaimFormDefaults } from './ClaimTicketForm';
 import { colors, spacing, shadows, borderRadius } from '../theme';
 
 export interface ShipmentCard {
@@ -57,7 +58,7 @@ interface ChatMessage {
   orderFormData?: any;
   orderConfirmation?: any;
   claimFormRequested?: boolean;
-  claimFormData?: any;
+  claimFormData?: ClaimFormDefaults;
 }
 
 const QUICK_SUGGESTIONS = [
@@ -1611,9 +1612,9 @@ export function FloatingAiChatModal({ visible, onClose }: FloatingAiChatModalPro
     }
   }, [visible, messages]);
 
-  const handleSendMessage = async (textToSend?: string, options?: { action?: string; orderData?: any }) => {
+  const handleSendMessage = async (textToSend?: string, options?: { action?: string; orderData?: any; claimData?: ClaimTicketData }): Promise<boolean> => {
     const query = (textToSend || inputMessage).trim();
-    if (!query || isLoading) return;
+    if (!query || isLoading) return false;
 
     const userMsgId = 'usr_' + Date.now();
     const userMsg: ChatMessage = {
@@ -1646,6 +1647,7 @@ export function FloatingAiChatModal({ visible, onClose }: FloatingAiChatModalPro
         history: recentHistory,
         action: options?.action,
         orderData: options?.orderData,
+        claimData: options?.claimData,
         userId: currentUser?.id || currentUser?.phone || undefined,
         userPhone: currentUser?.phone || undefined,
         userName: currentUser?.displayName || currentUser?.username || undefined,
@@ -1658,7 +1660,8 @@ export function FloatingAiChatModal({ visible, onClose }: FloatingAiChatModalPro
           method: 'POST',
           body: requestPayload,
         });
-      } catch {
+      } catch (error) {
+        if (options?.action === 'SUBMIT_CLAIM_TICKET') throw error;
         // Fallback gọi thẳng sang Chatbot Service hoặc Gateway candidates
         const devHost = Constants.expoConfig?.hostUri?.split(':')[0] || 'localhost';
         const candidateUrls = [
@@ -1708,10 +1711,19 @@ export function FloatingAiChatModal({ visible, onClose }: FloatingAiChatModalPro
           claimFormData: answerData.claimFormData,
         };
         setMessages((prev) => [...prev, botMsg]);
+        return options?.action !== 'SUBMIT_CLAIM_TICKET' || Boolean(answerData.toolsUsed?.some((tool: string) => tool.startsWith('createClaimTicket(POST')));
       } else {
         throw new Error('No answer received from server');
       }
     } catch {
+      if (options?.action === 'SUBMIT_CLAIM_TICKET') {
+        setMessages((prev) => [...prev, {
+          id: 'error_' + Date.now(), sender: 'bot',
+          text: 'Chưa gửi được phiếu khiếu nại tới OPS. Vui lòng thử lại.',
+          time: new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' }),
+        }]);
+        return false;
+      }
       // 2. Fallback thông minh giống 100% Guest Web khi không có kết nối
       const isOrderConfirmation =
         /xác nhận tạo đơn|xac nhan tao don|thanh toán cước|thanh toan cuoc|thanh toán ngay|thanh toan ngay|đồng ý tạo đơn|dong y tao don|ok tạo đơn|ok tao don|tạo đơn luôn|tao don luon|chấp nhận tạo đơn/i.test(query) ||
@@ -1774,6 +1786,7 @@ export function FloatingAiChatModal({ visible, onClose }: FloatingAiChatModalPro
       setIsLoading(false);
       scrollToBottom();
     }
+    return false;
   };
 
   return (
@@ -1926,6 +1939,16 @@ export function FloatingAiChatModal({ visible, onClose }: FloatingAiChatModalPro
                       />
                     )}
 
+                    {msg.claimFormRequested && (
+                      <ClaimTicketForm
+                        defaults={msg.claimFormData} disabled={isLoading}
+                        onSubmit={(claimData) => handleSendMessage(`Gửi phiếu khiếu nại vận đơn ${claimData.shipmentCode}`, {
+                          action: 'SUBMIT_CLAIM_TICKET', claimData,
+                        })}
+                        onCancel={() => setMessages((prev) => prev.map((item) => item.id === msg.id ? { ...item, claimFormRequested: false } : item))}
+                      />
+                    )}
+
                     {/* Order Confirmation Card */}
                     {msg.orderConfirmation && (
                       <View style={formStyles.confirmationCard}>
@@ -2034,7 +2057,7 @@ export function FloatingAiChatModal({ visible, onClose }: FloatingAiChatModalPro
                               } else if (chip.label === 'Hủy tạo đơn' || chip.query === 'Hủy tạo đơn') {
                                 handleSendMessage('Hủy tạo đơn', { action: 'CANCEL_ORDER' });
                               } else if (chip.label === 'Tạo phiếu khiếu nại' || chip.query === 'Mở form khiếu nại') {
-                                handleSendMessage('Mở biểu mẫu khiếu nại bưu kiện 09412832109', { action: 'OPEN_CLAIM_FORM' });
+                                handleSendMessage('Mở biểu mẫu khiếu nại', { action: 'OPEN_CLAIM_FORM' });
                               } else if (chip.label === 'Khiếu nại của tôi' || chip.query === 'Kiểm tra phiếu khiếu nại của tôi') {
                                 handleSendMessage('Kiểm tra danh sách phiếu khiếu nại của tôi');
                               } else {

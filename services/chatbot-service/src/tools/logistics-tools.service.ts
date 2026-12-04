@@ -28,6 +28,7 @@ export interface TrackingResult {
   itemName?: string;
   weightKg?: number;
   codAmount?: number;
+  shippingFee?: number;
   currentLocation?: string;
   estimatedDelivery?: string;
   createdAt?: string;
@@ -268,6 +269,7 @@ export class LogisticsToolsService {
     const effectiveSenderPhone = input.senderPhone || (input.userId && /\d{9,11}/.test(input.userId) ? input.userId : '0901234567');
 
     const trackingResult: TrackingResult = {
+      shippingFee,
       found: true,
       trackingNumber: code,
       status: 'TASK_ASSIGNED',
@@ -687,6 +689,7 @@ export class LogisticsToolsService {
           originHubName,
           itemName: realItemName,
           weightKg: payload.weightKg || pkg.weightKg || meta.package?.weightKg || 0.5,
+          shippingFee: resolveShippingFee(payload, meta, shipData),
           codAmount: payload.codAmount ?? meta.codAmount ?? pkg.codAmount ?? shipData?.codAmount ?? 0,
           currentLocation,
           estimatedDelivery: '18:00 Ngày mai',
@@ -1400,7 +1403,7 @@ export class LogisticsToolsService {
         body: JSON.stringify({
           shipmentCode: cleanShipmentCode,
           customerName: input.customerName || 'Khách hàng',
-          customerPhone: input.customerPhone || '0941283210',
+          customerPhone: input.customerPhone || '',
           customerEmail: input.customerEmail,
           source: 'AI_CHATBOT',
           category: input.category || 'DAMAGE_COMPLAINT',
@@ -1416,8 +1419,9 @@ export class LogisticsToolsService {
 
       if (resp.ok) {
         const data = (await resp.json()) as any;
+        if (!data.ticketCode) throw new Error('Missing persisted ticket code');
         return {
-          success: true,
+          success: true as const,
           ticketCode: data.ticketCode,
           shipmentCode: data.shipmentCode,
           assignedHubCode: data.assignedHubCode,
@@ -1432,18 +1436,7 @@ export class LogisticsToolsService {
       this.logger.warn(`Failed to create ticket on shipment-service: ${(err as Error).message}`);
     }
 
-    const nextCode = `TCK-202609-${Math.floor(100 + Math.random() * 900)}`;
-    return {
-      success: true,
-      ticketCode: nextCode,
-      shipmentCode: cleanShipmentCode,
-      assignedHubCode: hubCode,
-      assignedHubName: hubName,
-      category: input.category || 'DAMAGE_COMPLAINT',
-      status: 'NEW',
-      slaLimitHours: 4,
-      createdAt: new Date().toISOString(),
-    };
+    return { success: false as const, message: 'Chưa lưu được phiếu khiếu nại vào hệ thống OPS. Vui lòng thử gửi lại.' };
   }
 
   /**
@@ -1470,24 +1463,22 @@ export class LogisticsToolsService {
   /**
    * Điều hướng chuyển tiếp sang Chuyên viên CSKH con người (AI Handover to Human Agent)
    */
-  public escalateToHumanAgent(input: {
+  public async escalateToHumanAgent(input: {
     userId?: string;
-    trackingNumber?: string;
+    trackingNumber: string;
+    customerName?: string;
+    customerPhone?: string;
     reason?: string;
   }) {
-    const ticketId = `TICKET-${Date.now().toString(36).toUpperCase()}`;
-    this.logger.log(`Tool escalateToHumanAgent invoked: ticketId=${ticketId}, reason=${input.reason}`);
-
-    return {
-      ticketId,
-      queue: 'TIER_2_HUMAN_SUPPORT',
-      priority: 'HIGH',
-      hotline: '1900-1234 (Phím 1: Giao nhận / Khiếu nại; Phím 2: Bồi thường bưu gửi)',
-      operatingHours: '07:30 - 21:00 hàng ngày (kể cả Thứ 7, Chủ Nhật và ngày lễ)',
-      trackingNumber: input.trackingNumber || 'N/A',
-      estimatedWaitTimeSeconds: 45,
-      message: `Hệ thống đã khởi tạo phiếu yêu cầu hỗ trợ trực tiếp [${ticketId}]. Chuyên viên CSKH Nexus Logistics đang được kết nối trong vòng 45 giây. Quý khách cũng có thể liên hệ tổng đài 1900-1234 để được xử lý khẩn cấp.`,
-    };
+    return this.createClaimTicket({
+      shipmentCode: input.trackingNumber,
+      customerName: input.customerName,
+      customerPhone: input.customerPhone,
+      category: 'AI_HANDOVER',
+      priority: 'P2_HIGH',
+      title: `Yêu cầu CSKH hỗ trợ vận đơn ${input.trackingNumber}`,
+      description: input.reason || 'Khách yêu cầu chuyên viên CSKH hỗ trợ.',
+    });
   }
 
   /**
@@ -1710,6 +1701,7 @@ export class LogisticsToolsService {
               reportedBy: 'CHATBOT_AI',
               note: `Khách hẹn giao lại: ${input.preferredTime} qua Chatbot AI. Bưu tá mang hàng về cuối ca để OPS quét tồn kho. ${input.notes || ''}`.trim(),
               status: 'RESCHEDULED',
+              rescheduleAt: rescheduleAtIso,
             }),
             signal: AbortSignal.timeout(2000),
           });
@@ -2328,3 +2320,15 @@ export class LogisticsToolsService {
   }
 }
 
+
+export function resolveShippingFee(...records: any[]): number | undefined {
+  for (const record of records) {
+    for (const value of [record?.shippingFee, record?.estimatedFee, record?.deliveryFee,
+      record?.payment?.shippingFee, record?.pricing?.totalFee, record?.pricing?.fee]) {
+      if (value === null || value === undefined || value === '') continue;
+      const amount = Number(value);
+      if (Number.isFinite(amount) && amount >= 0) return amount;
+    }
+  }
+  return undefined;
+}

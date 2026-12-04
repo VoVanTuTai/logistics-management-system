@@ -6,7 +6,11 @@ export default defineConfig({
   server: {
     host: '127.0.0.1',
     port: 5173,
+    strictPort: true,
+    allowedHosts: ['ops.nexus-ex.site'],
     proxy: {
+      '/customer': { target: 'http://127.0.0.1:3000', changeOrigin: true },
+      '/api/v1/ai-assistant': { target: 'http://127.0.0.1:3000', changeOrigin: true },
       '/health': {
         target: 'http://127.0.0.1:3000',
         changeOrigin: true,
