@@ -792,7 +792,7 @@ export function parseWardAndDistrict(rawWard: string): { wardName: string; distr
   if (match) {
     return { wardName: match[1].trim(), district: match[2].trim() };
   }
-  return { wardName: trimmed, district: trimmed };
+  return { wardName: trimmed, district: '' };
 }
 
 export interface ResolvedWard {

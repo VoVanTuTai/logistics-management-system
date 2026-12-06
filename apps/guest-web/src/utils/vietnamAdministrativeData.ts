@@ -447,15 +447,16 @@ export function resolveHubForAddress(
     if (normDist.includes('thu duc')) {
       return { hubCode: 'HUB-TD-001', hubName: 'Bưu cục Khai thác TP. Thủ Đức' };
     }
-    return { hubCode: '07904W001', hubName: 'Bưu cục Phường An Nhơn - Gò Vấp' };
+    return { hubCode: '003079B001', hubName: 'Bưu cục Hồ Chí Minh' };
   }
 
-  // 2. Hà Nội
+  // 2. Hà Nội: resolve ward branches before the provincial centre.
   if (normProv.includes('ha noi')) {
-    if (normDist.includes('ba dinh') || normWard.includes('dien bien') || normWard.includes('kim ma')) {
-      return { hubCode: 'HUB-HN-001', hubName: 'Bưu cục Khai thác Hà Nội (Ba Đình)' };
-    }
-    return { hubCode: 'HUB-HN-001', hubName: 'Bưu cục Khai thác Hà Nội' };
+    if (normWard.includes('dich vong') || normDist.includes('cau giay')) return { hubCode: '00103W001', hubName: 'Bưu cục Phường Dịch Vọng - Cầu Giấy' };
+    if (normWard.includes('trung liet') || normDist.includes('dong da')) return { hubCode: '00104W001', hubName: 'Bưu cục Phường Trung Liệt - Đống Đa' };
+    if (normWard.includes('kim ma') || normDist.includes('ba dinh')) return { hubCode: '00102W001', hubName: 'Bưu cục Phường Kim Mã - Ba Đình' };
+    if (normWard.includes('hang bai') || normDist.includes('hoan kiem')) return { hubCode: '00101W001', hubName: 'Bưu cục Phường Hàng Bài - Hoàn Kiếm' };
+    return { hubCode: '001001B001', hubName: 'Bưu cục Hà Nội' };
   }
 
   // 3. Đà Nẵng

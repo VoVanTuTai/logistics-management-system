@@ -296,6 +296,7 @@ export interface NdrCasesTableProps {
   courierByShipmentCode?: Map<string, string>;
   onOpenReschedule?: (item: NdrCaseListItemDto) => void;
   onOpenReturn?: (item: NdrCaseListItemDto) => void;
+  onOpenDispatch?: (item: NdrCaseListItemDto) => void;
   isLoading?: boolean;
 }
 
@@ -304,6 +305,7 @@ export function NdrCasesTable({
   courierByShipmentCode = new Map(),
   onOpenReschedule,
   onOpenReturn,
+  onOpenDispatch,
   isLoading = false,
 }: NdrCasesTableProps): React.JSX.Element {
   // Column Visibility
@@ -821,6 +823,12 @@ export function NdrCasesTable({
                       <td style={{ textAlign: 'right' }}>
                         <div className="ndr-row-actions" style={{ justifyContent: 'flex-end' }}>
                           {/* Nút Hẹn phát lại */}
+                          {item.status === 'RESCHEDULED' && onOpenDispatch && (
+                            <button type="button" className="ndr-action-btn ndr-action-btn--reschedule" onClick={() => onOpenDispatch(item)} title="Chọn bưu tá điều phối giao lại khi đã tới lịch và hàng đã hoàn kho/kiểm tồn">
+                              Điều phối giao lại
+                            </button>
+                          )}
+                          {!['RESOLVED', 'CLOSED', 'RETURN_REQUESTED', 'RETURNING'].includes(item.status) && <>
                           <button
                             type="button"
                             className="ndr-action-btn ndr-action-btn--reschedule"
@@ -841,6 +849,7 @@ export function NdrCasesTable({
                             <RotateCcw size={12} />
                             <span>Hoàn hàng</span>
                           </button>
+                          </>}
 
                           {/* Nút Xem chi tiết */}
                           <Link

@@ -103,6 +103,7 @@ function mapShipmentToOrderModel(s: ShipmentResponse, targetCategory: OrderCateg
     timeline: [],
     courierId: meta.assignedCourier || meta.assignedCourierId || meta.courierId || meta.courier?.id || undefined,
     metadata: meta,
+    courierAssignments: s.courierAssignments,
   };
 }
 

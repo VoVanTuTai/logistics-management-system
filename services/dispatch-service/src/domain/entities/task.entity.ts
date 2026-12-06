@@ -57,5 +57,6 @@ export interface ListTasksFilters {
   taskType?: TaskType;
   status?: TaskStatus;
   shipmentCode?: string;
+  shipmentCodes?: string[];
   pickupRequestId?: string;
 }
