@@ -12,8 +12,8 @@
     "test:qr": "node ./scripts/start-with-gateway.js --lan",
     "build:web": "expo export --platform web",
     "sync:ip": "node ../../scripts/sync-mobile-ip.js",
-    "build:apk": "eas build --platform android --profile preview --non-interactive",
-    "build:apk:prod": "eas build --platform android --profile production-apk --non-interactive",
+    "build:apk": "eas build --platform android --profile preview --non-interactive && node ../../scripts/publish-latest-mobile.mjs customer",
+    "build:apk:prod": "eas build --platform android --profile production-apk --non-interactive && node ../../scripts/publish-latest-mobile.mjs customer",
     "typecheck": "tsc --noEmit"
   },
   "keywords": [],

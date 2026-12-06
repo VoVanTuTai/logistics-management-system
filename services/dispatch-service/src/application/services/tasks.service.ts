@@ -2,6 +2,7 @@ import { randomUUID } from 'crypto';
 
 import {
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   Inject,
   Injectable,
@@ -138,6 +139,7 @@ export interface OpsTaskScopeContext {
 
 @Injectable()
 export class TasksService {
+  private readonly manualRedeliveryInFlight = new Map<string, Promise<Task>>();
   constructor(
     @Inject(TaskRepository)
     private readonly taskRepository: TaskRepository,
@@ -153,12 +155,24 @@ export class TasksService {
       status?: string;
       shipmentCode?: string;
       pickupRequestId?: string;
+      shipmentCodes?: string;
     },
     opsScope?: OpsTaskScopeContext,
   ): Promise<Task[]> {
+    // A bounded batch lookup lets the BFF resolve a page without one call per order.
+    if (filters.shipmentCodes !== undefined && typeof filters.shipmentCodes !== 'string') {
+      throw new BadRequestException('shipmentCodes must be a comma-separated string.');
+    }
+    const shipmentCodes = filters.shipmentCodes === undefined
+      ? undefined
+      : Array.from(new Set(filters.shipmentCodes.split(',').map((code) => code.trim()).filter(Boolean)));
+    if (shipmentCodes && (shipmentCodes.length === 0 || shipmentCodes.length > 100 || shipmentCodes.some((code) => code.length > 100))) {
+      throw new BadRequestException('shipmentCodes must contain between 1 and 100 shipment codes, each at most 100 characters.');
+    }
     const normalizedFilters: ListTasksFilters = {
       courierId: filters.courierId?.trim() || undefined,
       shipmentCode: filters.shipmentCode?.trim() || undefined,
+      shipmentCodes,
       pickupRequestId: filters.pickupRequestId?.trim() || undefined,
       taskType: this.normalizeTaskType(filters.taskType),
       status: this.normalizeTaskStatus(filters.status),
@@ -466,13 +480,15 @@ export class TasksService {
   async handleDeliveryFailed(payload: {
     shipment_code?: string | null;
     note?: string | null;
+    taskId?: string | null;
+    occurredAt?: string | null;
   }): Promise<Task | null> {
     const shipmentCode = payload.shipment_code?.trim().toUpperCase() || null;
     if (!shipmentCode) {
       return null;
     }
 
-    return this.cancelActiveDeliveryTasks(shipmentCode);
+    return this.cancelActiveDeliveryTasks(shipmentCode, undefined, payload.occurredAt, payload.taskId);
   }
 
   async handleNdrCreated(payload: {
@@ -491,6 +507,7 @@ export class TasksService {
       await this.cancelActiveDeliveryTasks(
         shipmentCode,
         note ? `[SỰ CỐ GIAO HÀNG / HẸN LẠI] ${note}` : undefined,
+        ndrCase?.updatedAt,
       );
     }
 
@@ -523,6 +540,7 @@ export class TasksService {
       await this.cancelActiveDeliveryTasks(
         shipmentCode,
         `[KHÁCH HẸN GIAO LẠI] ${note}`,
+        ndrCase?.updatedAt,
       );
     }
 
@@ -583,9 +601,102 @@ export class TasksService {
     return dispatchedCount;
   }
 
+  async dispatchRedelivery(
+    input: { ndrCaseId: string; courierId: string; note?: string },
+    scope?: OpsTaskScopeContext,
+    audit?: OpsAuditContext,
+  ): Promise<Task> {
+    if (!scope || !audit?.actorId) throw new ForbiddenException('Chỉ OPS có quyền điều phối giao lại.');
+    const id = input.ndrCaseId?.trim();
+    const courierId = input.courierId?.trim();
+    if (!id || !courierId) throw new BadRequestException('Vui lòng chọn hồ sơ NDR và bưu tá giao lại.');
+    const existing = this.manualRedeliveryInFlight.get(id);
+    if (existing) {
+      await existing;
+      return this.dispatchRedelivery(input, scope, audit);
+    }
+    const promise = this.performManualRedelivery(id, courierId, input.note, scope, audit);
+    this.manualRedeliveryInFlight.set(id, promise);
+    try { return await promise; } finally { this.manualRedeliveryInFlight.delete(id); }
+  }
+
+  private async performManualRedelivery(
+    id: string, courierId: string, note: string | undefined, scope: OpsTaskScopeContext, audit: OpsAuditContext,
+  ): Promise<Task> {
+    const ndr = asRecord(await this.fetchServiceJson('DELIVERY_SERVICE_URL', `ndr/${encodeURIComponent(id)}`));
+    if (!ndr) throw new NotFoundException('Không tìm thấy hồ sơ NDR.');
+    if (ndr.status !== 'RESCHEDULED') throw new BadRequestException('Chỉ điều phối hồ sơ đã hẹn giao lại.');
+    if (!this.isNdrRescheduleDue(ndr.rescheduleAt)) throw new BadRequestException('Chưa tới lịch hẹn. Hãy cập nhật lịch nếu khách đồng ý giao sớm.');
+    const code = normalizeString(ndr.shipmentCode);
+    if (!code) throw new BadRequestException('Hồ sơ thiếu mã vận đơn.');
+    const shipment = asRecord(await this.fetchServiceJson('SHIPMENT_SERVICE_URL', `shipments/${encodeURIComponent(code)}`));
+    if (!shipment || shipment.isLocked || ['DELIVERED', 'CANCELLED', 'RETURN_STARTED', 'RETURN_COMPLETED', 'EXCEPTION'].includes(String(shipment.currentStatus))) {
+      throw new BadRequestException('Đơn đã kết thúc, chuyển hoàn, bị khóa hoặc đang chờ xử lý sự cố.');
+    }
+    const location = asRecord(await this.fetchServiceJson('SCAN_SERVICE_URL', `locations/${encodeURIComponent(code)}`));
+    const hub = normalizeString(location?.locationCode);
+    const reportedHub = normalizeString(ndr.reportedHubCode);
+    if (!hub || (reportedHub && hub !== reportedHub) || !this.hasReturnedToHub(location, ndr.createdAt)) throw new BadRequestException('Cần quét hoàn kho tại bưu cục phụ trách trước khi điều phối giao lại.');
+    if (!scope.canAccessAllHubs && !await this.redeliveryHubInScope(hub, scope.hubCodes)) throw new ForbiddenException('Đơn không thuộc bưu cục OPS được quản lý.');
+    if (!await this.hasPriorInventoryCheck(code, shipment, ndr.createdAt)) throw new BadRequestException('Cần kiểm tồn kho kiện hàng sau lần giao thất bại trước khi điều phối giao lại.');
+    const users = await this.fetchServiceJson('AUTH_SERVICE_URL', 'auth/users?roleGroup=SHIPPER&status=ACTIVE');
+    const courier = Array.isArray(users) ? users.map(asRecord).find((u) => u?.username === courierId && u.status === 'ACTIVE' && Array.isArray(u.roles) && u.roles.includes('COURIER')) : null;
+    if (!courier || (courierId !== '30000000' && (!Array.isArray(courier.hubCodes) || !courier.hubCodes.includes(hub)))) {
+      throw new BadRequestException('Bưu tá phải đang hoạt động và thuộc bưu cục giữ hàng.');
+    }
+    const revision = new Date(String(ndr.updatedAt)).getTime();
+    if (!Number.isFinite(revision)) throw new BadRequestException('Hồ sơ NDR thiếu phiên bản cập nhật hợp lệ.');
+    const marker = `[AUTO_REDELIVERY:${id}:${revision}]`;
+    const taskCode = `DLV-RETRY-${id}-${revision}`;
+    let tasks = await this.taskRepository.list({ shipmentCode: code, taskType: 'DELIVERY' });
+    let task = tasks.find((t) => t.status === 'CREATED' || t.status === 'ASSIGNED');
+    if (task && task.createdAt.getTime() < revision) {
+      const cancelled = await this.taskRepository.updateStatus(task.id, { status: 'CANCELLED', note: '[NDR] Đóng nhiệm vụ của lượt giao trước.' });
+      this.tasksRealtimeGateway.publishTaskChanged('status_updated', cancelled);
+      task = undefined;
+    }
+    if (!task && tasks.some((t) => t.note?.includes(marker) || (t.createdAt.getTime() >= revision && ['COMPLETED', 'CANCELLED'].includes(t.status)))) throw new BadRequestException('Lượt giao lại này đã kết thúc; cần hẹn lượt mới trong NDR.');
+    if (!task) {
+      try {
+        task = await this.create({ taskCode, shipmentCode: code, taskType: 'DELIVERY', note: `${marker} [OPS ĐIỀU PHỐI GIAO LẠI] ${note?.trim() || ''}` });
+      } catch (error) {
+        if ((error as { code?: string }).code !== 'P2002') throw error;
+        tasks = await this.taskRepository.list({ shipmentCode: code, taskType: 'DELIVERY' });
+        task = tasks.find((t) => t.taskCode === taskCode);
+        if (!task) throw error;
+      }
+    }
+    const payload = { courierId, hubCode: hub, note: `${marker} [OPS ĐIỀU PHỐI GIAO LẠI] ${note?.trim() || ''}` };
+    try {
+      return await (this.getActiveAssignment(task) ? this.reassign(task.id, payload, audit) : this.assign(task.id, payload, audit));
+    } catch (error) {
+      if (!(error instanceof BadRequestException || error instanceof ConflictException)) throw error;
+      // An auto-dispatch may have won the assignment race after our create/read.
+      const latest = await this.getById(task.id);
+      if (latest.status !== 'ASSIGNED' || !this.getActiveAssignment(latest)) throw error;
+      return this.reassign(latest.id, payload, audit);
+    }
+  }
+
+  private async redeliveryHubInScope(hub: string, assignedHubs: string[]): Promise<boolean> {
+    if (assignedHubs.includes(hub)) return true;
+    const values = await this.fetchServiceJson('MASTERDATA_SERVICE_URL', 'hubs');
+    if (!Array.isArray(values)) return false;
+    const parents = new Map(values.map(asRecord).filter((value): value is Record<string, unknown> => Boolean(value))
+      .map((value) => [normalizeString(value.code), normalizeString(value.parentCode)]));
+    const visited = new Set<string>();
+    let current: string | null = hub;
+    while (current && !visited.has(current)) {
+      if (assignedHubs.includes(current)) return true;
+      visited.add(current); current = parents.get(current) ?? null;
+    }
+    return false;
+  }
+
   async tryAutoRedeliverFromNdr(
     ndrCase: Record<string, unknown>,
   ): Promise<Task | null> {
+    if (ndrCase.status !== 'RESCHEDULED' || !this.isNdrRescheduleDue(ndrCase.rescheduleAt)) return null;
     const shipmentCode = normalizeString(ndrCase.shipmentCode);
     const ndrCaseId = normalizeNonEmptyString(ndrCase.id);
     if (!shipmentCode || !ndrCaseId) {
@@ -604,10 +715,10 @@ export class TasksService {
       return null;
     }
 
-    const ndrMarker = `[AUTO_REDELIVERY:${ndrCaseId}]`;
     const ndrUpdatedMs = ndrCase.updatedAt
       ? new Date(String(ndrCase.updatedAt)).getTime()
       : NaN;
+    const ndrMarker = `[AUTO_REDELIVERY:${ndrCaseId}:${Number.isFinite(ndrUpdatedMs) ? ndrUpdatedMs : 0}]`;
     const alreadyDispatchedForNdr = existingTasks.some(
       (task) =>
         Boolean(task.note?.includes(ndrMarker)) ||
@@ -642,6 +753,7 @@ export class TasksService {
     const hasInventoryCheck = await this.hasPriorInventoryCheck(
       shipmentCode,
       shipmentRecord,
+      ndrCase.createdAt,
     );
     if (!hasInventoryCheck) {
       return null;
@@ -653,15 +765,9 @@ export class TasksService {
         `locations/${encodeURIComponent(shipmentCode)}`,
       ),
     );
-    const metadata = asRecord(shipmentRecord.metadata);
-    const routing = asRecord(metadata?.routing);
-    const hubCode =
-      normalizeString(ndrCase.reportedHubCode) ??
-      normalizeString(currentLocation?.locationCode) ??
-      normalizeString(metadata?.currentHubCode) ??
-      normalizeString(routing?.destinationHubCode);
-
-    if (!hubCode) {
+    const hubCode = normalizeString(currentLocation?.locationCode);
+    const reportedHubCode = normalizeString(ndrCase.reportedHubCode);
+    if (!hubCode || (reportedHubCode && hubCode !== reportedHubCode) || !this.hasReturnedToHub(currentLocation, ndrCase.createdAt)) {
       return null;
     }
 
@@ -673,6 +779,8 @@ export class TasksService {
   private async cancelActiveDeliveryTasks(
     shipmentCode: string,
     note?: string | null,
+    eventUpdatedAt?: unknown,
+    taskId?: string | null,
   ): Promise<Task | null> {
     const activeDeliveryTasks = await this.taskRepository.list({
       shipmentCode,
@@ -681,6 +789,9 @@ export class TasksService {
 
     let lastCancelled: Task | null = null;
     for (const deliveryTask of activeDeliveryTasks) {
+      if (taskId && deliveryTask.id !== taskId) continue;
+      const cutoff = Date.parse(String(eventUpdatedAt ?? ''));
+      if (Number.isFinite(cutoff) && deliveryTask.createdAt.getTime() > cutoff) continue;
       if (
         deliveryTask.status !== 'COMPLETED' &&
         deliveryTask.status !== 'CANCELLED'
@@ -706,11 +817,18 @@ export class TasksService {
     return Number.isFinite(dueMs) && dueMs <= Date.now();
   }
 
+  private hasReturnedToHub(location: Record<string, unknown> | null, ndrCreatedAt: unknown): boolean {
+    const createdAt = Date.parse(String(ndrCreatedAt ?? ''));
+    const scannedAt = Date.parse(String(location?.lastScannedAt ?? ''));
+    return location?.lastScanType === 'INBOUND' && Number.isFinite(createdAt) && scannedAt >= createdAt;
+  }
+
   private async hasPriorInventoryCheck(
     shipmentCode: string,
     shipmentRecord: Record<string, unknown>,
+    notBefore?: unknown,
   ): Promise<boolean> {
-    if (normalizeString(shipmentRecord.currentStatus) === 'INVENTORY_CHECK') {
+    if (!notBefore && normalizeString(shipmentRecord.currentStatus) === 'INVENTORY_CHECK') {
       return true;
     }
 
@@ -724,11 +842,15 @@ export class TasksService {
         if (!event) {
           return false;
         }
-        const statusCode = normalizeString(event.statusCode ?? event.status_code);
+        const earliest = Date.parse(String(notBefore ?? ''));
+        if (Number.isFinite(earliest) && !(Date.parse(String(event.occurredAt ?? event.createdAt ?? '')) >= earliest)) return false;
+        const statusCode = normalizeString(event.statusAfterEventCode ?? event.statusAfterEvent ?? event.statusCode ?? event.status_code);
+        const eventType = String(event.eventTypeCode ?? event.eventType ?? '').toUpperCase();
         const note = normalizeNonEmptyString(event.note) ?? '';
         const title = normalizeNonEmptyString(event.statusText ?? event.title) ?? '';
         return (
           statusCode === 'INVENTORY_CHECK' ||
+          ['SCAN.INVENTORY_CHECK', 'INVENTORY_CHECK'].includes(eventType) ||
           note.startsWith('INVENTORY_CHECK') ||
           note.startsWith('Kiểm tồn kho') ||
           title.includes('Kiểm tra hàng tồn')

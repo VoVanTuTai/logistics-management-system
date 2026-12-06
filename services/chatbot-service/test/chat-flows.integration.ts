@@ -70,8 +70,8 @@ async function main() {
   const opsTickets = await request(`/ops/shipment/cskh/tickets?shipmentCode=${code}`, undefined, adminToken);
   const ticket = opsTickets.find((item: any) => item.shipmentCode === code);
   assert.ok(ticket?.ticketCode);
-  assert.equal(ticket.assignedHubCode, '00103W001');
-  console.log(`PASS: complaint ${ticket.ticketCode} is persisted and visible through OPS with the correct delivery hub`);
+  assert.equal(ticket.assignedHubCode, '07912W001', 'PRE_PICKUP complaint routes to origin pickup hub, not unarrived destination');
+  console.log(`PASS: complaint ${ticket.ticketCode} is persisted and visible through OPS with origin pickup hub (${ticket.assignedHubCode})`);
 
   const handoff = await chat('Tôi muốn gặp nhân viên thật');
   assert.ok(handoff.toolsUsed.includes('escalateToHumanAgent()'));

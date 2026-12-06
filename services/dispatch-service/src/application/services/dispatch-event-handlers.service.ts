@@ -14,6 +14,7 @@ export interface ShipmentCreatedPayload {
 
 export interface DeliveryFailedPayload {
   shipment_code?: string | null;
+  occurred_at?: string | null;
   data?: Record<string, unknown>;
 }
 
@@ -107,6 +108,8 @@ export class DispatchEventHandlersService {
 
     await this.tasksService.handleDeliveryFailed({
       shipment_code: shipmentCode,
+      taskId: this.readString(attempt?.taskId) ?? this.readString(attempt?.task_id),
+      occurredAt: payload.occurred_at ?? this.readString(attempt?.updatedAt) ?? this.readString(attempt?.occurredAt),
       note: this.readString(attempt?.note) ?? this.readString(payload.data?.note),
     });
   }

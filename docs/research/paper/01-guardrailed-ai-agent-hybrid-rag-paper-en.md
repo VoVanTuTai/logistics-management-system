@@ -2,9 +2,10 @@
 
 ---
 
-**Authors:** Vo Van Tu Tai, Tran Tan Tai, and Huynh Nam  
+**Authors:** Nguyen Hai Dang*, Tran Van Truong, Tran Tan Tai, Vo Van Tu Tai, and Huynh Nam  
+**Affiliation and e-mail footnote:** Nguyen Hai Dang, Tran Van Truong, Tran Tan Tai, and Vo Van Tu Tai are with the Information Systems Program, Faculty of Information Technology, Industrial University of Ho Chi Minh City, Ho Chi Minh City, Vietnam (e-mail: haidang23102003@gmail.com; vantruong1305.vn@gmail.com; tantai2976@gmail.com; tutaivovan@gmail.com). Huynh Nam (corresponding author) is with the Faculty of Information Technology, Industrial University of Ho Chi Minh City, Ho Chi Minh City, Vietnam (e-mail: huynhnam@iuh.edu.vn).  
 **Conference & Track:** Student Scientific Research Communication (SSRC), Vol. II, 2026 — Track: Information Systems (Tiểu ban Hệ thống Thông tin - IS)  
-**Layout:** IEEE Double-Column 5-Page Format (`SSRC_Guardrailed_AI_Agent_Hybrid_RAG_Logistics.docx` / `.pdf`)
+**Layout:** IEEE Double-Column 5-Page Format (`IS_SSRC_GuardrailedAIAgent.docx` / `.pdf`)
 
 ---
 

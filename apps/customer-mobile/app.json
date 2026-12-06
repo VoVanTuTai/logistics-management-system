@@ -14,7 +14,7 @@
     },
     "android": {
       "package": "com.nexuslogistics.customermobile",
-      "versionCode": 10,
+      "versionCode": 11,
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
         "backgroundColor": "#1D4ED8"

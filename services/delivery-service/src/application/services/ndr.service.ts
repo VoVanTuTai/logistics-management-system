@@ -153,6 +153,10 @@ export class NdrService {
         'nextDeliveryAt (or rescheduleAt) is required.',
       );
     }
+    const nextTime = new Date(nextDeliveryAt).getTime();
+    if (!Number.isFinite(nextTime) || nextTime <= Date.now()) {
+      throw new BadRequestException('Thời gian hẹn giao lại phải hợp lệ và ở tương lai.');
+    }
 
     const existingCase = await this.ndrCaseRepository.findById(id);
 
@@ -160,7 +164,14 @@ export class NdrService {
       throw new NotFoundException(`NDR case "${id}" was not found.`);
     }
 
-    const ndrCase = await this.ndrCaseRepository.reschedule(id, input);
+    if (existingCase.status === 'RETURN_REQUESTED' || existingCase.status === 'RESOLVED') {
+      throw new BadRequestException('Hồ sơ đã chuyển hoàn hoặc giải quyết xong, không thể hẹn giao lại.');
+    }
+
+    const ndrCase = await this.ndrCaseRepository.reschedule(id, {
+      nextDeliveryAt: new Date(nextTime).toISOString(),
+      note: input.note,
+    });
 
     await this.deliveryOutboxService.enqueueNdrRescheduled(ndrCase);
 
@@ -185,6 +196,7 @@ export class NdrService {
     if (!existingCase) {
       throw new NotFoundException(`NDR case "${id}" was not found.`);
     }
+    if (existingCase.status === 'RESOLVED') throw new BadRequestException('Hồ sơ đã giải quyết xong.');
 
     if (input.returnToSender) {
       const ndrCase = await this.ndrCaseRepository.markReturnRequested(id, {

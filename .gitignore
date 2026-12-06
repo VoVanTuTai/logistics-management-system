@@ -35,3 +35,4 @@ docs/graduation-thesis/
 *.bak*
 build-apks/
 *.apk
+.local/mobile-releases/

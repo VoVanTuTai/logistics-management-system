@@ -4,10 +4,8 @@
 
 ---
 
-**Tác giả:** [Họ và tên Sinh viên 1], [Họ và tên Sinh viên 2]  
-**Giảng viên hướng dẫn:** [Học hàm, Học vị, Họ và tên Giảng viên]  
-*Khoa Công nghệ Thông tin / Kỹ thuật Phần mềm, Trường Đại học [Tên Trường]*  
-*Email: {sinhvien1, sinhvien2}@student.edu.vn, {giangvien}@edu.vn*  
+**Tác giả:** Nguyen Hai Dang*, Tran Van Truong, Tran Tan Tai, Vo Van Tu Tai, and Huynh Nam  
+**Thông tin đơn vị và email (footnote trang 1):** Nguyen Hai Dang, Tran Van Truong, Tran Tan Tai, and Vo Van Tu Tai are with the Information Systems Program, Faculty of Information Technology, Industrial University of Ho Chi Minh City, Ho Chi Minh City, Vietnam (e-mail: haidang23102003@gmail.com; vantruong1305.vn@gmail.com; tantai2976@gmail.com; tutaivovan@gmail.com). Huynh Nam (corresponding author) is with the Faculty of Information Technology, Industrial University of Ho Chi Minh City, Ho Chi Minh City, Vietnam (e-mail: huynhnam@iuh.edu.vn).  
 
 ---
 

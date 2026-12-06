@@ -134,6 +134,19 @@ export class ResponseFormatterService {
     return trimmed;
   }
 
+  formatCreatedOrderReceipt(context: string): string | undefined {
+    if (!context.includes('[KẾT QUẢ TẠO ĐƠN HÀNG THÀNH CÔNG VỚI VAI TRÒ GIAO DỊCH VIÊN OPS BƯU CỤC]')) return undefined;
+    const code = this.extractLineValue(context, '- Mã vận đơn chính thức (Dải Retail 333)');
+    if (!code) return undefined;
+    return `Dạ em đã tạo đơn **${code}** thành công.\n\n` + [
+      'Bưu cục gửi', 'Bưu cục phát', 'Điểm lấy hàng', 'Điểm giao hàng', 'Hàng hóa',
+      'Cước vận chuyển', 'Bưu tá phụ trách lấy hàng', 'Khung giờ bưu tá qua lấy',
+    ].map((label) => {
+      const value = this.extractLineValue(context, `- ${label}`);
+      return value ? `• ${label}: ${value}` : '';
+    }).filter(Boolean).join('\n');
+  }
+
   generateOfflineDemoAnswer(question: string, context: string, citations: Citation[]): string {
     const match = context.match(
       /=== DỮ LIỆU THỜI GIAN THỰC TỪ HỆ THỐNG LOGISTICS ===\n([\s\S]*?)(=== TÀI LIỆU QUY CHUẨN|$)/,

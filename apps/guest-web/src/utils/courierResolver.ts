@@ -5,114 +5,50 @@ export interface CourierInfo {
   hubCode: string;
   hubName: string;
   vehicleType: string;
+  profileStatus: 'AVAILABLE' | 'NOT_FOUND' | 'UNAVAILABLE';
+  taskId?: string;
 }
 
-const SEEDED_COURIERS: Record<string, CourierInfo> = {
-  '30000001': {
-    id: '30000001',
-    name: 'Nguyễn Văn Hùng',
-    phone: '0903000001',
-    hubCode: 'HUB-HCM-001',
-    hubName: 'Bưu cục Tân Bình (TP.HCM)',
-    vehicleType: 'Xe máy giao nhận',
-  },
-  '30000002': {
-    id: '30000002',
-    name: 'Trần Quốc Bảo',
-    phone: '0903000002',
-    hubCode: 'HUB-DAN-001',
-    hubName: 'Bưu cục Hải Châu (Đà Nẵng)',
-    vehicleType: 'Xe máy giao nhận',
-  },
-  '30000003': {
-    id: '30000003',
-    name: 'Lê Minh Tuấn',
-    phone: '0903000003',
-    hubCode: 'HUB-HCM-002',
-    hubName: 'Bưu cục Quận 1 (TP.HCM)',
-    vehicleType: 'Xe máy giao nhận',
-  },
-  '30000004': {
-    id: '30000004',
-    name: 'Phạm Quốc Dũng',
-    phone: '0903000004',
-    hubCode: 'HUB-HAN-002',
-    hubName: 'Bưu cục Cầu Giấy (Hà Nội)',
-    vehicleType: 'Xe máy giao nhận',
-  },
-  '30000007': {
-    id: '30000007',
-    name: 'Nguyễn Văn Minh',
-    phone: '0903000007',
-    hubCode: 'HUB-HAN-001',
-    hubName: 'Bưu cục Long Biên (Hà Nội)',
-    vehicleType: 'Xe máy giao nhận',
-  },
-  '30000079': {
-    id: '30000079',
-    name: 'Trần Văn Lộc',
-    phone: '0903000079',
-    hubCode: 'HUB-HCM-001',
-    hubName: 'Bưu cục Bình Thạnh (TP.HCM)',
-    vehicleType: 'Xe máy giao nhận',
-  },
-};
+type JsonRecord = Record<string, unknown>;
 
-/**
- * Resolves courier details (Name, Phone, Hub) for an order or tracking timeline
- */
+function record(value: unknown): JsonRecord | null {
+  return value !== null && typeof value === 'object' && !Array.isArray(value) ? value as JsonRecord : null;
+}
+
+function text(value: unknown): string {
+  return typeof value === 'string' ? value.trim() : '';
+}
+
+/** Contact details are accepted only from the BFF's assignment projection. */
 export function resolveCourierForOrder(params: {
   courierId?: string | null;
   courierName?: string | null;
   courierPhone?: string | null;
   receiverHubCode?: string | null;
   timelineNotes?: string[];
-}): CourierInfo {
-  const { courierId, courierName, courierPhone, receiverHubCode, timelineNotes = [] } = params;
-
-  // 1. Direct ID match
-  if (courierId && SEEDED_COURIERS[courierId]) {
-    return SEEDED_COURIERS[courierId];
-  }
-
-  // 2. Parse from timeline notes (e.g. "Shipper: 30000001" or "Mã NV: 30000007")
-  for (const note of timelineNotes) {
-    for (const [id, c] of Object.entries(SEEDED_COURIERS)) {
-      if (note.includes(id) || note.includes(c.name)) {
-        return c;
-      }
-    }
-  }
-
-  // 3. If explicit name and phone provided in metadata
-  if (courierName && courierPhone) {
-    return {
-      id: courierId || '30000001',
-      name: courierName,
-      phone: courierPhone,
-      hubCode: receiverHubCode || 'HUB-HCM-001',
-      hubName: 'Bưu cục phát tuyến',
-      vehicleType: 'Xe máy giao nhận',
-    };
-  }
-
-  // 4. Fallback based on Destination / Receiver Hub
-  const dest = (receiverHubCode || '').toUpperCase();
-  if (dest.includes('HN') || dest.includes('HAN') || dest.includes('LONG_BIEN')) {
-    return SEEDED_COURIERS['30000007'];
-  }
-  if (dest.includes('DAN') || dest.includes('DN') || dest.includes('HAI_CHAU')) {
-    return SEEDED_COURIERS['30000002'];
-  }
-
-  // Default standard delivery courier
-  return SEEDED_COURIERS['30000001'];
+  assignment?: unknown;
+}): CourierInfo | null {
+  const assignment = record(params.assignment);
+  const id = text(assignment?.courierId) || text(params.courierId);
+  if (!id) return null;
+  const profileStatus = assignment?.profileStatus === 'AVAILABLE' ? 'AVAILABLE'
+    : assignment?.profileStatus === 'NOT_FOUND' ? 'NOT_FOUND' : 'UNAVAILABLE';
+  const name = profileStatus === 'AVAILABLE' ? text(assignment?.name) : '';
+  const phone = profileStatus === 'AVAILABLE' ? text(assignment?.phone).replace(/[\s().-]/g, '') : '';
+  return {
+    id,
+    name: name || 'Bưu tá ' + id,
+    phone: /^\+?\d{8,15}$/.test(phone) ? phone : '',
+    hubCode: text(params.receiverHubCode),
+    hubName: '',
+    vehicleType: '',
+    profileStatus,
+    taskId: text(assignment?.taskId) || undefined,
+  };
 }
 
 export function formatCourierPhone(phone: string): string {
-  if (phone.length === 10) {
-    return `${phone.slice(0, 4)} ${phone.slice(4, 7)} ${phone.slice(7)}`;
-  }
+  if (phone.length === 10) return phone.slice(0, 4) + ' ' + phone.slice(4, 7) + ' ' + phone.slice(7);
   return phone;
 }
 
@@ -134,7 +70,7 @@ export interface CourierResolutionResult {
   isUnassigned: boolean;
 }
 
-export function resolveCourierContextForOrder(params: {
+export interface CourierContextParams {
   status?: string | null;
   courierId?: string | null;
   courierName?: string | null;
@@ -146,127 +82,83 @@ export function resolveCourierContextForOrder(params: {
   receiverHubCode?: string | null;
   currentHubCode?: string | null;
   timelineNotes?: string[];
-}): CourierResolutionResult {
-  const statusUpper = (params.status || '').toUpperCase();
-  const taskTypeUpper = (params.currentTaskType || '').toUpperCase();
+  assignments?: unknown;
+}
 
-  const isDeliveryStatus = [
-    'OUT_FOR_DELIVERY',
-    'DELIVERING',
-    'DELIVERED',
-    'DELIVERY_FAILED',
-    'NDR_CREATED',
-  ].includes(statusUpper);
-
-  const isInTransitStatus = [
-    'PICKUP_COMPLETED',
-    'PICKED_UP',
-    'MANIFEST_SEALED',
-    'MANIFEST_RECEIVED',
-    'MANIFEST_UNSEALED',
-    'SCAN_OUTBOUND',
-    'SEND_GOODS',
-    'IN_TRANSIT',
-    'INBOUND_AT_HUB',
-    'SCAN_INBOUND',
-    'INVENTORY_CHECK',
-  ].includes(statusUpper);
-
-  // 1. DELIVERY PHASE
-  if (
-    isDeliveryStatus ||
-    taskTypeUpper === 'DELIVERY' ||
-    Boolean(params.deliveryCourierId)
-  ) {
-    const courier = resolveCourierForOrder({
-      courierId: params.deliveryCourierId || params.courierId,
-      courierName: params.courierName,
-      courierPhone: params.courierPhone,
-      receiverHubCode: params.receiverHubCode,
-      timelineNotes: params.timelineNotes,
-    });
-
-    return {
-      courier,
-      role: 'DELIVERY',
-      cardTitle: 'Bưu tá phát hàng phụ trách',
-      badgeLabel: 'Bưu tá phát hàng',
-      badgeBg: '#ECFDF5',
-      badgeTextColor: '#065F46',
-      badgeBorder: '#A7F3D0',
-      statusDescription: 'Bưu tá đang phụ trách tuyến phát hàng đến địa chỉ người nhận.',
-      hubLabel: params.receiverHubCode || courier.hubName,
-      isPickup: false,
-      isDelivery: true,
-      isInTransit: false,
-      isUnassigned: false,
-    };
-  }
-
-  // 2. IN-TRANSIT PHASE
-  if (isInTransitStatus) {
-    return {
-      courier: null,
-      role: 'IN_TRANSIT',
-      cardTitle: 'Vận chuyển trung chuyển',
-      badgeLabel: 'Đang chuyển Hub',
-      badgeBg: '#EFF6FF',
-      badgeTextColor: '#1D4ED8',
-      badgeBorder: '#BFDBFE',
-      statusDescription:
-        'Kiện hàng đang được luân chuyển giữa các bưu cục trên mạng lưới. Bưu tá phát sẽ được phân công tự động khi kiện hàng cập bến bưu cục đích.',
-      hubLabel: params.currentHubCode || params.receiverHubCode || 'Bưu cục trung chuyển',
-      isPickup: false,
-      isDelivery: false,
-      isInTransit: true,
-      isUnassigned: false,
-    };
-  }
-
-  // 3. PICKUP PHASE
-  const pickupId = params.pickupCourierId || params.courierId;
-  if (pickupId) {
-    const courier = resolveCourierForOrder({
-      courierId: pickupId,
-      courierName: params.courierName,
-      courierPhone: params.courierPhone,
-      receiverHubCode: params.senderHubCode || params.receiverHubCode,
-      timelineNotes: params.timelineNotes,
-    });
-
-    return {
-      courier,
-      role: 'PICKUP',
-      cardTitle: 'Bưu tá gom lấy hàng',
-      badgeLabel: 'Bưu tá lấy hàng',
-      badgeBg: '#FEF3C7',
-      badgeTextColor: '#92400E',
-      badgeBorder: '#FDE68A',
-      statusDescription:
-        'Bưu tá phụ trách đến kho/địa chỉ người gửi để nhận kiện và vận chuyển về bưu cục.',
-      hubLabel: params.senderHubCode || courier.hubName,
-      isPickup: true,
-      isDelivery: false,
-      isInTransit: false,
-      isUnassigned: false,
-    };
-  }
-
-  // 4. UNASSIGNED
-  return {
+export function resolveCourierContextForOrder(params: CourierContextParams): CourierResolutionResult {
+  const status = text(params.status).toUpperCase();
+  const taskType = text(params.currentTaskType).toUpperCase();
+  const assignments = record(params.assignments);
+  const authoritative = assignments?.status === 'AVAILABLE';
+  const pickup = record(assignments?.pickup);
+  const delivery = record(assignments?.delivery);
+  const deliveryPhase = ['READY_FOR_DELIVERY', 'OUT_FOR_DELIVERY', 'DELIVERING', 'DELIVERED', 'COMPLETED', 'DELIVERY_SUCCESS', 'DELIVERY_FAILED', 'NDR_CREATED'].includes(status)
+    || (authoritative ? delivery?.taskStatus === 'ASSIGNED' : taskType === 'DELIVERY');
+  const transitPhase = ['PICKUP_COMPLETED', 'PICKED_UP', 'MANIFEST_SEALED', 'MANIFEST_RECEIVED', 'MANIFEST_UNSEALED', 'SCAN_OUTBOUND', 'SEND_GOODS', 'IN_TRANSIT', 'INBOUND_AT_HUB', 'ARRIVED_HUB', 'SCAN_INBOUND', 'INVENTORY_CHECK'].includes(status);
+  const role = deliveryPhase ? 'DELIVERY' : 'PICKUP';
+  const hubLabel = text(role === 'PICKUP' ? params.senderHubCode : params.receiverHubCode);
+  const base: CourierResolutionResult = {
     courier: null,
     role: 'UNASSIGNED',
-    cardTitle: 'Chờ điều phối lấy hàng',
-    badgeLabel: 'Chờ phân công',
-    badgeBg: '#F1F5F9',
-    badgeTextColor: '#475569',
-    badgeBorder: '#CBD5E1',
-    statusDescription:
-      'Đơn hàng vừa được tạo trên hệ thống, đang chờ tự động phân bổ bưu tá đến kho gom hàng.',
-    hubLabel: params.senderHubCode || 'Bưu cục gửi',
-    isPickup: false,
-    isDelivery: false,
-    isInTransit: false,
-    isUnassigned: true,
+    cardTitle: deliveryPhase ? 'Thông tin bưu tá giao hàng' : 'Chờ điều phối lấy hàng',
+    badgeLabel: deliveryPhase ? 'Chưa có thông tin phân công' : 'Chờ phân công',
+    badgeBg: '#F1F5F9', badgeTextColor: '#475569', badgeBorder: '#CBD5E1',
+    statusDescription: deliveryPhase ? 'Chưa có thông tin phân công bưu tá giao hàng cho đơn này.' : 'Đang chờ phân công bưu tá lấy hàng.',
+    hubLabel,
+    isPickup: false, isDelivery: false, isInTransit: false, isUnassigned: true,
   };
+  if (['CANCELLED', 'RETURNED', 'RETURN_STARTED', 'RETURN_COMPLETED', 'RETURNING'].includes(status)) {
+    return { ...base, cardTitle: 'Thông tin bưu tá', badgeLabel: 'Không có phân công hiện tại', statusDescription: 'Không có bưu tá lấy hoặc giao hàng phụ trách ở trạng thái này.' };
+  }
+  if (!deliveryPhase && transitPhase) {
+    return {
+      ...base, role: 'IN_TRANSIT', cardTitle: 'Vận chuyển trung chuyển', badgeLabel: 'Đang chuyển Hub',
+      badgeBg: '#EFF6FF', badgeTextColor: '#1D4ED8', badgeBorder: '#BFDBFE',
+      statusDescription: 'Kiện hàng đang luân chuyển trên mạng lưới. Thông tin bưu tá giao hàng sẽ hiển thị khi có phân công.',
+      hubLabel: text(params.currentHubCode) || text(params.receiverHubCode) || 'Bưu cục trung chuyển',
+      isInTransit: true, isUnassigned: false,
+    };
+  }
+  if (assignments && !authoritative) {
+    return { ...base, badgeLabel: 'Chưa tải được phân công', statusDescription: 'Chưa tải được thông tin bưu tá. Vui lòng làm mới để thử lại.' };
+  }
+  const assignment = role === 'DELIVERY' ? delivery : pickup;
+  // Legacy responses may provide an ID during rollout, but never a fabricated name or phone.
+  const legacyId = role === 'DELIVERY'
+    ? params.deliveryCourierId || (taskType === 'DELIVERY' ? params.courierId : null)
+    : params.pickupCourierId || (taskType !== 'DELIVERY' ? params.courierId : null);
+  const courier = resolveCourierForOrder({
+    assignment: authoritative ? assignment : null,
+    courierId: authoritative ? null : legacyId,
+    receiverHubCode: hubLabel,
+  });
+  if (!courier) return base;
+  const missingProfile = courier.profileStatus !== 'AVAILABLE' || courier.name === 'Bưu tá ' + courier.id;
+  return {
+    ...base, courier, role,
+    cardTitle: role === 'PICKUP' ? 'Bưu tá gom lấy hàng' : 'Bưu tá phát hàng phụ trách',
+    badgeLabel: role === 'PICKUP' ? 'Bưu tá lấy hàng' : 'Bưu tá phát hàng',
+    badgeBg: role === 'PICKUP' ? '#FEF3C7' : '#ECFDF5',
+    badgeTextColor: role === 'PICKUP' ? '#92400E' : '#065F46',
+    badgeBorder: role === 'PICKUP' ? '#FDE68A' : '#A7F3D0',
+    statusDescription: missingProfile ? 'Chưa tải được hồ sơ bưu tá. Vui lòng làm mới để thử lại.'
+      : role === 'PICKUP' ? 'Bưu tá phụ trách lấy hàng tại địa chỉ người gửi.' : 'Bưu tá phụ trách giao hàng đến người nhận.',
+    isPickup: role === 'PICKUP', isDelivery: role === 'DELIVERY', isUnassigned: false,
+  };
+}
+
+export function resolveCourierFromShipment(status: string, metadata: unknown, assignments?: unknown): CourierResolutionResult {
+  const meta = record(metadata) || {};
+  const sender = record(meta.sender);
+  const receiver = record(meta.receiver);
+  return resolveCourierContextForOrder({
+    status,
+    assignments,
+    courierId: text(meta.courierId) || text(meta.assignedCourier) || text(meta.assignedCourierId),
+    pickupCourierId: text(meta.pickupCourierId), deliveryCourierId: text(meta.deliveryCourierId),
+    currentTaskType: text(meta.currentTaskType),
+    senderHubCode: text(sender?.hubCode) || text(meta.senderHubCode) || text(meta.originHubCode),
+    receiverHubCode: text(receiver?.hubCode) || text(meta.receiverHubCode) || text(meta.destinationHubCode),
+    currentHubCode: text(meta.currentHubCode),
+  });
 }

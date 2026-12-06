@@ -37,6 +37,7 @@ export class GatewayProxyClient {
     wildcardPath: string,
     request: Request,
     response: ExpressResponse,
+    transform?: (payload: unknown) => Promise<unknown>,
   ): Promise<void> {
     const [serviceName, ...targetPathSegments] = wildcardPath
       .split('/')
@@ -69,7 +70,16 @@ export class GatewayProxyClient {
         response.setHeader(key, value);
       });
 
-      const responseBody = Buffer.from(await upstreamResponse.arrayBuffer());
+      let responseBody = Buffer.from(await upstreamResponse.arrayBuffer());
+      if (transform && upstreamResponse.ok && upstreamResponse.headers.get('content-type')?.includes('application/json')) {
+        const payload: unknown = JSON.parse(responseBody.toString('utf8'));
+        responseBody = Buffer.from(JSON.stringify(await transform(payload)));
+        // The personalized body no longer matches upstream cache validators or encoding.
+        for (const header of ['etag', 'content-encoding', 'content-md5', 'last-modified']) {
+          response.removeHeader(header);
+        }
+        response.setHeader('Cache-Control', 'private, no-store');
+      }
       response.send(responseBody);
     } catch (error) {
       const upstreamMessage =

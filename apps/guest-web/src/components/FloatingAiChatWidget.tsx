@@ -1,3 +1,8 @@
+import { Link } from 'react-router-dom';
+import { authApi } from '../services/api/auth.api';
+import { ticketsApi, newTicketRequestId } from '../services/api/tickets.api';
+import { apiClient } from '../services/client';
+import { normalizeLocation } from '../utils/hubMatching';
 import React, { useState, useRef, useEffect } from 'react';
 import {
   MessageSquare,
@@ -25,6 +30,9 @@ import {
   Clock,
   Send,
   Eye,
+  Lock,
+  Phone,
+  LogIn,
 } from 'lucide-react';
 import { useAuthStore } from '../store/useAuthStore';
 import { ZaloIcon } from './ZaloIcon';
@@ -164,6 +172,8 @@ interface ChatMessage {
     customerPhone?: string;
     assignedHubCode?: string;
     assignedHubName?: string;
+    routingReason?: string;
+    custodyStage?: string;
     defaultDescription?: string;
   };
 }
@@ -527,20 +537,16 @@ const OrderCreationForm: React.FC<{
   // Tự động chuyển phường/xã khi đổi Tỉnh/Thành người gửi
   useEffect(() => {
     if (senderWardList.length > 0) {
-      const match = senderWardList.find((w) => (w.displayName || w.name) === senderWard);
-      if (!match) {
-        setSenderWard(senderWardList[0].displayName || senderWardList[0].name);
-      }
+      const match = senderWardList.find((w) => normalizeLocation(w.name) === normalizeLocation(senderWard));
+      setSenderWard(match?.displayName || match?.name || senderWardList[0].displayName || senderWardList[0].name);
     }
   }, [senderCity, senderWardList]);
 
   // Tự động chuyển phường/xã khi đổi Tỉnh/Thành người nhận
   useEffect(() => {
     if (receiverWardList.length > 0) {
-      const match = receiverWardList.find((w) => (w.displayName || w.name) === receiverWard);
-      if (!match) {
-        setReceiverWard(receiverWardList[0].displayName || receiverWardList[0].name);
-      }
+      const match = receiverWardList.find((w) => normalizeLocation(w.name) === normalizeLocation(receiverWard));
+      setReceiverWard(match?.displayName || match?.name || receiverWardList[0].displayName || receiverWardList[0].name);
     }
   }, [receiverCity, receiverWardList]);
 
@@ -939,6 +945,7 @@ const OrderCreationForm: React.FC<{
 };
 
 export interface ClaimFormData {
+  idempotencyKey?: string;
   shipmentCode: string;
   customerName: string;
   customerPhone: string;
@@ -957,6 +964,7 @@ const ClaimTicketFormCard: React.FC<{
   suggestedCategory?: string;
   assignedHubCode?: string;
   assignedHubName?: string;
+  defaultRoutingReason?: string;
   defaultDescription?: string;
   onSubmit: (data: ClaimFormData) => Promise<boolean>;
   onCancel: () => void;
@@ -966,8 +974,9 @@ const ClaimTicketFormCard: React.FC<{
   defaultCustomerName = '',
   defaultCustomerPhone = '',
   suggestedCategory = 'DAMAGE_COMPLAINT',
-  assignedHubCode = 'HUB_DELIVERY',
-  assignedHubName = 'Bưu cục phát tiếp nhận',
+  assignedHubCode = '',
+  assignedHubName = '',
+  defaultRoutingReason = '',
   defaultDescription = '',
   onSubmit,
   onCancel,
@@ -977,6 +986,9 @@ const ClaimTicketFormCard: React.FC<{
   const [customerName, setCustomerName] = useState(defaultCustomerName);
   const [customerPhone, setCustomerPhone] = useState(defaultCustomerPhone);
   const [category, setCategory] = useState(suggestedCategory || 'DAMAGE_COMPLAINT');
+  const [resolvedHubCode, setResolvedHubCode] = useState(assignedHubCode);
+  const [resolvedHubName, setResolvedHubName] = useState(assignedHubName);
+  const [routingReason, setRoutingReason] = useState(defaultRoutingReason);
   const [description, setDescription] = useState(
     defaultDescription
   );
@@ -984,24 +996,39 @@ const ClaimTicketFormCard: React.FC<{
   const [errorMsg, setErrorMsg] = useState('');
   const [submitted, setSubmitted] = useState(false);
 
-  const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = e.target.files;
-    if (!files || files.length === 0) return;
-    const file = files[0];
-    const reader = new FileReader();
-    reader.onload = () => {
-      const base64Url = reader.result as string;
-      setImages((prev) => [
-        ...prev,
-        {
-          fileName: file.name,
-          url: base64Url,
-          fileSizeBytes: file.size,
-          type: 'IMAGE',
-        },
-      ]);
+  const { token: claimToken } = useAuthStore();
+  const [uploadingEvidence, setUploadingEvidence] = useState(false);
+  const submission = useRef({ signature: '', key: newTicketRequestId() });
+
+  useEffect(() => {
+    const cleanCode = shipmentCode.trim().toUpperCase();
+    if (!claimToken || cleanCode.length < 6) return;
+    let active = true;
+    const timer = window.setTimeout(async () => {
+      try {
+        const preview = await ticketsApi.routingPreview(claimToken, cleanCode, category);
+        if (!active) return;
+        if (preview?.assignedHubCode) setResolvedHubCode(preview.assignedHubCode);
+        if (preview?.assignedHubName) setResolvedHubName(preview.assignedHubName);
+        if (preview?.routingReason) setRoutingReason(preview.routingReason);
+      } catch {
+        // Ignore preview error for unknown/unowned code while user is typing
+      }
+    }, 320);
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
     };
-    reader.readAsDataURL(file);
+  }, [claimToken, shipmentCode, category]);
+  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file || uploadingEvidence) return;
+    if (!claimToken) { setErrorMsg('Vui lòng đăng nhập để tải ảnh bằng chứng.'); return; }
+    if (images.length >= 8) { setErrorMsg('Tối đa 8 ảnh bằng chứng.'); return; }
+    setUploadingEvidence(true); setErrorMsg('');
+    try { const image = await ticketsApi.uploadEvidence(claimToken, file); setImages((prev) => [...prev, image]); }
+    catch (error) { setErrorMsg(error instanceof Error ? error.message : 'Không tải được ảnh.'); }
+    finally { setUploadingEvidence(false); e.target.value = ''; }
   };
 
   const handleRemoveImage = (index: number) => {
@@ -1018,16 +1045,21 @@ const ClaimTicketFormCard: React.FC<{
       setErrorMsg('Vui lòng mô tả chi tiết sự cố hàng hóa.');
       return;
     }
+    if (!claimToken) { setErrorMsg('Vui lòng đăng nhập để tạo và đồng bộ phiếu khiếu nại.'); return; }
+    if (uploadingEvidence) { setErrorMsg('Vui lòng chờ tải ảnh xong.'); return; }
+    const signature = JSON.stringify({ shipmentCode, category, description, images });
+    if (submission.current.signature !== signature) submission.current = { signature, key: newTicketRequestId() };
     setErrorMsg('');
     const saved = await onSubmit({
+      idempotencyKey: submission.current.key,
       shipmentCode: shipmentCode.trim().toUpperCase(),
       customerName: customerName.trim(),
       customerPhone: customerPhone.trim(),
       category,
       title: `Khiếu nại ${category === 'DAMAGE_COMPLAINT' ? 'bể vỡ' : 'sự cố'} bưu kiện ${shipmentCode}`,
       description: description.trim(),
-      assignedHubCode,
-      assignedHubName,
+      assignedHubCode: resolvedHubCode,
+      assignedHubName: resolvedHubName,
       images,
     });
     setSubmitted(saved);
@@ -1039,10 +1071,10 @@ const ClaimTicketFormCard: React.FC<{
       <div className="mt-2.5 p-3 rounded-xl border border-emerald-200 bg-emerald-50/90 text-xs text-emerald-800 shadow-2xs">
         <div className="flex items-center gap-2 font-bold text-emerald-700">
           <CheckCircle2 className="h-4 w-4" />
-          Đã gửi phiếu khiếu nại thành công đến {assignedHubName}!
+          Đã lưu phiếu khiếu nại thành công!
         </div>
         <p className="mt-1 text-[11px] text-emerald-600">
-          Mã vận đơn: <strong>{shipmentCode}</strong>. Bưu cục đang kiểm tra camera bàn dỡ & biên bản hiện trường.
+          Mã vận đơn: <strong>{shipmentCode}</strong>. Xem tiến độ xử lý tại mục Khiếu nại của tôi.
         </p>
       </div>
     );
@@ -1063,15 +1095,26 @@ const ClaimTicketFormCard: React.FC<{
         </span>
       </div>
 
-      <div className="mt-2.5 p-2 rounded-lg bg-blue-50/90 border border-blue-200 flex items-center justify-between">
-        <div className="flex items-center gap-1.5 text-blue-900 font-semibold text-[11px]">
-          <Building2 className="h-3.5 w-3.5 text-blue-600 shrink-0" />
-          <span>Bưu cục tiếp nhận:</span>
-          <strong className="text-blue-700">{assignedHubName}</strong>
+      <div className="mt-2.5 p-2 rounded-lg bg-blue-50/90 border border-blue-200 space-y-1">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5 text-blue-900 font-semibold text-[11px] min-w-0">
+            <Building2 className="h-3.5 w-3.5 text-blue-600 shrink-0" />
+            <span className="shrink-0">Đơn vị tiếp nhận:</span>
+            <strong className="text-blue-700 truncate">
+              {resolvedHubName || 'Tự động định tuyến theo chặng vận đơn'}
+            </strong>
+          </div>
+          {resolvedHubCode && (
+            <span className="text-[10px] text-blue-600 bg-blue-100/80 px-1.5 py-0.5 rounded font-mono shrink-0">
+              {resolvedHubCode}
+            </span>
+          )}
         </div>
-        <span className="text-[10px] text-blue-600 bg-blue-100/80 px-1.5 py-0.5 rounded font-mono">
-          {assignedHubCode}
-        </span>
+        {routingReason && (
+          <p className="text-[10.5px] text-blue-800/85 leading-snug">
+            {routingReason}
+          </p>
+        )}
       </div>
 
       {errorMsg && (
@@ -1081,6 +1124,7 @@ const ClaimTicketFormCard: React.FC<{
         </div>
       )}
 
+      <p className="mt-2 text-xs text-slate-600">Phiếu được gắn với tài khoản đang đăng nhập để bạn xem lại trên mọi thiết bị.</p>
       <div className="mt-2.5 space-y-2">
         <div className="grid grid-cols-2 gap-2">
           <div>
@@ -1107,6 +1151,8 @@ const ClaimTicketFormCard: React.FC<{
             >
               <option value="DAMAGE_COMPLAINT">Hàng bể vỡ / Hư hỏng</option>
               <option value="LOST_IN_TRANSIT">Hàng thất lạc / Mất mát</option>
+              <option value="DELIVERY_EXPEDITE">Giục giao / lấy hàng gấp</option>
+              <option value="ADDRESS_CHANGE">Đổi địa chỉ / SĐT người nhận</option>
               <option value="COURIER_ATTITUDE">Phản ánh bưu tá / Thái độ</option>
               <option value="COD_DISCREPANCY">Sai tiền thu hộ COD</option>
               <option value="GENERAL_INQUIRY">Hỗ trợ khẩn cấp khác</option>
@@ -1123,6 +1169,7 @@ const ClaimTicketFormCard: React.FC<{
               type="text"
               className="w-full h-8 px-2.5 text-xs rounded-lg border border-slate-300 focus:border-rose-500 focus:ring-1 focus:ring-rose-500"
               value={customerName}
+              readOnly={Boolean(claimToken)}
               onChange={(e) => setCustomerName(e.target.value)}
               placeholder="VD: Tài Trần"
             />
@@ -1135,6 +1182,7 @@ const ClaimTicketFormCard: React.FC<{
               type="text"
               className="w-full h-8 px-2.5 text-xs rounded-lg border border-slate-300 focus:border-rose-500 focus:ring-1 focus:ring-rose-500"
               value={customerPhone}
+              readOnly={Boolean(claimToken)}
               onChange={(e) => setCustomerPhone(e.target.value)}
               placeholder="VD: 0941283210"
             />
@@ -1159,7 +1207,7 @@ const ClaimTicketFormCard: React.FC<{
           <label className="block text-[10.5px] font-bold text-slate-600 mb-1 flex items-center justify-between">
             <span className="flex items-center gap-1">
               <Camera className="h-3 w-3 text-slate-500" />
-              Hình ảnh / Video bằng chứng hiện trường
+              Ảnh bằng chứng (JPEG, PNG, WebP)
             </span>
             <span className="text-[10px] text-slate-400 font-normal">
               {images.length} tệp đã chọn
@@ -1187,7 +1235,7 @@ const ClaimTicketFormCard: React.FC<{
             <label className="w-14 h-14 rounded-lg border-2 border-dashed border-slate-300 hover:border-rose-400 bg-slate-50 hover:bg-rose-50/50 flex flex-col items-center justify-center cursor-pointer transition-colors text-slate-400 hover:text-rose-600">
               <Upload className="h-4 w-4" />
               <span className="text-[9px] font-medium mt-0.5">Tải ảnh</span>
-              <input type="file" accept="image/*" className="hidden" onChange={handleFileUpload} />
+              <input type="file" accept="image/jpeg,image/png,image/webp" className="hidden" onChange={handleFileUpload} disabled={disabled || uploadingEvidence || images.length >= 8} />
             </label>
           </div>
         </div>
@@ -1197,14 +1245,14 @@ const ClaimTicketFormCard: React.FC<{
         <button
           type="button"
           onClick={onCancel}
-          disabled={disabled}
+          disabled={disabled || uploadingEvidence}
           className="px-3 py-1.5 rounded-lg text-slate-600 hover:bg-slate-100 text-xs font-medium cursor-pointer"
         >
           Hủy bỏ
         </button>
         <button
           type="submit"
-          disabled={disabled}
+          disabled={disabled || uploadingEvidence}
           className="px-4 py-1.5 rounded-lg bg-gradient-to-r from-rose-600 to-red-600 hover:from-rose-700 hover:to-red-700 active:scale-95 text-white font-bold text-xs shadow-sm flex items-center gap-1.5 cursor-pointer"
         >
           <Send className="h-3 w-3" />
@@ -1215,16 +1263,97 @@ const ClaimTicketFormCard: React.FC<{
   );
 };
 
+const WITHDRAWABLE_TICKET_STATUSES = new Set(['NEW', 'IN_PROGRESS', 'WAITING_CUSTOMER']);
+
 const CustomerTicketsView: React.FC<{
+  isLoggedIn: boolean;
+  userPhone?: string | null;
   tickets: any[];
   isLoading: boolean;
+  error?: string;
   onRefresh: () => void;
   onBackToChat: () => void;
   onCreateNewClaim: () => void;
-}> = ({ tickets, isLoading, onRefresh, onBackToChat, onCreateNewClaim }) => {
+  onWithdrawTicket: (id: string, reason?: string) => Promise<void>;
+}> = ({
+  isLoggedIn,
+  userPhone,
+  tickets,
+  isLoading,
+  error,
+  onRefresh,
+  onBackToChat,
+  onCreateNewClaim,
+  onWithdrawTicket,
+}) => {
+  const login = useAuthStore((state) => state.login);
   const [previewImg, setPreviewImg] = useState<string | null>(null);
+  const [loginPhone, setLoginPhone] = useState('');
+  const [loginPassword, setLoginPassword] = useState('');
+  const [loginBusy, setLoginBusy] = useState(false);
+  const [loginError, setLoginError] = useState('');
+  const [confirmWithdrawId, setConfirmWithdrawId] = useState<string | null>(null);
+  const [withdrawReason, setWithdrawReason] = useState('');
+  const [withdrawingId, setWithdrawingId] = useState<string | null>(null);
+  const [withdrawError, setWithdrawError] = useState('');
 
-  const getStatusBadge = (status: string) => {
+  const handleConfirmWithdraw = async (ticketId: string) => {
+    if (withdrawingId) return;
+    setWithdrawingId(ticketId);
+    setWithdrawError('');
+    try {
+      await onWithdrawTicket(ticketId, withdrawReason.trim() || undefined);
+      setConfirmWithdrawId(null);
+      setWithdrawReason('');
+    } catch (err: any) {
+      setWithdrawError(err?.message || 'Chưa rút được phiếu khiếu nại. Vui lòng thử lại.');
+    } finally {
+      setWithdrawingId(null);
+    }
+  };
+
+  const handleInlineLogin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanPhone = loginPhone.trim();
+    if (!cleanPhone) {
+      setLoginError('Vui lòng nhập số điện thoại.');
+      return;
+    }
+    if (!loginPassword.trim()) {
+      setLoginError('Vui lòng nhập mật khẩu.');
+      return;
+    }
+    setLoginBusy(true);
+    setLoginError('');
+    try {
+      const res = await authApi.login({
+        username: cleanPhone,
+        password: loginPassword.trim(),
+        roleGroup: 'CUSTOMER_APP',
+      });
+      const accessToken = res.tokens?.accessToken || res.accessToken;
+      if (!accessToken) {
+        throw new Error('Không nhận được mã xác thực từ máy chủ.');
+      }
+      login(cleanPhone, accessToken, {
+        id: res.user.id,
+        username: res.user.username,
+        displayName: res.user.displayName || cleanPhone,
+        phone: res.user.phone || cleanPhone,
+        roles: res.user.roles || ['CUSTOMER'],
+      });
+      setLoginPassword('');
+    } catch (err: any) {
+      setLoginError(err?.message || 'Số điện thoại hoặc mật khẩu chưa chính xác.');
+    } finally {
+      setLoginBusy(false);
+    }
+  };
+
+  const getStatusBadge = (status: string, resolutionSummary?: string | null) => {
+    if (status === 'CLOSED' && String(resolutionSummary || '').includes('rút khiếu nại')) {
+      return <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-700 border border-slate-300">Đã rút khiếu nại</span>;
+    }
     switch (status) {
       case 'RESOLVED':
         return <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200">Đã giải quyết</span>;
@@ -1241,11 +1370,10 @@ const CustomerTicketsView: React.FC<{
     }
   };
 
-  return (
-    <div className="flex-1 flex flex-col min-h-0 bg-slate-50/70 overflow-hidden font-sans">
-      {/* Subheader */}
-      <div className="p-3 bg-white border-b border-slate-200/80 flex items-center justify-between shrink-0 shadow-2xs">
-        <div className="flex items-center gap-2">
+  if (!isLoggedIn) {
+    return (
+      <div className="flex-1 flex flex-col min-h-0 bg-slate-50/70 overflow-hidden font-sans">
+        <div className="min-w-0 p-3 bg-white border-b border-slate-200/80 flex items-center gap-2 shrink-0 shadow-2xs">
           <button
             type="button"
             onClick={onBackToChat}
@@ -1254,12 +1382,123 @@ const CustomerTicketsView: React.FC<{
           >
             <ArrowRight className="h-4 w-4 rotate-180" />
           </button>
-          <span className="font-bold text-xs text-slate-800 flex items-center gap-1.5">
+          <span className="min-w-0 truncate font-bold text-xs text-slate-800 flex items-center gap-1.5 whitespace-nowrap">
             <ShieldAlert className="h-4 w-4 text-rose-600" />
-            Phiếu khiếu nại của tôi ({tickets.length})
+            <span className="truncate">Phiếu khiếu nại của tôi</span>
           </span>
         </div>
-        <div className="flex items-center gap-1.5">
+
+        <div className="flex-1 min-h-0 p-4 overflow-y-auto flex items-center justify-center">
+          <form
+            onSubmit={handleInlineLogin}
+            className="w-full max-w-[320px] bg-white border border-slate-200/90 rounded-2xl p-4 shadow-sm space-y-3"
+          >
+            <div className="text-center space-y-1">
+              <div className="mx-auto w-10 h-10 rounded-xl bg-blue-50 border border-blue-100 text-blue-600 flex items-center justify-center">
+                <Lock className="h-5 w-5" />
+              </div>
+              <h4 className="text-sm font-extrabold text-slate-800">Đăng nhập để xem khiếu nại</h4>
+              <p className="text-[11px] text-slate-500 leading-relaxed">
+                Hệ thống sẽ hiển thị tất cả phiếu khiếu nại theo số điện thoại tài khoản của bạn.
+              </p>
+            </div>
+
+            <div className="space-y-2.5">
+              <div>
+                <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                  Số điện thoại
+                </label>
+                <div className="relative">
+                  <Phone className="h-3.5 w-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="tel"
+                    value={loginPhone}
+                    onChange={(e) => setLoginPhone(e.target.value)}
+                    placeholder="VD: 0869500573"
+                    autoComplete="tel"
+                    className="w-full rounded-xl border border-slate-200 bg-slate-50 focus:bg-white pl-8 pr-3 py-2 text-xs text-slate-900 placeholder-slate-400 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-500/15 transition"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                  Mật khẩu
+                </label>
+                <div className="relative">
+                  <Lock className="h-3.5 w-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="password"
+                    value={loginPassword}
+                    onChange={(e) => setLoginPassword(e.target.value)}
+                    placeholder="Nhập mật khẩu tài khoản"
+                    autoComplete="current-password"
+                    className="w-full rounded-xl border border-slate-200 bg-slate-50 focus:bg-white pl-8 pr-3 py-2 text-xs text-slate-900 placeholder-slate-400 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-500/15 transition"
+                  />
+                </div>
+              </div>
+            </div>
+
+            {loginError && (
+              <p role="alert" className="text-[11px] font-medium text-rose-700 bg-rose-50 border border-rose-200 rounded-lg px-2.5 py-1.5">
+                {loginError}
+              </p>
+            )}
+
+            <button
+              type="submit"
+              disabled={loginBusy}
+              className="w-full py-2.5 px-3 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 shadow-sm transition cursor-pointer"
+            >
+              {loginBusy ? (
+                <RefreshCw className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <LogIn className="h-3.5 w-3.5" />
+              )}
+              <span>{loginBusy ? 'Đang đăng nhập...' : 'Đăng nhập'}</span>
+            </button>
+
+            <p className="text-center text-[11px] text-slate-500">
+              Chưa có tài khoản?{' '}
+              <Link
+                to="/login?tab=register&redirect=/"
+                className="font-bold text-blue-600 hover:text-blue-700 hover:underline"
+              >
+                Đăng ký ngay
+              </Link>
+            </p>
+          </form>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex-1 flex flex-col min-h-0 bg-slate-50/70 overflow-hidden font-sans">
+      {/* Subheader */}
+      <div className="min-w-0 p-3 bg-white border-b border-slate-200/80 flex items-center justify-between gap-2 shrink-0 shadow-2xs">
+        <div className="min-w-0 flex items-center gap-2">
+          <button
+            type="button"
+            onClick={onBackToChat}
+            className="p-1 text-slate-500 hover:text-slate-800 rounded-lg hover:bg-slate-100 transition cursor-pointer"
+            title="Quay lại khung chat"
+          >
+            <ArrowRight className="h-4 w-4 rotate-180" />
+          </button>
+          <div className="min-w-0">
+            <span className="min-w-0 truncate font-bold text-xs text-slate-800 flex items-center gap-1.5 whitespace-nowrap">
+              <ShieldAlert className="h-4 w-4 text-rose-600 shrink-0" />
+              <span className="truncate">Phiếu khiếu nại của tôi ({tickets.length})</span>
+            </span>
+            {userPhone && (
+              <span className="block text-[10px] text-slate-500 font-mono truncate">
+                Theo SĐT: {userPhone}
+              </span>
+            )}
+          </div>
+        </div>
+        <div className="shrink-0 flex items-center gap-1.5">
           <button
             type="button"
             onClick={onRefresh}
@@ -1272,16 +1511,33 @@ const CustomerTicketsView: React.FC<{
           <button
             type="button"
             onClick={onCreateNewClaim}
-            className="px-2.5 py-1 bg-rose-600 hover:bg-rose-700 text-white rounded-lg text-[11px] font-bold flex items-center gap-1 shadow-2xs cursor-pointer"
+            className="shrink-0 px-2.5 py-1 bg-rose-600 hover:bg-rose-700 text-white rounded-lg text-[11px] font-bold flex items-center gap-1 shadow-2xs cursor-pointer whitespace-nowrap"
           >
-            + Tạo khiếu nại
+            <span className="hidden min-[380px]:inline">+ Tạo khiếu nại</span>
+            <span className="min-[380px]:hidden">+</span>
           </button>
         </div>
       </div>
 
       {/* Ticket List Stream */}
       <div className="flex-1 min-h-0 p-3.5 overflow-y-auto space-y-3">
-        {tickets.length === 0 ? (
+        {isLoading ? (
+          <div className="py-10 flex flex-col items-center justify-center gap-2 text-xs text-slate-500" role="status">
+            <RefreshCw className="h-5 w-5 text-blue-600 animate-spin" />
+            <span>Đang tải phiếu khiếu nại...</span>
+          </div>
+        ) : error ? (
+          <div role="alert" className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs space-y-2">
+            <p className="font-semibold">{error}</p>
+            <button
+              type="button"
+              onClick={onRefresh}
+              className="px-3 py-1 rounded-lg bg-white border border-rose-200 text-rose-700 font-bold text-[11px] hover:bg-rose-100 transition cursor-pointer"
+            >
+              Thử lại
+            </button>
+          </div>
+        ) : tickets.length === 0 ? (
           <div className="py-12 flex flex-col items-center justify-center text-center px-4">
             <div className="w-12 h-12 rounded-full bg-slate-100 text-slate-400 flex items-center justify-center mb-2.5">
               <FileText className="h-6 w-6" />
@@ -1304,15 +1560,15 @@ const CustomerTicketsView: React.FC<{
               key={t.id || t.ticketCode}
               className="p-3.5 rounded-2xl bg-white border border-slate-200/90 shadow-sm space-y-2 hover:border-blue-300 transition-colors"
             >
-              <div className="flex items-center justify-between pb-1.5 border-b border-slate-100">
-                <div className="flex items-center gap-1.5">
-                  <span className="font-mono font-bold text-xs text-blue-700">{t.ticketCode || t.code}</span>
+              <div className="min-w-0 flex flex-wrap items-center justify-between gap-1.5 pb-1.5 border-b border-slate-100">
+                <div className="min-w-0 flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+                  <span className="font-mono font-bold text-xs text-blue-700 break-all">{t.ticketCode || t.code}</span>
                   <span className="text-[11px] text-slate-400">·</span>
                   <span className="font-mono text-[11px] font-semibold text-slate-700">
                     {t.shipmentCode}
                   </span>
                 </div>
-                {getStatusBadge(t.status)}
+                <span className="shrink-0">{getStatusBadge(t.status, t.resolutionSummary)}</span>
               </div>
 
               <div>
@@ -1321,12 +1577,18 @@ const CustomerTicketsView: React.FC<{
               </div>
 
               <div className="flex items-center justify-between text-[10.5px] text-slate-500 bg-slate-50 p-2 rounded-lg">
-                <span className="flex items-center gap-1">
-                  <Building2 className="h-3 w-3 text-slate-400" />
-                  {t.assignedHubName || 'Hub Tân Bình (TP.HCM)'}
+                <span className="flex items-center gap-1 min-w-0 truncate">
+                  <Building2 className="h-3 w-3 text-slate-400 shrink-0" />
+                  <span className="truncate">{t.assignedHubName || 'Đang xác định đơn vị tiếp nhận'}</span>
                 </span>
-                <span>{new Date(t.createdAt).toLocaleDateString('vi-VN')}</span>
+                <span className="shrink-0">{new Date(t.createdAt).toLocaleDateString('vi-VN')}</span>
               </div>
+
+              {t.routingReason && (
+                <p className="text-[10.5px] text-blue-800 bg-blue-50/70 border border-blue-100 rounded-lg px-2.5 py-1.5 leading-snug">
+                  {t.routingReason}
+                </p>
+              )}
 
               {/* Attachments preview */}
               {t.attachments && t.attachments.length > 0 && (
@@ -1355,12 +1617,32 @@ const CustomerTicketsView: React.FC<{
 
               {/* OPS Resolution Summary */}
               {t.resolutionSummary ? (
-                <div className="mt-2 p-2.5 rounded-xl bg-emerald-50/90 border border-emerald-200 text-emerald-950">
-                  <div className="flex items-center gap-1.5 font-bold text-[11px] text-emerald-800">
-                    <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />
-                    Phản hồi giải quyết từ Bưu cục:
+                <div
+                  className={`mt-2 p-2.5 rounded-xl border ${
+                    t.status === 'CLOSED' && String(t.resolutionSummary).includes('rút khiếu nại')
+                      ? 'bg-slate-50 border-slate-200 text-slate-800'
+                      : 'bg-emerald-50/90 border-emerald-200 text-emerald-950'
+                  }`}
+                >
+                  <div
+                    className={`flex items-center gap-1.5 font-bold text-[11px] ${
+                      t.status === 'CLOSED' && String(t.resolutionSummary).includes('rút khiếu nại')
+                        ? 'text-slate-700'
+                        : 'text-emerald-800'
+                    }`}
+                  >
+                    <CheckCircle2
+                      className={`h-3.5 w-3.5 ${
+                        t.status === 'CLOSED' && String(t.resolutionSummary).includes('rút khiếu nại')
+                          ? 'text-slate-500'
+                          : 'text-emerald-600'
+                      }`}
+                    />
+                    {t.status === 'CLOSED' && String(t.resolutionSummary).includes('rút khiếu nại')
+                      ? 'Trạng thái đóng phiếu:'
+                      : 'Phản hồi giải quyết từ Bưu cục:'}
                   </div>
-                  <p className="mt-1 text-xs text-emerald-900 font-medium leading-relaxed">
+                  <p className="mt-1 text-xs font-medium leading-relaxed">
                     "{t.resolutionSummary}"
                   </p>
                   {t.resolvedAt && (
@@ -1375,6 +1657,70 @@ const CustomerTicketsView: React.FC<{
                   <span>Đã chuyển tuyến bưu cục. Bưu cục đang kiểm tra camera & xử lý (SLA &lt; 4h).</span>
                 </div>
               ) : null}
+
+              {/* Self-service withdraw action */}
+              {WITHDRAWABLE_TICKET_STATUSES.has(t.status) && (
+                <div className="pt-1 border-t border-slate-100">
+                  {confirmWithdrawId === t.id ? (
+                    <div className="p-2.5 rounded-xl bg-rose-50/80 border border-rose-200 space-y-2">
+                      <p className="text-[11px] font-semibold text-rose-900">
+                        Xác nhận rút phiếu khiếu nại {t.ticketCode}? Phiếu sẽ đóng ngay và không còn xử lý tiếp.
+                      </p>
+                      <input
+                        type="text"
+                        maxLength={500}
+                        value={withdrawReason}
+                        onChange={(e) => setWithdrawReason(e.target.value)}
+                        placeholder="Lý do rút (không bắt buộc, VD: Đã nhận được hàng)"
+                        className="w-full rounded-lg border border-rose-200 bg-white px-2.5 py-1.5 text-[11px] text-slate-800 placeholder-slate-400 outline-none focus:border-rose-400"
+                      />
+                      {withdrawError && (
+                        <p role="alert" className="text-[10.5px] font-medium text-rose-700">
+                          {withdrawError}
+                        </p>
+                      )}
+                      <div className="flex items-center justify-end gap-1.5">
+                        <button
+                          type="button"
+                          disabled={withdrawingId === t.id}
+                          onClick={() => {
+                            setConfirmWithdrawId(null);
+                            setWithdrawReason('');
+                            setWithdrawError('');
+                          }}
+                          className="px-2.5 py-1 rounded-lg bg-white border border-slate-200 text-slate-600 hover:bg-slate-100 text-[11px] font-semibold cursor-pointer"
+                        >
+                          Hủy
+                        </button>
+                        <button
+                          type="button"
+                          disabled={withdrawingId === t.id}
+                          onClick={() => handleConfirmWithdraw(t.id)}
+                          className="px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 disabled:opacity-60 text-white text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          {withdrawingId === t.id && <RefreshCw className="h-3 w-3 animate-spin" />}
+                          <span>{withdrawingId === t.id ? 'Đang rút...' : 'Xác nhận rút'}</span>
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="flex justify-end">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setConfirmWithdrawId(t.id);
+                          setWithdrawReason('');
+                          setWithdrawError('');
+                        }}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-rose-200 bg-rose-50/70 hover:bg-rose-100 text-rose-700 text-[11px] font-semibold transition cursor-pointer"
+                      >
+                        <RotateCcw className="h-3 w-3" />
+                        <span>Rút khiếu nại</span>
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
           ))
         )}
@@ -1403,7 +1749,7 @@ const CustomerTicketsView: React.FC<{
 };
 
 export const FloatingAiChatWidget: React.FC = () => {
-  const { phone, user } = useAuthStore();
+  const { phone, user, token } = useAuthStore();
   const currentUserId = user?.id || phone || null;
   const userDisplayName = user?.displayName || phone || null;
 
@@ -1415,42 +1761,67 @@ export const FloatingAiChatWidget: React.FC = () => {
   const [customerTickets, setCustomerTickets] = useState<any[]>([]);
   const [isLoadingTickets, setIsLoadingTickets] = useState(false);
 
+  const [ticketsError, setTicketsError] = useState('');
+  const ticketSessionKey = `${currentUserId || ''}:${token || ''}`;
+  const activeTicketSession = useRef(ticketSessionKey);
+  activeTicketSession.current = ticketSessionKey;
+  const ticketLoadId = useRef(0);
   const loadCustomerTickets = async () => {
+    const id = ++ticketLoadId.current;
+    setTicketsError('');
+    if (!token) {
+      setCustomerTickets([]);
+      setIsLoadingTickets(false);
+      return;
+    }
     setIsLoadingTickets(true);
     try {
-      const lastShipmentCode = getLastTrackedShipmentCode() || '09412832109';
-      const userPhone = user?.phone || phone || '0941283210';
-      const candidateUrls = [
-        `http://localhost:3013/api/v1/chat/tickets?phone=${encodeURIComponent(userPhone)}&shipmentCode=${encodeURIComponent(lastShipmentCode)}`,
-        `http://localhost:3002/cskh/tickets?customerPhone=${encodeURIComponent(userPhone)}&shipmentCode=${encodeURIComponent(lastShipmentCode)}`,
-        `http://localhost:3002/cskh/tickets`,
-      ];
-      let foundTickets: any[] = [];
-      for (const url of candidateUrls) {
-        try {
-          const res = await fetch(url, { signal: AbortSignal.timeout(3000) });
-          if (res.ok) {
-            const data = await res.json();
-            if (Array.isArray(data) && data.length > 0) {
-              foundTickets = data;
-              break;
-            }
-          }
-        } catch {}
+      const result = await ticketsApi.list(token);
+      if (id === ticketLoadId.current) setCustomerTickets(result);
+    } catch (error) {
+      if (id === ticketLoadId.current) {
+        setCustomerTickets([]);
+        setTicketsError(error instanceof Error ? error.message : 'Không tải được phiếu khiếu nại.');
       }
-      setCustomerTickets(foundTickets);
-    } catch (err) {
-      console.warn('Failed to load customer tickets:', err);
     } finally {
-      setIsLoadingTickets(false);
+      if (id === ticketLoadId.current) setIsLoadingTickets(false);
     }
   };
-
   useEffect(() => {
-    if (isOpen) {
-      loadCustomerTickets();
-    }
-  }, [isOpen]);
+    setCustomerTickets([]);
+    setTicketsError('');
+    if (isOpen && token) void loadCustomerTickets();
+    return () => { ++ticketLoadId.current; };
+  }, [isOpen, token, currentUserId]);
+
+  const submitClaimTicket = async (claim: ClaimFormData): Promise<boolean> => {
+    if (!token) { setTicketsError('Vui lòng đăng nhập.'); return false; }
+    setIsLoading(true);
+    try {
+      const saved = await ticketsApi.create(token, { shipmentCode: claim.shipmentCode, category: claim.category,
+        title: claim.title, description: claim.description, images: claim.images, idempotencyKey: claim.idempotencyKey || newTicketRequestId() });
+      if (activeTicketSession.current !== ticketSessionKey) return false;
+      setMessages((previous) => [...previous, { id: 'ticket_' + saved.id, sender: 'bot',
+        text: `Đã lưu phiếu ${saved.ticketCode} và chuyển đến ${saved.assignedHubName || 'đơn vị phụ trách'}${saved.assignedHubCode ? ` (${saved.assignedHubCode})` : ''}.${saved.routingReason ? `\nLý do định tuyến: ${saved.routingReason}` : ''} Xem tiến độ tại mục Khiếu nại của tôi.`,
+        time: new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' }) }]);
+      await loadCustomerTickets(); return true;
+    } catch (error) {
+      if (activeTicketSession.current !== ticketSessionKey) return false;
+      setMessages((previous) => [...previous, { id: 'ticket_error_' + Date.now(), sender: 'bot',
+        text: error instanceof Error ? error.message : 'Chưa lưu được phiếu; vui lòng thử lại.',
+        time: new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' }) }]);
+      return false;
+    } finally { if (activeTicketSession.current === ticketSessionKey) setIsLoading(false); }
+  };
+
+  const withdrawCustomerTicket = async (id: string, reason?: string): Promise<void> => {
+    if (!token) throw new Error('Vui lòng đăng nhập để rút khiếu nại.');
+    const updated = await ticketsApi.withdraw(token, id, reason);
+    if (activeTicketSession.current !== ticketSessionKey) return;
+    setCustomerTickets((previous) =>
+      previous.map((item) => (item.id === updated.id ? { ...item, ...updated } : item)),
+    );
+  };
 
   const getStorageKey = (uid: string | null) => `nexus_guest_ai_chat_${uid || 'anonymous'}`;
   const getConvKey = (uid: string | null) => `nexus_guest_ai_conv_${uid || 'anonymous'}`;
@@ -1564,7 +1935,6 @@ export const FloatingAiChatWidget: React.FC = () => {
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
-  const gatewayUrl = import.meta.env.VITE_GATEWAY_BFF_URL || 'http://localhost:3000';
 
   const scrollToBottom = () => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -1629,41 +1999,14 @@ export const FloatingAiChatWidget: React.FC = () => {
         senderRole: currentUserId ? 'CUSTOMER' : 'GUEST',
       };
 
-      const candidateUrls: string[] = ['/api/v1/ai-assistant/message'];
-      if (gatewayUrl && !candidateUrls.includes(`${gatewayUrl}/api/v1/ai-assistant/message`)) {
-        candidateUrls.push(`${gatewayUrl}/api/v1/ai-assistant/message`);
-      }
-      candidateUrls.push(
-        'http://127.0.0.1:3000/api/v1/ai-assistant/message',
-        'http://localhost:3000/api/v1/ai-assistant/message',
-        'http://127.0.0.1:3013/api/v1/chat/message',
-        'http://localhost:3013/api/v1/chat/message',
-      );
-
-      let responseData: any = null;
-      let lastErr: any = null;
-
-      for (const url of candidateUrls) {
-        try {
-          const res = await fetch(url, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(requestPayload),
-            signal: AbortSignal.timeout(30000),
-          });
-          if (res.ok) {
-            responseData = await res.json();
-            break;
-          }
-          lastErr = new Error(`HTTP ${res.status} from ${url}`);
-        } catch (fetchErr) {
-          lastErr = fetchErr;
-        }
-      }
-
-      if (!responseData) {
-        throw lastErr || new Error('Không thể kết nối đến máy chủ hỗ trợ');
-      }
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 30000);
+      let responseData: any;
+      try {
+        responseData = await apiClient<any>('/api/v1/ai-assistant/message', {
+          method: 'POST', accessToken: token, body: requestPayload, signal: controller.signal,
+        });
+      } finally { clearTimeout(timer); }
 
       if (responseData.conversationId) {
         setConversationId(responseData.conversationId);
@@ -1829,28 +2172,50 @@ export const FloatingAiChatWidget: React.FC = () => {
       {isOpen && (
         <div className="fixed bottom-[96px] right-4 sm:right-6 z-[9999] w-[calc(100vw-32px)] sm:w-[410px] h-[610px] max-h-[calc(100vh-116px)] bg-slate-50/98 backdrop-blur-2xl border border-slate-200/90 rounded-3xl shadow-[0_20px_60px_-15px_rgba(15,23,42,0.22),0_0_0_1px_rgba(226,232,240,0.8)] flex flex-col overflow-hidden font-sans animate-chat-in">
           {/* Header with Signature Nexus Blue Gradient */}
-          <header className="px-4 py-3.5 bg-gradient-to-r from-blue-700 via-blue-600 to-indigo-700 text-white flex items-center justify-between shadow-sm relative overflow-hidden shrink-0">
+          <header className="px-4 py-3 bg-gradient-to-r from-blue-700 via-blue-600 to-indigo-700 text-white flex flex-col gap-2.5 shadow-sm relative overflow-hidden shrink-0">
             <div className="absolute -right-8 -top-8 w-28 h-28 bg-white/10 rounded-full blur-xl pointer-events-none" />
 
-            <div className="flex items-center gap-3 relative z-10">
-              <div className="h-9 w-9 rounded-xl bg-white/15 backdrop-blur-md border border-white/20 flex items-center justify-center text-white font-bold text-sm shadow-inner">
-                <Bot className="h-5 w-5 text-white" strokeWidth={2.2} />
-              </div>
-              <div>
-                <div className="flex items-center gap-1.5 leading-none">
-                  <h3 className="text-[13px] font-bold text-white tracking-tight">Nexus AI Robot</h3>
-                  <span className="flex h-2 w-2 relative">
-                    <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
-                    <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-400" />
-                  </span>
+            <div className="flex items-center justify-between gap-2 relative z-10">
+              <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                <div className="h-9 w-9 shrink-0 rounded-xl bg-white/15 backdrop-blur-md border border-white/20 flex items-center justify-center text-white font-bold text-sm shadow-inner">
+                  <Bot className="h-5 w-5 text-white" strokeWidth={2.2} />
                 </div>
-                <p className="text-[10.5px] text-blue-100 mt-1 leading-none font-normal">
-                  Trợ lý robot bưu chính trực tuyến 24/7
-                </p>
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5 leading-none">
+                    <h3 className="truncate text-[13px] font-bold text-white tracking-tight">Nexus AI Robot</h3>
+                    <span className="flex h-2 w-2 shrink-0 relative">
+                      <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
+                      <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-400" />
+                    </span>
+                  </div>
+                  <p className="truncate text-[10.5px] text-blue-100 mt-1 leading-none font-normal">
+                    Trợ lý robot bưu chính trực tuyến 24/7
+                  </p>
+                </div>
+              </div>
+              <div className="flex shrink-0 items-center gap-1">
+                <button
+                  type="button"
+                  onClick={handleClearChat}
+                  title="Làm mới cuộc trò chuyện"
+                  aria-label="Làm mới cuộc trò chuyện"
+                  className="p-1.5 text-blue-100 hover:text-white hover:bg-white/15 transition rounded-lg"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setIsOpen(false)}
+                  title="Thu nhỏ"
+                  aria-label="Thu nhỏ khung chat"
+                  className="p-1.5 text-blue-100 hover:text-white hover:bg-white/15 transition rounded-lg"
+                >
+                  <ChevronDown className="h-4 w-4" />
+                </button>
               </div>
             </div>
 
-            <div className="flex items-center gap-1 relative z-10">
+            <div className="flex flex-nowrap items-center gap-2 border-t border-white/15 pt-2.5 relative z-10">
               <button
                 type="button"
                 onClick={() => {
@@ -1858,18 +2223,20 @@ export const FloatingAiChatWidget: React.FC = () => {
                   setActiveTab(nextTab);
                   if (nextTab === 'tickets') loadCustomerTickets();
                 }}
-                className={`px-2 py-1 text-[11px] font-semibold text-white rounded-lg transition flex items-center gap-1 border cursor-pointer ${
+                className={`shrink-0 whitespace-nowrap px-2.5 py-1 text-[11px] font-semibold leading-5 rounded-lg transition inline-flex flex-nowrap items-center gap-1.5 border cursor-pointer ${
                   activeTab === 'tickets'
-                    ? 'bg-rose-500 border-rose-300 shadow-xs'
-                    : 'bg-white/15 hover:bg-white/25 border-white/20'
+                    ? 'bg-white text-slate-800 border-white shadow-xs'
+                    : 'text-white bg-white/15 hover:bg-white/25 border-white/20'
                 }`}
-                title="Xem danh sách phiếu khiếu nại của tôi"
+                title={`Khiếu nại của tôi: ${customerTickets.length.toLocaleString('vi-VN')} phiếu`}
+                aria-label={`Khiếu nại của tôi: ${customerTickets.length.toLocaleString('vi-VN')} phiếu`}
+                aria-pressed={activeTab === 'tickets'}
               >
-                <ShieldAlert className="h-3.5 w-3.5" />
-                <span>Khiếu nại</span>
+                <ShieldAlert className={`h-3.5 w-3.5 shrink-0 ${activeTab === 'tickets' ? 'text-rose-600' : 'text-white'}`} />
+                <span className="whitespace-nowrap">Khiếu nại</span>
                 {customerTickets.length > 0 && (
-                  <span className="w-4 h-4 rounded-full bg-rose-600 text-[9.5px] font-bold flex items-center justify-center text-white">
-                    {customerTickets.length}
+                  <span aria-hidden="true" className="w-7 h-5 shrink-0 whitespace-nowrap rounded-full bg-rose-600 text-[9.5px] font-bold tabular-nums inline-flex items-center justify-center text-white">
+                    {customerTickets.length > 99 ? '99+' : customerTickets.length}
                   </span>
                 )}
               </button>
@@ -1877,34 +2244,21 @@ export const FloatingAiChatWidget: React.FC = () => {
                 href="https://zalo.me/0869500573"
                 target="_blank"
                 rel="noopener noreferrer"
-                className="px-2.5 py-1 text-[11px] font-semibold text-white bg-white/15 hover:bg-white/25 border border-white/20 rounded-lg transition mr-0.5"
+                className="ml-auto shrink-0 whitespace-nowrap px-2.5 py-1 text-[11px] font-semibold leading-5 text-white bg-white/15 hover:bg-white/25 border border-white/20 rounded-lg transition"
                 title="Mở Zalo CSKH"
               >
                 Zalo
               </a>
-              <button
-                type="button"
-                onClick={handleClearChat}
-                title="Làm mới cuộc trò chuyện"
-                className="p-1.5 text-blue-100 hover:text-white hover:bg-white/15 transition rounded-lg"
-              >
-                <RotateCcw className="h-3.5 w-3.5" />
-              </button>
-              <button
-                type="button"
-                onClick={() => setIsOpen(false)}
-                title="Thu nhỏ"
-                className="p-1.5 text-blue-100 hover:text-white hover:bg-white/15 transition rounded-lg"
-              >
-                <ChevronDown className="h-4 w-4" />
-              </button>
             </div>
           </header>
 
           {activeTab === 'tickets' ? (
             <CustomerTicketsView
+              isLoggedIn={Boolean(token)}
+              userPhone={user?.phone || phone}
               tickets={customerTickets}
               isLoading={isLoadingTickets}
+              error={ticketsError}
               onRefresh={loadCustomerTickets}
               onBackToChat={() => setActiveTab('chat')}
               onCreateNewClaim={() => {
@@ -1913,6 +2267,7 @@ export const FloatingAiChatWidget: React.FC = () => {
                   action: 'OPEN_CLAIM_FORM',
                 });
               }}
+              onWithdrawTicket={withdrawCustomerTicket}
             />
           ) : (
             <>
@@ -2066,18 +2421,11 @@ export const FloatingAiChatWidget: React.FC = () => {
                           defaultCustomerName={userDisplayName || msg.claimFormData?.customerName || ''}
                           defaultCustomerPhone={phone || msg.claimFormData?.customerPhone || ''}
                           suggestedCategory={msg.claimFormData?.category || 'DAMAGE_COMPLAINT'}
-                          assignedHubCode={msg.claimFormData?.assignedHubCode || 'HUB_DELIVERY'}
-                          assignedHubName={msg.claimFormData?.assignedHubName || 'Bưu cục phát tiếp nhận'}
+                          assignedHubCode={msg.claimFormData?.assignedHubCode || ''}
+                          assignedHubName={msg.claimFormData?.assignedHubName || ''}
+                          defaultRoutingReason={msg.claimFormData?.routingReason || ''}
                           defaultDescription={msg.claimFormData?.defaultDescription || ''}
-                          onSubmit={(claimData) => {
-                            return handleSendMessage(
-                              `Gửi khiếu nại đơn hàng ${claimData.shipmentCode}: ${claimData.title}`,
-                              {
-                                action: 'SUBMIT_CLAIM_TICKET',
-                                claimData,
-                              }
-                            );
-                          }}
+                          onSubmit={submitClaimTicket}
                           disabled={isLoading}
                           onCancel={() => setMessages((prev) => prev.map((item) => item.id === msg.id ? { ...item, claimFormRequested: false } : item))}
                         />

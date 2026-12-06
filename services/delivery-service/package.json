@@ -6,6 +6,7 @@
     "build": "prisma generate --schema prisma/schema.prisma && tsc -p tsconfig.json",
     "db:prepare": "prisma generate --schema prisma/schema.prisma && prisma db push --schema prisma/schema.prisma",
     "start": "node dist/main.js",
+    "test:redelivery": "node --test -r ts-node/register src/application/services/redelivery-lifecycle.spec.ts",
     "start:dev": "npm run db:prepare && ts-node src/main.ts"
   },
   "dependencies": {

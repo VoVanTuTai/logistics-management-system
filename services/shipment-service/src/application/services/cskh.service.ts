@@ -1,9 +1,25 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ForbiddenException,
+  Injectable,
+  Logger,
+  NotFoundException,
+} from '@nestjs/common';
+import { randomUUID } from 'node:crypto';
 import { PrismaService } from '../../infrastructure/prisma/prisma.service';
 import type { CskhTicket, Prisma } from '@prisma/client';
 import { ClaimsService } from './claims.service';
+import {
+  type CatalogHub,
+  type TicketRoutingDecision,
+  type TrackingRoutingSnapshot,
+  resolveCskhTicketRouting,
+  resolveOpsTicketAllowedHubCodes,
+} from './cskh-routing.engine';
 
 export interface CreateCskhTicketInput {
+  customerUserId?: string;
+  idempotencyKey?: string;
   shipmentCode: string;
   customerName: string;
   customerPhone: string;
@@ -20,6 +36,7 @@ export interface CreateCskhTicketInput {
     fileName?: string;
     url?: string;
     fileSizeBytes?: number;
+    bucket?: string;
     type?: string;
   }>;
   notes?: Array<{
@@ -38,6 +55,27 @@ export interface AddCskhNoteInput {
   content: string;
 }
 
+export interface AssignCskhHubInput {
+  targetHubCode: string;
+  reason?: string;
+  operator?: string;
+  operatorRole?: string;
+}
+
+export interface WithdrawCskhTicketInput {
+  customerUserId?: string;
+  customerPhone?: string;
+  customerName?: string;
+  reason?: string;
+}
+
+const WITHDRAW_SUMMARY_PREFIX = 'Khách hàng chủ động rút khiếu nại';
+const WITHDRAWABLE_STATUSES = new Set([
+  'NEW',
+  'IN_PROGRESS',
+  'WAITING_CUSTOMER',
+]);
+
 export interface EscalateToClaimInput {
   reportedBy: string;
   declaredValue?: number;
@@ -47,187 +85,240 @@ export interface EscalateToClaimInput {
   damageDescription?: string;
 }
 
-const INITIAL_SEED_TICKETS = [
-  {
-    ticketCode: 'TCK-202609-001',
-    shipmentCode: 'NX-88992211',
-    customerName: 'Nguyễn Văn Hùng',
-    customerPhone: '0912345678',
-    customerEmail: 'hung.nguyen@example.com',
-    source: 'AI_CHATBOT',
-    category: 'AI_HANDOVER',
-    priority: 'P1_CRITICAL',
-    status: 'IN_PROGRESS',
-    title: 'Khách cần giao gấp trước 11h sáng để kịp chuyến bay đi công tác',
-    description: 'Người nhận yêu cầu gặp trực tiếp tổng đài viên từ khung chat AI. Bưu kiện đang lưu tại Hub Tân Bình, khách yêu cầu bưu tá ưu tiên giao trước 11h00.',
-    assignedHubCode: 'HUB_TAN_BINH',
-    assignedHubName: 'Hub Tân Bình (TP.HCM)',
-    assignedAgent: 'Trần Thị Thu Thảo',
-    slaLimitHours: 4,
-    notes: [
-      {
-        id: 'n1',
-        author: 'Nexus AI Agent',
-        authorRole: 'AI Assistant',
-        content: 'Khách hàng nhắn qua chat: "Đơn của tôi đang ở đâu? Sáng nay tôi cần gấp trước 11h vì có chuyến bay, làm ơn giục bưu tá giúp tôi". AI đã nhận diện intent GIUC_GIAO_KHAN_CAP và tạo ticket P1.',
-        createdAt: new Date(Date.now() - 3600 * 1000).toISOString(),
-      },
-    ],
-  },
-  {
-    ticketCode: 'TCK-202609-002',
-    shipmentCode: 'NXS000520',
-    customerName: 'Trần Đình Trọng',
-    customerPhone: '0988777666',
-    source: 'CUSTOMER_MOBILE',
-    category: 'DAMAGE_COMPLAINT',
-    priority: 'P1_CRITICAL',
-    status: 'ESCALATED_CLAIMS',
-    title: 'Hàng điện tử đắt tiền bị vỡ màn hình khi mở hộp kiểm tra',
-    description: 'Khách nhận kiện hàng đồng hồ Seiko Presage, phát hiện mặt kính vỡ rạn, ngoại quan hộp carton có vết móp méo va đập mạnh. Khách yêu cầu bồi thường 100% giá trị.',
-    assignedHubCode: 'HUB_HCM_001',
-    assignedHubName: 'Hub HCM 01 (Bình Thạnh)',
-    assignedAgent: 'Lê Văn Quyết',
-    slaLimitHours: 4,
-    linkedClaimCode: 'CLM-202609-005',
-    notes: [
-      {
-        id: 'n2',
-        author: 'Lê Văn Quyết',
-        authorRole: 'CSKH Lead',
-        content: 'Đã tiếp nhận ảnh chụp hiện trường vỡ mặt kính của khách từ App Mobile. Vụ việc đủ điều kiện chuyển thẳng sang Phân hệ Giám định bồi thường CLM.',
-        createdAt: new Date(Date.now() - 5 * 3600 * 1000).toISOString(),
-      },
-    ],
-  },
-  {
-    ticketCode: 'TCK-202609-003',
-    shipmentCode: 'NX-99112233',
-    customerName: 'Hoàng Kim Yến',
-    customerPhone: '0903111222',
-    source: 'HOTLINE_1900',
-    category: 'ADDRESS_CHANGE',
-    priority: 'P2_HIGH',
-    status: 'NEW',
-    title: 'Đổi địa chỉ nhận sang toà nhà Landmark 81 do chuyển văn phòng',
-    description: 'Khách gọi hotline 1900 0000 thông báo chuyển địa chỉ nhận từ Vinhomes Central Park sang Landmark 81 cùng phường 22 Bình Thạnh.',
-    assignedHubCode: 'HUB_HCM_001',
-    assignedHubName: 'Hub HCM 01 (Bình Thạnh)',
-    assignedAgent: 'Trần Thị Thu Thảo',
-    slaLimitHours: 12,
-  },
-  {
-    ticketCode: 'TCK-202609-004',
-    shipmentCode: 'NX-55667788',
-    customerName: 'Phạm Minh Khôi',
-    customerPhone: '0938999888',
-    source: 'CUSTOMER_MOBILE',
-    category: 'COURIER_ATTITUDE',
-    priority: 'P3_NORMAL',
-    status: 'RESOLVED',
-    title: 'Phản ánh shipper không gọi điện trước khi cập nhật "Khách hẹn lại"',
-    description: 'Người nhận ở nhà cả ngày nhưng thấy app báo "Giao không thành công lần 1 - Khách hẹn ngày khác". Khách yêu cầu bưu tá phải gọi điện trước.',
-    assignedHubCode: 'HUB_LONG_BIEN',
-    assignedHubName: 'Hub Long Biên (Hà Nội)',
-    assignedAgent: 'Đỗ Văn Cường',
-    slaLimitHours: 24,
-    resolutionSummary: 'Đã làm việc với Đội trưởng bưu tá Long Biên. Shipper nhận lỗi do hết pin điện thoại, đã phát lại thành công sáng nay kèm lời xin lỗi khách hàng.',
-    notes: [
-      {
-        id: 'n3',
-        author: 'Đỗ Văn Cường',
-        authorRole: 'CSKH',
-        content: 'Đã gọi điện chăm sóc khách hàng sau phát, khách hài lòng và đồng ý đóng khiếu nại.',
-        createdAt: new Date(Date.now() - 2 * 3600 * 1000).toISOString(),
-      },
-    ],
-  },
-];
+export interface OpsCskhScopeContext {
+  userId?: string | null;
+  username?: string | null;
+  roles: string[];
+  hubCodes: string[];
+}
+
+const HUB_CATALOG_CACHE_TTL_MS = 60_000;
 
 @Injectable()
 export class CskhService {
+  private readonly logger = new Logger(CskhService.name);
+  private readonly masterdataServiceUrl = (
+    process.env.MASTERDATA_SERVICE_URL || 'http://localhost:3001'
+  ).replace(/\/+$/, '');
+  private readonly trackingServiceUrl = (
+    process.env.TRACKING_SERVICE_URL || 'http://localhost:3008'
+  ).replace(/\/+$/, '');
+
+  private hubCatalogCache: CatalogHub[] = [];
+  private hubCatalogExpiresAt = 0;
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly claimsService: ClaimsService,
   ) {}
 
-  private async ensureSeedData(): Promise<void> {
-    const count = await this.prisma.cskhTicket.count();
-    if (count > 0) return;
+  private async getHubCatalog(): Promise<CatalogHub[]> {
+    if (Date.now() < this.hubCatalogExpiresAt && this.hubCatalogCache.length > 0) {
+      return this.hubCatalogCache;
+    }
 
-    for (const seed of INITIAL_SEED_TICKETS) {
-      await this.prisma.shipment.upsert({
-        where: { code: seed.shipmentCode },
-        update: {},
-        create: {
-          code: seed.shipmentCode,
-          currentStatus: 'EXCEPTION',
-        },
+    try {
+      const response = await fetch(`${this.masterdataServiceUrl}/hubs?isActive=true`, {
+        signal: AbortSignal.timeout(1500),
       });
+      if (response.ok) {
+        const rows = (await response.json()) as unknown;
+        if (Array.isArray(rows) && rows.length > 0) {
+          this.hubCatalogCache = rows as CatalogHub[];
+          this.hubCatalogExpiresAt = Date.now() + HUB_CATALOG_CACHE_TTL_MS;
+          return this.hubCatalogCache;
+        }
+      }
+    } catch {
+      // Masterdata offline or unit test environment; fallback gracefully
+    }
 
-      const now = new Date();
-      const deadline = new Date(now.getTime() + seed.slaLimitHours * 3600 * 1000);
+    this.hubCatalogExpiresAt = Date.now() + 5_000;
+    return this.hubCatalogCache;
+  }
 
-      await this.prisma.cskhTicket.create({
-        data: {
-          ticketCode: seed.ticketCode,
-          shipmentCode: seed.shipmentCode,
-          customerName: seed.customerName,
-          customerPhone: seed.customerPhone,
-          customerEmail: seed.customerEmail,
-          source: seed.source,
-          category: seed.category,
-          priority: seed.priority,
-          status: seed.status,
-          title: seed.title,
-          description: seed.description,
-          assignedHubCode: seed.assignedHubCode,
-          assignedHubName: seed.assignedHubName,
-          assignedAgent: seed.assignedAgent,
-          slaLimitHours: seed.slaLimitHours,
-          slaDeadline: deadline,
-          linkedClaimCode: seed.linkedClaimCode,
-          resolutionSummary: seed.resolutionSummary,
-          notes: seed.notes ?? [],
-        },
-      });
+  private async getTrackingSnapshot(
+    shipmentCode: string,
+  ): Promise<TrackingRoutingSnapshot | null> {
+    if (!shipmentCode) return null;
+
+    try {
+      const [curRes, timeRes] = await Promise.allSettled([
+        fetch(
+          `${this.trackingServiceUrl}/tracking/${encodeURIComponent(shipmentCode)}/current`,
+          { signal: AbortSignal.timeout(1200) },
+        ),
+        fetch(
+          `${this.trackingServiceUrl}/tracking/${encodeURIComponent(shipmentCode)}/timeline`,
+          { signal: AbortSignal.timeout(1200) },
+        ),
+      ]);
+
+      let current: Record<string, any> | null = null;
+      if (curRes.status === 'fulfilled' && curRes.value.ok) {
+        current = (await curRes.value.json().catch(() => null)) as Record<
+          string,
+          any
+        > | null;
+      }
+
+      let timeline: any[] = [];
+      if (timeRes.status === 'fulfilled' && timeRes.value.ok) {
+        const rawTimeline = await timeRes.value.json().catch(() => null);
+        if (Array.isArray(rawTimeline)) timeline = rawTimeline;
+      }
+
+      if (!current && timeline.length === 0) return null;
+
+      return {
+        currentStatusCode: current?.currentStatusCode ?? null,
+        currentLocationCode: current?.currentLocationCode ?? null,
+        timeline,
+      };
+    } catch {
+      return null;
     }
   }
 
-  async list(filters?: {
-    search?: string;
-    status?: string;
-    category?: string;
-    priority?: string;
-    customerPhone?: string;
-    shipmentCode?: string;
-  }): Promise<CskhTicket[]> {
-    await this.ensureSeedData();
+  private buildPhoneVariants(rawPhone?: string): string[] {
+    if (!rawPhone?.trim()) return [];
+    const trimmed = rawPhone.trim();
+    const digits = trimmed.replace(/\D/g, '');
+    const variants = new Set<string>([trimmed]);
+    if (digits) {
+      variants.add(digits);
+      if (digits.startsWith('84') && digits.length === 11) {
+        const local = `0${digits.slice(2)}`;
+        variants.add(local);
+        variants.add(`+${digits}`);
+      } else if (digits.startsWith('0') && digits.length === 10) {
+        variants.add(`84${digits.slice(1)}`);
+        variants.add(`+84${digits.slice(1)}`);
+      }
+    }
+    return Array.from(variants);
+  }
 
+  private async resolveAllowedOpsHubCodes(
+    opsScope?: OpsCskhScopeContext,
+  ): Promise<string[] | null> {
+    if (!opsScope) return null;
+    const hubCatalog = await this.getHubCatalog();
+    return resolveOpsTicketAllowedHubCodes({
+      assignedHubCodes: opsScope.hubCodes,
+      roles: opsScope.roles,
+      userId: opsScope.userId,
+      username: opsScope.username,
+      hubCatalog,
+    });
+  }
+
+  private isTicketInAllowedOpsScope(
+    ticket: Pick<CskhTicket, 'assignedHubCode'>,
+    allowedHubCodes: string[] | null,
+    opsScope?: OpsCskhScopeContext,
+  ): boolean {
+    if (allowedHubCodes === null) return true;
+    if (allowedHubCodes.length === 0) return false;
+    const target = (ticket.assignedHubCode || '').trim().toUpperCase();
+    if (!target) return false;
+    if (allowedHubCodes.includes(target)) return true;
+
+    // Prefix fallback when masterdata catalog wasn't loaded for provincial/regional ops
+    const roles = (opsScope?.roles ?? []).map((r) => r.trim().toUpperCase());
+    const isWardOnly =
+      roles.includes('HUB_OPS') &&
+      !roles.includes('PROVINCIAL_OPS') &&
+      !roles.includes('REGIONAL_OPS');
+    if (isWardOnly) return false;
+
+    return allowedHubCodes.some((allowed) => {
+      if (/^\d{6}B\d+$/i.test(allowed)) {
+        const province3 = allowed.slice(3, 6).toUpperCase();
+        return target.startsWith(province3) || target.startsWith(allowed.slice(0, 6));
+      }
+      if (/^\d{3}[A-Z]\d{3}$/i.test(allowed)) {
+        return target.startsWith(allowed.slice(0, 3).toUpperCase());
+      }
+      return false;
+    });
+  }
+
+  async list(
+    filters?: {
+      search?: string;
+      status?: string;
+      category?: string;
+      priority?: string;
+      customerPhone?: string;
+      customerUserId?: string;
+      shipmentCode?: string;
+      assignedHubCode?: string;
+    },
+    opsScope?: OpsCskhScopeContext,
+  ): Promise<CskhTicket[]> {
     const where: Prisma.CskhTicketWhereInput = {};
+    const andClauses: Prisma.CskhTicketWhereInput[] = [];
 
     if (filters?.status && filters.status !== 'ALL') where.status = filters.status;
     if (filters?.category && filters.category !== 'ALL') where.category = filters.category;
     if (filters?.priority && filters.priority !== 'ALL') where.priority = filters.priority;
-    if (filters?.customerPhone) where.customerPhone = filters.customerPhone;
-    if (filters?.shipmentCode) where.shipmentCode = filters.shipmentCode;
+    if (filters?.assignedHubCode && filters.assignedHubCode !== 'ALL') {
+      where.assignedHubCode = filters.assignedHubCode.trim().toUpperCase();
+    }
+
+    const phoneVariants = this.buildPhoneVariants(filters?.customerPhone);
+    if (filters?.customerUserId && phoneVariants.length > 0) {
+      andClauses.push({
+        OR: [
+          { customerUserId: filters.customerUserId },
+          { customerUserId: null, customerPhone: { in: phoneVariants } },
+        ],
+      });
+    } else if (filters?.customerUserId) {
+      where.customerUserId = filters.customerUserId;
+    } else if (phoneVariants.length > 0) {
+      where.customerPhone = { in: phoneVariants };
+    }
+
+    if (filters?.shipmentCode) {
+      where.shipmentCode = filters.shipmentCode.trim().toUpperCase();
+    }
 
     if (filters?.search) {
       const term = filters.search.trim();
-      where.OR = [
-        { ticketCode: { contains: term, mode: 'insensitive' } },
-        { shipmentCode: { contains: term, mode: 'insensitive' } },
-        { customerName: { contains: term, mode: 'insensitive' } },
-        { customerPhone: { contains: term, mode: 'insensitive' } },
-        { title: { contains: term, mode: 'insensitive' } },
-      ];
+      andClauses.push({
+        OR: [
+          { ticketCode: { contains: term, mode: 'insensitive' } },
+          { shipmentCode: { contains: term, mode: 'insensitive' } },
+          { customerName: { contains: term, mode: 'insensitive' } },
+          { customerPhone: { contains: term, mode: 'insensitive' } },
+          { title: { contains: term, mode: 'insensitive' } },
+        ],
+      });
+    }
+
+    if (andClauses.length > 0) {
+      where.AND = andClauses;
     }
 
     const tickets = await this.prisma.cskhTicket.findMany({
       where,
       orderBy: { createdAt: 'desc' },
     });
-    return tickets.map((t) => this.mapTicketAttachments(t));
+
+    if (!opsScope) {
+      return tickets.map((t) => this.mapTicketAttachments(t));
+    }
+
+    const allowedHubCodes = await this.resolveAllowedOpsHubCodes(opsScope);
+    if (allowedHubCodes === null) {
+      return tickets.map((t) => this.mapTicketAttachments(t));
+    }
+
+    return tickets
+      .filter((t) => this.isTicketInAllowedOpsScope(t, allowedHubCodes, opsScope))
+      .map((t) => this.mapTicketAttachments(t));
   }
 
   private mapTicketAttachments(ticket: CskhTicket): any {
@@ -238,41 +329,13 @@ export class CskhService {
         extractedAttachments.push(...n.attachments);
       }
     }
-    // Include default mock attachments if seeded demo ticket
-    if (extractedAttachments.length === 0 && ticket.ticketCode === 'TCK-202609-001') {
-      extractedAttachments.push({
-        id: 'att_004',
-        type: 'IMAGE',
-        url: 'https://images.unsplash.com/photo-1544816155-12df9643f363?w=800&auto=format&fit=crop&q=80',
-        thumbnailUrl: 'https://images.unsplash.com/photo-1544816155-12df9643f363?w=300&auto=format&fit=crop&q=80',
-        fileName: 've_may_bay_chuyen_13h_nguyen_van_hung.jpg',
-        fileSizeBytes: 1120000,
-        uploadedAt: ticket.createdAt.toISOString(),
-        uploadedBy: 'Nguyễn Văn Hùng (AI Chatbot)',
-        minioBucket: 'cskh-evidence',
-      });
-    } else if (extractedAttachments.length === 0 && ticket.ticketCode === 'TCK-202609-002') {
-      extractedAttachments.push({
-        id: 'att_002',
-        type: 'IMAGE',
-        url: 'https://images.unsplash.com/photo-1523275335684-37898b6baf30?w=800&auto=format&fit=crop&q=80',
-        thumbnailUrl: 'https://images.unsplash.com/photo-1523275335684-37898b6baf30?w=300&auto=format&fit=crop&q=80',
-        fileName: 'mat_kinh_seiko_vo_ran.jpg',
-        fileSizeBytes: 890000,
-        uploadedAt: ticket.createdAt.toISOString(),
-        uploadedBy: 'Trần Đình Trọng (Mobile)',
-        minioBucket: 'cskh-evidence',
-      });
-    }
     return {
       ...ticket,
       attachments: extractedAttachments,
     };
   }
 
-  async getById(id: string): Promise<CskhTicket> {
-    await this.ensureSeedData();
-
+  async getById(id: string, opsScope?: OpsCskhScopeContext): Promise<CskhTicket> {
     const normalizedCode = id.toUpperCase().replace(/^TCK_0*/, 'TCK-202609-0');
     const found = await this.prisma.cskhTicket.findFirst({
       where: {
@@ -289,163 +352,89 @@ export class CskhService {
       throw new NotFoundException(`CSKH Ticket ${id} not found.`);
     }
 
+    if (opsScope) {
+      const allowedHubCodes = await this.resolveAllowedOpsHubCodes(opsScope);
+      if (!this.isTicketInAllowedOpsScope(found, allowedHubCodes, opsScope)) {
+        throw new ForbiddenException(
+          'Tài khoản OPS không có quyền truy cập phiếu khiếu nại ngoài phạm vi hub được gán.',
+        );
+      }
+    }
+
     return this.mapTicketAttachments(found);
   }
 
-  private resolveDeliveringHub(
-    shipment: any,
-    requestedHubCode?: string,
-    requestedHubName?: string,
-  ): { hubCode: string; hubName: string } {
-    // 1. If shipment exists in database, examine its metadata and routing
-    if (shipment?.metadata) {
-      const meta = typeof shipment.metadata === 'object' ? (shipment.metadata as Record<string, any>) : {};
-      const routing = (meta.routing || {}) as Record<string, any>;
-      const receiver = (meta.receiver || {}) as Record<string, any>;
+  async previewRouting(
+    shipmentCode?: string,
+    category?: string,
+  ): Promise<TicketRoutingDecision> {
+    const cleanCode = (shipmentCode || '').trim().toUpperCase();
+    const [existingShipment, hubCatalog, tracking] = await Promise.all([
+      cleanCode
+        ? this.prisma.shipment.findUnique({ where: { code: cleanCode } })
+        : Promise.resolve(null),
+      this.getHubCatalog(),
+      cleanCode ? this.getTrackingSnapshot(cleanCode) : Promise.resolve(null),
+    ]);
 
-      const destCode =
-        meta.destinationHubCode ||
-        meta.receiverHubCode ||
-        routing.destinationHubCode ||
-        receiver.hubCode;
-
-      const destName =
-        meta.destinationHubName ||
-        meta.receiverHubName ||
-        routing.destinationHubName ||
-        receiver.resolvedHubName;
-
-      if (destCode || destName) {
-        return {
-          hubCode: String(destCode || 'HUB_DELIVERY').toUpperCase(),
-          hubName: String(destName || (destCode ? `Bưu cục ${destCode}` : 'Bưu cục phát phụ trách')),
-        };
-      }
-
-      // If receiver address is in metadata, resolve by address
-      const dist = receiver.district || '';
-      const prov = receiver.province || receiver.city || '';
-      const addr = receiver.address || receiver.detail || '';
-      const byAddr = this.matchHubFromAddressText(`${dist} ${prov} ${addr}`);
-      if (byAddr) return byAddr;
-    }
-
-    // 2. If client passed a specific non-default hub
-    if (requestedHubCode && requestedHubCode !== 'HUB_TAN_BINH') {
-      return {
-        hubCode: requestedHubCode,
-        hubName: requestedHubName || requestedHubCode,
-      };
-    }
-    if (requestedHubName && !requestedHubName.includes('Tân Bình')) {
-      return {
-        hubCode: requestedHubCode || 'HUB_DELIVERY',
-        hubName: requestedHubName,
-      };
-    }
-
-    // 3. Fallback matching from known demo shipments or code patterns
-    const cleanCode = (shipment?.code || '').trim().toUpperCase();
-    if (cleanCode === '333693659539') {
-      return { hubCode: '00103W001', hubName: 'Bưu cục Phường Dịch Vọng - Cầu Giấy' };
-    }
-    if (cleanCode === 'NX-88992211') {
-      return { hubCode: 'HUB_DA_NANG', hubName: 'Hub Đà Nẵng (Liên Chiểu)' };
-    }
-    if (cleanCode === 'NX-55667788') {
-      return { hubCode: 'HUB_LONG_BIEN', hubName: 'Hub Long Biên (Hà Nội)' };
-    }
-    if (cleanCode === 'NX-99112233') {
-      return { hubCode: 'HUB_HCM_001', hubName: 'Hub HCM 01 (Bình Thạnh)' };
-    }
-    if (cleanCode === '09412832109') {
-      return { hubCode: 'HUB_TAN_BINH', hubName: 'Hub Tân Bình (TP.HCM)' };
-    }
-
-    // 4. Default to generic delivery hub, NOT Tân Bình
-    return {
-      hubCode: requestedHubCode && requestedHubCode !== 'HUB_TAN_BINH' ? requestedHubCode : 'HUB_DELIVERY',
-      hubName: requestedHubName && !requestedHubName.includes('Tân Bình') ? requestedHubName : 'Bưu cục phát tiếp nhận',
-    };
+    return resolveCskhTicketRouting({
+      shipment: existingShipment,
+      tracking,
+      category,
+      hubCatalog,
+    });
   }
 
-  private matchHubFromAddressText(rawText: string): { hubCode: string; hubName: string } | null {
-    if (!rawText.trim()) return null;
-    const text = rawText
-      .normalize('NFD')
-      .replace(/[\u0300-\u036f]/g, '')
-      .toLowerCase();
+  async create(
+    input: CreateCskhTicketInput,
+    opsScope?: OpsCskhScopeContext,
+  ): Promise<CskhTicket> {
+    if (input.idempotencyKey) {
+      const previous = await this.prisma.cskhTicket.findUnique({
+        where: { idempotencyKey: input.idempotencyKey },
+      });
+      if (previous) return this.mapTicketAttachments(previous);
+    }
 
-    if (text.includes('tan binh')) {
-      return { hubCode: 'HUB_TAN_BINH', hubName: 'Hub Tân Bình (TP.HCM)' };
-    }
-    if (text.includes('binh thanh')) {
-      return { hubCode: 'HUB_HCM_001', hubName: 'Hub HCM 01 (Bình Thạnh)' };
-    }
-    if (text.includes('go vap')) {
-      return { hubCode: '07914W001', hubName: 'Bưu cục Phường An Nhơn - Gò Vấp' };
-    }
-    if (text.includes('quan 12')) {
-      return { hubCode: '07912W001', hubName: 'Bưu cục Phường An Phú Đông - Quận 12' };
-    }
-    if (text.includes('cau giay')) {
-      return { hubCode: '00103W001', hubName: 'Bưu cục Phường Dịch Vọng - Cầu Giấy' };
-    }
-    if (text.includes('long bien')) {
-      return { hubCode: 'HUB_LONG_BIEN', hubName: 'Hub Long Biên (Hà Nội)' };
-    }
-    if (text.includes('ba dinh')) {
-      return { hubCode: '00102W001', hubName: 'Bưu cục Phường Kim Mã - Ba Đình' };
-    }
-    if (text.includes('dong da')) {
-      return { hubCode: '00104W001', hubName: 'Bưu cục Phường Trung Liệt - Đống Đa' };
-    }
-    if (text.includes('ha noi') || text.includes('hanoi')) {
-      return { hubCode: '001001B001', hubName: 'Bưu cục Hà Nội' };
-    }
-    if (text.includes('hai chau')) {
-      return { hubCode: '04801W001', hubName: 'Bưu cục Phường Thạch Thang - Hải Châu' };
-    }
-    if (text.includes('lien chieu') || text.includes('da nang') || text.includes('danang')) {
-      return { hubCode: '002048B001', hubName: 'Bưu cục Đà Nẵng' };
-    }
-    if (text.includes('can tho') || text.includes('ninh kieu')) {
-      return { hubCode: 'HUB_CAN_THO', hubName: 'Hub Cần Thơ (Ninh Kiều)' };
-    }
-    if (text.includes('ho chi minh') || text.includes('hcm') || text.includes('sai gon')) {
-      return { hubCode: '003079B001', hubName: 'Bưu cục Hồ Chí Minh' };
-    }
-    return null;
-  }
+    const cleanShipmentCode = input.shipmentCode.trim().toUpperCase();
+    const month = new Date().toISOString().slice(0, 7).replace('-', '');
+    const ticketCode = `TCK-${month}-${randomUUID().replace(/-/g, '').slice(0, 12).toUpperCase()}`;
 
-  async create(input: CreateCskhTicketInput): Promise<CskhTicket> {
-    const count = await this.prisma.cskhTicket.count();
-    const ticketCode = `TCK-202609-${String(count + 1).padStart(3, '0')}`;
+    const [existingShipment, hubCatalog, tracking] = await Promise.all([
+      this.prisma.shipment.findUnique({
+        where: { code: cleanShipmentCode },
+      }),
+      this.getHubCatalog(),
+      this.getTrackingSnapshot(cleanShipmentCode),
+    ]);
 
-    // Lookup existing shipment first to extract real delivery hub
-    const existingShipment = await this.prisma.shipment.findUnique({
-      where: { code: input.shipmentCode },
+    const decision = resolveCskhTicketRouting({
+      shipment: existingShipment,
+      tracking,
+      category: input.category,
+      hubCatalog,
+      requestedHubCode: input.assignedHubCode,
+      requestedHubName: input.assignedHubName,
+      allowManualOverride: Boolean(opsScope && input.assignedHubCode),
     });
 
-    const { hubCode: assignedHubCode, hubName: assignedHubName } =
-      this.resolveDeliveringHub(
-        existingShipment || { code: input.shipmentCode },
-        input.assignedHubCode,
-        input.assignedHubName,
-      );
+    this.logger.log(
+      `Routing ticket ${ticketCode} (shipment=${cleanShipmentCode}, category=${input.category || 'GENERAL_INQUIRY'}, stage=${decision.custodyStage}, basis=${decision.routingBasis}) -> ${decision.assignedHubName} (${decision.assignedHubCode})`,
+    );
 
-    // Ensure shipment exists
+    // Ensure shipment FK target exists when a complaint arrives for an unknown/external code
     await this.prisma.shipment.upsert({
-      where: { code: input.shipmentCode },
+      where: { code: cleanShipmentCode },
       update: {},
       create: {
-        code: input.shipmentCode,
+        code: cleanShipmentCode,
         currentStatus: 'EXCEPTION',
       },
     });
 
     const priority = input.priority || 'P3_NORMAL';
-    const limitHours = priority === 'P1_CRITICAL' ? 4 : priority === 'P2_HIGH' ? 12 : 24;
+    const limitHours =
+      priority === 'P1_CRITICAL' ? 4 : priority === 'P2_HIGH' ? 12 : 24;
     const deadline = new Date(Date.now() + limitHours * 3600 * 1000);
 
     const ticketNotes: any[] = input.notes ? [...input.notes] : [];
@@ -459,7 +448,7 @@ export class CskhService {
         fileSizeBytes: img.fileSizeBytes || 350000,
         uploadedAt: new Date().toISOString(),
         uploadedBy: input.customerName || 'Khách hàng',
-        minioBucket: 'cskh-evidence',
+        minioBucket: img.bucket || 'cskh-evidence',
       }));
       ticketNotes.push({
         id: `n_att_${Date.now()}`,
@@ -471,29 +460,96 @@ export class CskhService {
       });
     }
 
-    const created = await this.prisma.cskhTicket.create({
+    const created = await this.prisma.cskhTicket
+      .create({
+        data: {
+          customerUserId: input.customerUserId,
+          idempotencyKey: input.idempotencyKey,
+          ticketCode,
+          shipmentCode: cleanShipmentCode,
+          customerName: input.customerName,
+          customerPhone: input.customerPhone,
+          customerEmail: input.customerEmail,
+          source: input.source || 'AI_CHATBOT',
+          category: input.category || 'GENERAL_INQUIRY',
+          priority,
+          status: 'NEW',
+          title: input.title,
+          description: input.description,
+          assignedHubCode: decision.assignedHubCode,
+          assignedHubName: decision.assignedHubName,
+          routingStage: decision.custodyStage,
+          routingBasis: decision.routingBasis,
+          routingReason: decision.routingReason,
+          assignedAgent: input.assignedAgent,
+          slaLimitHours: limitHours,
+          slaDeadline: deadline,
+          notes: ticketNotes,
+        },
+      })
+      .catch(async (error: { code?: string }) => {
+        if (error.code !== 'P2002' || !input.idempotencyKey) throw error;
+        const previous = await this.prisma.cskhTicket.findUnique({
+          where: { idempotencyKey: input.idempotencyKey },
+        });
+        if (!previous) throw error;
+        return previous;
+      });
+
+    return this.mapTicketAttachments(created);
+  }
+
+  async assignHub(
+    id: string,
+    input: AssignCskhHubInput,
+    opsScope?: OpsCskhScopeContext,
+  ): Promise<CskhTicket> {
+    const item = await this.getById(id, opsScope);
+    const targetCode = (input.targetHubCode || '').trim().toUpperCase();
+    if (!targetCode) {
+      throw new BadRequestException('Mã bưu cục tiếp nhận mới không được để trống.');
+    }
+
+    const hubCatalog = await this.getHubCatalog();
+    const targetHub = hubCatalog.find(
+      (h) => String(h.code || '').trim().toUpperCase() === targetCode,
+    );
+    if (hubCatalog.length > 0 && !targetHub) {
+      throw new BadRequestException(
+        `Không tìm thấy bưu cục hợp lệ "${targetCode}" trong danh mục Masterdata.`,
+      );
+    }
+
+    const newHubCode = targetHub ? targetHub.code.toUpperCase() : targetCode;
+    const newHubName = targetHub ? targetHub.name : `Bưu cục ${newHubCode}`;
+    const oldLabel = item.assignedHubName
+      ? `${item.assignedHubName} (${item.assignedHubCode || 'N/A'})`
+      : item.assignedHubCode || 'Chưa phân tuyến';
+    const reason =
+      input.reason?.trim() ||
+      'Điều phối chuyển tuyến xử lý theo trạng thái vận chuyển thực tế.';
+
+    const existingNotes = Array.isArray(item.notes) ? (item.notes as any[]) : [];
+    const transferNote = {
+      id: `n_xfer_${Date.now()}`,
+      author: input.operator?.trim() || opsScope?.username || 'CSKH Điều phối',
+      authorRole: input.operatorRole?.trim() || 'OPS Hub Transfer',
+      content: `Chuyển tuyến phụ trách từ [${oldLabel}] sang [${newHubName} (${newHubCode})]. Lý do: ${reason}`,
+      createdAt: new Date().toISOString(),
+    };
+
+    const updated = await this.prisma.cskhTicket.update({
+      where: { id: item.id },
       data: {
-        ticketCode,
-        shipmentCode: input.shipmentCode,
-        customerName: input.customerName,
-        customerPhone: input.customerPhone,
-        customerEmail: input.customerEmail,
-        source: input.source || 'AI_CHATBOT',
-        category: input.category || 'GENERAL_INQUIRY',
-        priority,
-        status: 'NEW',
-        title: input.title,
-        description: input.description,
-        assignedHubCode,
-        assignedHubName,
-        assignedAgent: input.assignedAgent,
-        slaLimitHours: limitHours,
-        slaDeadline: deadline,
-        notes: ticketNotes,
+        assignedHubCode: newHubCode,
+        assignedHubName: newHubName,
+        routingBasis: 'MANUAL_OPS_ASSIGNMENT',
+        routingReason: `Chuyển tuyến từ ${oldLabel}: ${reason}`,
+        notes: [...existingNotes, transferNote],
       },
     });
 
-    return this.mapTicketAttachments(created);
+    return this.mapTicketAttachments(updated);
   }
 
   async updateStatus(
@@ -502,8 +558,9 @@ export class CskhService {
     resolutionSummary?: string,
     author = 'CSKH Operator',
     authorRole = 'CSKH Specialist',
+    opsScope?: OpsCskhScopeContext,
   ): Promise<CskhTicket> {
-    const item = await this.getById(id);
+    const item = await this.getById(id, opsScope);
 
     const data: Prisma.CskhTicketUpdateInput = { status };
     if (resolutionSummary) {
@@ -534,8 +591,12 @@ export class CskhService {
     return this.mapTicketAttachments(updated);
   }
 
-  async addNote(id: string, noteInput: AddCskhNoteInput): Promise<CskhTicket> {
-    const item = await this.getById(id);
+  async addNote(
+    id: string,
+    noteInput: AddCskhNoteInput,
+    opsScope?: OpsCskhScopeContext,
+  ): Promise<CskhTicket> {
+    const item = await this.getById(id, opsScope);
     const existingNotes = Array.isArray(item.notes) ? (item.notes as any[]) : [];
 
     const newNote = {
@@ -546,12 +607,95 @@ export class CskhService {
       createdAt: new Date().toISOString(),
     };
 
-    return this.prisma.cskhTicket.update({
+    const updated = await this.prisma.cskhTicket.update({
       where: { id: item.id },
       data: {
         notes: [...existingNotes, newNote],
       },
     });
+    return this.mapTicketAttachments(updated);
+  }
+
+  async withdraw(
+    id: string,
+    input: WithdrawCskhTicketInput,
+    opsScope?: OpsCskhScopeContext,
+  ): Promise<CskhTicket> {
+    const item = await this.getById(id, opsScope);
+
+    if (!opsScope) {
+      const matchesUserId = Boolean(
+        input.customerUserId &&
+          item.customerUserId &&
+          item.customerUserId === input.customerUserId,
+      );
+      const callerPhones = new Set(this.buildPhoneVariants(input.customerPhone));
+      const ticketPhones = this.buildPhoneVariants(item.customerPhone);
+      const matchesPhone = ticketPhones.some((p) => callerPhones.has(p));
+      const unclaimedPhoneMatch = !item.customerUserId && matchesPhone;
+      const phoneOnlyMatch = !input.customerUserId && matchesPhone;
+
+      if (!matchesUserId && !unclaimedPhoneMatch && !phoneOnlyMatch) {
+        throw new ForbiddenException(
+          'Bạn không có quyền rút phiếu khiếu nại này.',
+        );
+      }
+    }
+
+    if (
+      item.status === 'CLOSED' &&
+      String(item.resolutionSummary || '').startsWith(WITHDRAW_SUMMARY_PREFIX)
+    ) {
+      return this.mapTicketAttachments(item);
+    }
+
+    if (!WITHDRAWABLE_STATUSES.has(item.status)) {
+      if (item.status === 'ESCALATED_CLAIMS') {
+        throw new BadRequestException(
+          'Phiếu đã chuyển sang hồ sơ bồi thường chính thức, không thể tự rút trực tuyến.',
+        );
+      }
+      if (item.status === 'RESOLVED') {
+        throw new BadRequestException(
+          'Phiếu khiếu nại đã được giải quyết hoàn tất, không thể rút.',
+        );
+      }
+      throw new BadRequestException(
+        'Phiếu khiếu nại đã đóng, không thể thực hiện rút lại.',
+      );
+    }
+
+    const cleanReason = input.reason?.trim().slice(0, 500) || '';
+    const resolutionSummary = cleanReason
+      ? `${WITHDRAW_SUMMARY_PREFIX}: ${cleanReason}`
+      : `${WITHDRAW_SUMMARY_PREFIX}.`;
+
+    const existingNotes = Array.isArray(item.notes) ? (item.notes as any[]) : [];
+    const withdrawNote = {
+      id: `n_wd_${Date.now()}`,
+      author: input.customerName?.trim() || item.customerName || 'Khách hàng',
+      authorRole: 'Khách hàng',
+      content: cleanReason
+        ? `[Khách hàng rút khiếu nại] Lý do: ${cleanReason}`
+        : '[Khách hàng rút khiếu nại] Khách hàng xác nhận tự rút yêu cầu khiếu nại.',
+      createdAt: new Date().toISOString(),
+    };
+
+    const updated = await this.prisma.cskhTicket.update({
+      where: { id: item.id },
+      data: {
+        status: 'CLOSED',
+        closedAt: new Date(),
+        resolutionSummary,
+        notes: [...existingNotes, withdrawNote],
+      },
+    });
+
+    this.logger.log(
+      `Ticket ${updated.ticketCode} withdrawn by customer (${updated.customerPhone})`,
+    );
+
+    return this.mapTicketAttachments(updated);
   }
 
   /**
@@ -560,29 +704,32 @@ export class CskhService {
   async escalateToClaim(
     id: string,
     claimInput: EscalateToClaimInput,
+    opsScope?: OpsCskhScopeContext,
   ): Promise<{ ticket: CskhTicket; claim: any }> {
-    const ticket = await this.getById(id);
+    const ticket = await this.getById(id, opsScope);
 
-    // 1. Determine IncidentType: DAMAGED vs LOST_IN_TRANSIT
-    const incidentType = ticket.category === 'DAMAGE_COMPLAINT' ? 'DAMAGED' : 'LOST_IN_TRANSIT';
+    const incidentType =
+      ticket.category === 'DAMAGE_COMPLAINT' ? 'DAMAGED' : 'LOST_IN_TRANSIT';
 
-    // 2. Automatically create CompensationClaim in PostgreSQL
-    const shipment = await this.prisma.shipment.findUnique({
-      where: { code: ticket.shipmentCode },
+    const [shipment, hubCatalog, tracking] = await Promise.all([
+      this.prisma.shipment.findUnique({
+        where: { code: ticket.shipmentCode },
+      }),
+      this.getHubCatalog(),
+      this.getTrackingSnapshot(ticket.shipmentCode),
+    ]);
+
+    const routing = resolveCskhTicketRouting({
+      shipment,
+      tracking,
+      category: ticket.category,
+      hubCatalog,
     });
-    const meta = (shipment?.metadata || {}) as Record<string, any>;
-    const routing = (meta.routing || {}) as Record<string, any>;
+
     const originHubCode =
-      meta.originHubCode ||
-      meta.senderHubCode ||
-      routing.originHubCode ||
-      '003079B001';
+      routing.originHub?.hubCode || ticket.assignedHubCode || '000HQ001';
     const destinationHubCode =
-      ticket.assignedHubCode ||
-      meta.destinationHubCode ||
-      meta.receiverHubCode ||
-      routing.destinationHubCode ||
-      '001001B001';
+      routing.destinationHub?.hubCode || ticket.assignedHubCode || originHubCode;
 
     const claim = await this.claimsService.create({
       shipmentCode: ticket.shipmentCode,
@@ -593,13 +740,13 @@ export class CskhService {
       incidentType,
       declaredValue: claimInput.declaredValue ?? 1000000,
       codAmount: claimInput.codAmount ?? 0,
-      claimRequestedAmount: claimInput.claimRequestedAmount ?? claimInput.declaredValue ?? 1000000,
+      claimRequestedAmount:
+        claimInput.claimRequestedAmount ?? claimInput.declaredValue ?? 1000000,
       reportedBy: `${claimInput.reportedBy} (Chuyển tiếp tự động từ CSKH Ticket [${ticket.ticketCode}])`,
       packageDescription: claimInput.packageDescription || ticket.title,
       damageDescription: claimInput.damageDescription || ticket.description,
     });
 
-    // 3. Update Ticket status to ESCALATED_CLAIMS and link claimCode
     const existingNotes = Array.isArray(ticket.notes) ? (ticket.notes as any[]) : [];
     const bridgeNote = {
       id: `n_clm_${Date.now()}`,
@@ -618,6 +765,6 @@ export class CskhService {
       },
     });
 
-    return { ticket: updatedTicket, claim };
+    return { ticket: this.mapTicketAttachments(updatedTicket), claim };
   }
 }
