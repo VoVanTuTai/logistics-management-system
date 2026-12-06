@@ -1,0 +1,10 @@
+.courier-download-card { display: flex; align-items: center; gap: 14px; padding: 16px; margin-top: 24px; border: 1px solid #dbeafe; border-radius: 14px; background: #f8faff; }
+.courier-download-qr { display: block; flex: 0 0 auto; padding: 4px; border: 1px solid #dbeafe; border-radius: 10px; background: #fff; }
+.courier-download-qr img { display: block; }
+.courier-download-copy { min-width: 0; flex: 1; }
+.courier-download-copy h3 { display: flex; align-items: center; gap: 6px; margin: 0; font-size: 14px; color: #1e3a8a; }
+.courier-download-copy p { margin: 6px 0 10px; font-size: 12px; line-height: 1.5; color: #64748b; }
+.courier-download-button { display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-height: 40px; padding: 0 12px; border-radius: 8px; background: #2563eb; color: #fff; text-decoration: none; font-size: 12px; font-weight: 700; white-space: nowrap; }
+.courier-download-button:hover { background: #1d4ed8; }
+.courier-download-card a:focus-visible { outline: 2px solid #2563eb; outline-offset: 3px; }
+@media (max-width: 360px) { .courier-download-card { padding: 12px; gap: 10px; } .courier-download-qr img { width: 68px; height: 68px; } }

@@ -1,0 +1,134 @@
+.customer-app-card { box-sizing: border-box; position: relative; width: 100%; max-width: 320px; padding: 18px; border-radius: 20px; border: 1px solid #dbeafe; background: #fff; color: #0f172a; text-align: left; font-family: inherit; }
+.customer-app-card--banner { border-color: #fff; background: linear-gradient(145deg, #fff 55%, #eff6ff); box-shadow: 0 18px 45px #02061740, 0 0 0 5px #ffffff12; animation: customer-app-float 5s ease-in-out infinite; }
+.customer-app-card--banner::before { content: ''; position: absolute; inset: -1px 20px auto; height: 3px; border-radius: 0 0 6px 6px; background: linear-gradient(90deg, #2563eb, #38bdf8, #2563eb); background-size: 200% 100%; animation: customer-app-glow 5s linear infinite; }
+.customer-app-card__heading { display: flex; align-items: center; gap: 9px; }
+.customer-app-card__heading > div { min-width: 0; flex: 1; }
+.customer-app-card__icon { display: flex; flex: 0 0 38px; align-items: center; justify-content: center; height: 38px; border-radius: 12px; color: #fff; background: linear-gradient(135deg, #2563eb, #1d4ed8); box-shadow: 0 5px 12px #2563eb26; }
+.customer-app-card__eyebrow { display: block; font-size: 8px; line-height: 1.5; font-weight: 800; letter-spacing: .9px; color: #64748b; }
+.customer-app-card__heading h2 { margin: 2px 0 0; color: #0f172a; font-size: 14px; font-weight: 800; line-height: 1.3; }
+.customer-app-card__platform { flex: 0 0 auto; font-size: 9px; font-weight: 700; color: #047857; padding: 4px 6px; border-radius: 6px; background: #ecfdf5; }
+.customer-app-card__body { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 14px 0; }
+.customer-app-card__copy { flex: 1; min-width: 0; }
+.customer-app-card__copy p { margin: 0; color: #1e3a8a; font-size: 13px; font-weight: 700; line-height: 1.65; }
+.customer-app-card__copy > span { display: block; margin-top: 6px; color: #64748b; font-size: 10px; line-height: 1.6; }
+.customer-app-card__qr { display: block; flex: 0 0 auto; padding: 3px; border-radius: 10px; background: #fff; border: 1px solid #e2e8f0; }
+.customer-app-card__qr img { display: block; width: 84px; height: 84px; }
+.customer-app-card__download { display: flex; min-height: 42px; align-items: center; justify-content: center; gap: 8px; border-radius: 11px; padding: 8px 12px; background: #2563eb; color: #fff; font-size: 12px; font-weight: 800; text-decoration: none; white-space: nowrap; transition: background .2s, box-shadow .2s; }
+.customer-app-card__download > span { margin-left: auto; }
+.customer-app-card__download:hover { background: #1d4ed8; box-shadow: 0 4px 12px #2563eb30; }
+.customer-app-card a:focus-visible { outline: 3px solid #38bdf8; outline-offset: 3px; }
+.customer-app-card--banner:hover, .customer-app-card--banner:focus-within { animation-play-state: paused; }
+.customer-app-card--footer {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  max-width: 100%;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid rgba(147, 197, 253, 0.35);
+  background: rgba(30, 58, 138, 0.45);
+  color: #ffffff;
+  box-shadow: none;
+}
+.customer-app-card--footer .customer-app-card__qr {
+  padding: 3px;
+  border-radius: 8px;
+  border: none;
+  background: #ffffff;
+}
+.customer-app-card--footer .customer-app-card__qr img {
+  width: 58px;
+  height: 58px;
+}
+.customer-app-card--footer .customer-app-card__info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.customer-app-card--footer .customer-app-card__heading {
+  gap: 5px;
+}
+.customer-app-card--footer .customer-app-card__mini-icon {
+  color: #7dd3fc;
+  flex: 0 0 auto;
+}
+.customer-app-card--footer .customer-app-card__heading h2 {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 800;
+  color: #ffffff;
+  line-height: 1.2;
+}
+.customer-app-card--footer .customer-app-card__platform {
+  margin-left: auto;
+  padding: 2px 6px;
+  border-radius: 9999px;
+  font-size: 9px;
+  font-weight: 700;
+  background: rgba(16, 185, 129, 0.2);
+  color: #a7f3d0;
+  border: 1px solid rgba(110, 231, 183, 0.3);
+}
+.customer-app-card--footer .customer-app-card__tagline {
+  margin: 0;
+  font-size: 10.5px;
+  line-height: 1.35;
+  color: #dbeafe;
+}
+.customer-app-card--footer .customer-app-card__download {
+  min-height: 28px;
+  padding: 4px 10px;
+  border-radius: 8px;
+  background: #ffffff;
+  color: #1d4ed8;
+  font-size: 11px;
+  font-weight: 800;
+  gap: 5px;
+  width: fit-content;
+}
+.customer-app-card--footer .customer-app-card__download:hover {
+  background: #e0f2fe;
+  box-shadow: 0 4px 12px rgba(2, 6, 23, 0.2);
+}
+@keyframes customer-app-float { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-5px); } }
+@keyframes customer-app-glow { to { background-position: 200% 0; } }
+@media (max-width: 360px) { .customer-app-card { padding: 14px; } .customer-app-card__platform { display: none; } }
+@media (prefers-reduced-motion: reduce) { .customer-app-card--banner, .customer-app-card--banner::before { animation: none; } .customer-app-card__download { transition: none; } }
+
+.customer-app-spotlight { position: relative; isolation: isolate; width: 100%; max-width: 320px; padding: 20px; border-radius: 22px; color: #fff; background: radial-gradient(ellipse at 100% 0%, #2563eb 0%, transparent 65%), linear-gradient(145deg, #102a64, #07132e); border: 1px solid #79b8ff70; box-shadow: 0 20px 50px #02061766, 0 0 0 5px #60a5fa12; font-family: inherit; overflow: hidden; }
+.customer-app-spotlight::before { content: ''; position: absolute; z-index: -1; width: 240px; height: 240px; top: -155px; right: -60px; border: 1px solid #ffffff20; border-radius: 50%; box-shadow: 0 0 0 30px #ffffff05, 0 0 0 60px #ffffff04; animation: customer-app-halo 7s ease-in-out infinite; pointer-events: none; }
+.customer-app-spotlight__brand { display: flex; align-items: center; gap: 7px; font-size: 10px; letter-spacing: .15px; color: #dbeafe; }
+.customer-app-spotlight__mark { display: grid; place-items: center; width: 23px; height: 23px; border-radius: 7px; background: #fff; color: #1d4ed8; font-size: 15px; font-weight: 900; font-style: italic; }
+.customer-app-spotlight__brand b { font-weight: 500; color: #fff; }
+.customer-app-spotlight__tag { margin-left: auto; font-size: 6.5px; letter-spacing: .8px; color: #bfdbfe; }
+.customer-app-spotlight__intro { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin: 21px 0 14px; }
+.customer-app-spotlight__message { min-width: 0; position: relative; z-index: 1; }
+.customer-app-spotlight__eyebrow { display: block; margin-bottom: 8px; font-size: 7px; font-weight: 700; letter-spacing: 1px; color: #93c5fd; }
+.customer-app-spotlight h2 { margin: 0; font-size: clamp(20px, 2vw, 24px); line-height: 1.22; font-weight: 850; letter-spacing: -.8px; color: #fff; }
+.customer-app-spotlight h2 em { color: #bef264; font-style: normal; }
+.customer-app-spotlight__message p { margin: 10px 0 0; font-size: 9px; line-height: 1.7; color: #c4d5ef; }
+.customer-app-spotlight__phone { position: relative; flex: 0 0 76px; height: 130px; display: flex; flex-direction: column; align-items: center; padding: 16px 7px 9px; border-radius: 16px; border: 3px solid #8bbcff; background: linear-gradient(150deg, #e0f2fe, #fff); color: #2563eb; transform: rotate(9deg); box-shadow: 7px 12px 0 #02061730, 0 0 30px #38bdf820; animation: customer-app-phone 5s ease-in-out infinite; }
+.customer-app-spotlight__island { position: absolute; top: 5px; left: 50%; transform: translateX(-50%); width: 25px; height: 5px; border-radius: 6px; background: #102a64; }
+.customer-app-spotlight__phone-brand { margin-bottom: 8px; font-size: 7px; font-weight: 900; letter-spacing: 1px; }
+.customer-app-spotlight__phone svg { flex-shrink: 0; }
+.customer-app-spotlight__phone svg[viewBox="0 0 70 45"] { width: 52px; height: 33px; margin: 3px 0; }
+.customer-app-spotlight__phone-line { height: 4px; width: 43px; border-radius: 2px; margin-top: 4px; background: #bfdbfe; }
+.customer-app-spotlight__phone-line--short { width: 28px; background: #dbeafe; }
+.customer-app-spotlight__features { display: flex; align-items: center; gap: 7px; padding-bottom: 14px; color: #dbeafe; font-size: 8px; font-weight: 600; }
+.customer-app-spotlight__features i { width: 3px; height: 3px; border-radius: 50%; background: #60a5fa; }
+.customer-app-spotlight__action { display: flex; align-items: center; gap: 12px; padding-top: 14px; border-top: 1px solid #ffffff20; }
+.customer-app-spotlight__qr { display: block; flex: 0 0 auto; padding: 4px; border-radius: 10px; background: #fff; }
+.customer-app-spotlight__qr img { display: block; width: 72px; height: 72px; }
+.customer-app-spotlight__cta { flex: 1; min-width: 0; }
+.customer-app-spotlight__cta > span { display: block; margin-bottom: 7px; font-size: 10px; color: #e2e8f0; }
+.customer-app-spotlight__cta > a { display: flex; align-items: center; justify-content: center; gap: 5px; min-height: 40px; border-radius: 9px; padding: 6px 8px; background: #bef264; color: #152c10; font-size: 10px; font-weight: 800; white-space: nowrap; text-decoration: none; transition: background .2s, box-shadow .2s; }
+.customer-app-spotlight__cta > a:hover { background: #d9f99d; box-shadow: 0 0 20px #bef26430; }
+.customer-app-spotlight__cta small { display: block; margin-top: 6px; font-size: 7px; color: #93a9ca; }
+.customer-app-spotlight a:focus-visible { outline: 2px solid #bef264; outline-offset: 4px; }
+.customer-app-spotlight:hover .customer-app-spotlight__phone, .customer-app-spotlight:focus-within .customer-app-spotlight__phone { animation-play-state: paused; }
+@keyframes customer-app-phone { 0%, 100% { transform: rotate(9deg) translateY(0); } 50% { transform: rotate(5deg) translateY(-4px); } }
+@keyframes customer-app-halo { 0%, 100% { opacity: .5; transform: scale(1); } 50% { opacity: 1; transform: scale(1.08); } }
+@media (max-width: 360px) { .customer-app-spotlight { padding: 16px; } .customer-app-spotlight__phone { flex-basis: 64px; height: 122px; } .customer-app-spotlight__tag { font-size: 6px; letter-spacing: .25px; } .customer-app-spotlight__action { gap: 8px; } .customer-app-spotlight__qr img { width: 64px; height: 64px; } .customer-app-spotlight__cta > a { font-size: 9px; gap: 4px; padding-inline: 6px; } }
+@media (prefers-reduced-motion: reduce) { .customer-app-spotlight::before, .customer-app-spotlight__phone { animation: none; } .customer-app-spotlight__cta > a { transition: none; } }
