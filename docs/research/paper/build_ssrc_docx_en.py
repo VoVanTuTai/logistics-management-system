@@ -1,3 +1,4 @@
+import os
 import re
 import docx
 from lxml import etree
@@ -12,7 +13,9 @@ from mathml2omml import convert as mathml2omml_convert
 
 def fix_and_build_ssrc_docx():
     template_path = 'docs/research/SSRC_Word_Template.docx'
-    output_path = 'docs/research/paper/SSRC_Guardrailed_AI_Agent_Hybrid_RAG_Logistics.docx'
+    output_dir = 'docs/research/paper/IS_SSRC_GuardrailedAIAgent'
+    output_path = f'{output_dir}/IS_SSRC_GuardrailedAIAgent.docx'
+    os.makedirs(output_dir, exist_ok=True)
 
     # Verified 3-Figure Suite (Monochrome Cartoon Fig. 1 + Empirical Charts)
     image_arch_path = 'docs/research/paper/diagrams/fig1-guardrailed-agent-cartoon-bw.png'
@@ -502,7 +505,7 @@ def fix_and_build_ssrc_docx():
     p_title._p.get_or_add_pPr().append(parse_xml(f'<w:suppressAutoHyphens {nsdecls("w")}/>'))
 
     add_p(
-        "Vo Van Tu Tai, Tran Tan Tai, and Huynh Nam",
+        "Nguyen Hai Dang*, Tran Van Truong, Tran Tan Tai, Vo Van Tu Tai, and Huynh Nam",
         style='Authors', align=WD_ALIGN_PARAGRAPH.CENTER, space_after=3.5
     )
     
@@ -532,7 +535,12 @@ def fix_and_build_ssrc_docx():
         ("Index Terms— ", True, True),
         ("AI Agent, Hybrid Retrieval-Augmented Generation (RAG), Large Language Model (LLM), Tool Calling, Guardrails, Human-in-the-Loop, Information Systems, Logistics Customer Support.", True, False)
     ]
-    add_rich_p(idx_runs, style='IndexTerms', space_after=3.5)
+    p_index_terms = add_rich_p(idx_runs, style='IndexTerms', space_after=3.5)
+    footnote_run = p_index_terms.add_run()
+    footnote_run.style = 'FootnoteReference'
+    footnote_run._r.append(parse_xml(
+        f'<w:footnoteReference {nsdecls("w")} w:id="1"/>'
+    ))
 
     # ==========================================
     # I. INTRODUCTION
@@ -761,7 +769,15 @@ def update_footnotes_xml(docx_path):
             szCs.set(f'{{{NS_W}}}val', '16')
             t_new = etree.SubElement(r_new, f'{{{NS_W}}}t')
             t_new.set('{http://www.w3.org/XML/1998/namespace}space', 'preserve')
-            t_new.text = " Manuscript submitted November 2026. This paper is presented at the Student Scientific Research Communication (SSRC 2026), Track: Information Systems (Tiểu ban Hệ thống Thông tin - IS). Authors are with the Faculty of Information Systems, Industrial University of Ho Chi Minh City (IUH), Ho Chi Minh City, Vietnam. Corresponding author: Vo Van Tu Tai."
+            t_new.text = (
+                " Nguyen Hai Dang, Tran Van Truong, Tran Tan Tai, and Vo Van Tu Tai are "
+                "with the Information Systems Program, Faculty of Information Technology, "
+                "Industrial University of Ho Chi Minh City, Ho Chi Minh City, Vietnam "
+                "(e-mail: haidang23102003@gmail.com; vantruong1305.vn@gmail.com; "
+                "tantai2976@gmail.com; tutaivovan@gmail.com). Huynh Nam (corresponding author) "
+                "is with the Faculty of Information Technology, Industrial University of Ho Chi "
+                "Minh City, Ho Chi Minh City, Vietnam (e-mail: huynhnam@iuh.edu.vn)."
+            )
 
     new_xml = etree.tostring(root, encoding='utf-8', xml_declaration=True, standalone="yes")
     tmp_path = docx_path + '.tmp'

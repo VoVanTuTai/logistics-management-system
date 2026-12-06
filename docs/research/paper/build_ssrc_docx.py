@@ -1,15 +1,67 @@
+# -*- coding: utf-8 -*-
+
+import os
+import shutil
+import zipfile
 import docx
+from lxml import etree
 from docx.shared import Inches, Pt, RGBColor
-from docx.enum.text import WD_ALIGN_PARAGRAPH
+from docx.enum.text import WD_ALIGN_PARAGRAPH, WD_TAB_ALIGNMENT
 from docx.enum.table import WD_TABLE_ALIGNMENT
 from docx.oxml import OxmlElement, parse_xml
 from docx.oxml.ns import nsdecls, qn
 
 def create_ssrc_paper():
     template_path = 'docs/research/SSRC_Word_Template.docx'
-    output_path = 'docs/research/paper/SSRC_Nghien_Cuu_Kien_Truc_Luong_Phan_Tan.docx'
+    output_dir = 'docs/research/paper/IS_SSRC_DistributedStreamProcessing'
+    output_path = f'{output_dir}/IS_SSRC_DistributedStreamProcessing.docx'
+    os.makedirs(output_dir, exist_ok=True)
     
     doc = docx.Document(template_path)
+
+    styles_element = doc.styles.element
+    for style in styles_element.xpath(
+        './/w:style[@w:styleId="Title" or @w:styleId="Authors"]'
+    ):
+        for frame in style.xpath('.//w:framePr'):
+            frame.getparent().remove(frame)
+
+    for section in doc.sections:
+        header = section.header
+        header_paragraphs = header.paragraphs
+        header_paragraph = header_paragraphs[0]
+        for extra_paragraph in header_paragraphs[1:]:
+            header._element.remove(extra_paragraph._p)
+        for frame in header_paragraph._p.xpath('./w:pPr/w:framePr'):
+            frame.getparent().remove(frame)
+        for child in list(header_paragraph._p):
+            if not child.tag.endswith('pPr'):
+                header_paragraph._p.remove(child)
+        header_paragraph.alignment = WD_ALIGN_PARAGRAPH.LEFT
+        header_paragraph.paragraph_format.tab_stops.add_tab_stop(
+            Inches(7.15),
+            WD_TAB_ALIGNMENT.RIGHT,
+        )
+        header_text = header_paragraph.add_run(
+            'STUDENT SCIENTIFIC RESEARCH COMMUNICATION, VOLUME II, 2026'
+        )
+        header_text.font.size = Pt(8)
+        header_paragraph.add_run('\t')
+        page_run = header_paragraph.add_run()
+        page_run.font.size = Pt(8)
+        begin = OxmlElement('w:fldChar')
+        begin.set(qn('w:fldCharType'), 'begin')
+        instruction = OxmlElement('w:instrText')
+        instruction.set(qn('xml:space'), 'preserve')
+        instruction.text = ' PAGE '
+        separate = OxmlElement('w:fldChar')
+        separate.set(qn('w:fldCharType'), 'separate')
+        result = OxmlElement('w:t')
+        result.text = '1'
+        end = OxmlElement('w:fldChar')
+        end.set(qn('w:fldCharType'), 'end')
+        for element in (begin, instruction, separate, result, end):
+            page_run._r.append(element)
     
     # Preserve sectPr
     sectPr = doc.sections[0]._sectPr
@@ -54,22 +106,35 @@ def create_ssrc_paper():
         return p
 
     # 1. Title
-    add_p("NGHIÊN CỨU VÀ PHÁT TRIỂN KIẾN TRÚC XỬ LÝ LUỒNG DỮ LIỆU PHÂN TÁN ỨNG DỤNG TRONG GIÁM SÁT TRẠNG THÁI HÀNH TRÌNH THỜI GIAN THỰC CHO HỆ THỐNG BƯU CHÍNH TÍCH HỢP", 
-          style='Title', align=WD_ALIGN_PARAGRAPH.CENTER, space_after=12)
-    
-    add_p("Research and Development of a Distributed Stream Processing Architecture for Real-Time Journey Tracking in an Integrated Postal Logistics System",
-          style='Text', align=WD_ALIGN_PARAGRAPH.CENTER, italic=True, space_after=12)
+    title_p = add_p(
+        "Nghiên cứu và phát triển kiến trúc xử lý luồng dữ liệu phân tán ứng dụng trong giám sát trạng thái hành trình thời gian thực cho hệ thống bưu chính tích hợp",
+        style='Title', align=WD_ALIGN_PARAGRAPH.CENTER, space_before=12, space_after=12
+    )
+    for run in title_p.runs:
+        run.font.size = Pt(22)
 
     # 2. Authors
-    authors_runs = [
-        ("Tác giả: ", True, False),
-        ("[Họ và tên Sinh viên 1], [Họ và tên Sinh viên 2]\n", False, False),
-        ("Giảng viên hướng dẫn: ", True, False),
-        ("[Học hàm, Học vị, Họ và tên Giảng viên]\n", False, False),
-        ("Khoa Công nghệ Thông tin / Kỹ thuật Phần mềm, Trường Đại học [Tên Trường]\n", False, True),
-        ("Email: {sinhvien1, sinhvien2}@student.edu.vn, {giangvien}@edu.vn", False, True)
-    ]
-    add_rich_p(authors_runs, style='Authors', align=WD_ALIGN_PARAGRAPH.CENTER, space_after=14)
+    authors_runs = [(
+        "Nguyen Hai Dang*, Tran Van Truong, Tran Tan Tai, Vo Van Tu Tai, and Huynh Nam",
+        False,
+        False,
+    )]
+    authors_p = add_rich_p(
+        authors_runs,
+        style='Authors',
+        align=WD_ALIGN_PARAGRAPH.CENTER,
+        space_after=14,
+    )
+    title_section = parse_xml(r'''
+    <w:sectPr {}>
+        <w:headerReference w:type="default" r:id="rId22"/>
+        <w:type w:val="continuous"/>
+        <w:pgSz w:w="12240" w:h="15840" w:code="1"/>
+        <w:pgMar w:top="1008" w:right="936" w:bottom="1008" w:left="936" w:header="432" w:footer="432" w:gutter="0"/>
+        <w:cols w:num="1"/>
+    </w:sectPr>
+    '''.format(nsdecls('w', 'r')))
+    authors_p._p.get_or_add_pPr().append(title_section)
 
     # 3. Abstract Tiếng Việt
     abs_vn_runs = [
@@ -97,7 +162,12 @@ def create_ssrc_paper():
         ("Index Terms— ", True, False),
         ("Event-Driven Architecture (EDA), Distributed Stream Processing, Real-Time Journey Tracking, Event Sourcing, CQRS, Digital Postal Logistics.", False, False)
     ]
-    add_rich_p(idx_en_runs, style='IndexTerms', space_after=14)
+    p_index_terms = add_rich_p(idx_en_runs, style='IndexTerms', space_after=14)
+    footnote_run = p_index_terms.add_run()
+    footnote_run.style = 'FootnoteReference'
+    footnote_run._r.append(parse_xml(
+        f'<w:footnoteReference {nsdecls("w")} w:id="1"/>'
+    ))
 
     # I. GIỚI THIỆU
     add_p("I. GIỚI THIỆU (INTRODUCTION)", style='Heading 1', space_before=10, space_after=4)
@@ -245,8 +315,82 @@ def create_ssrc_paper():
         p.paragraph_format.left_indent = Inches(0.2)
         p.paragraph_format.first_line_indent = Inches(-0.2)
 
+    # Balance the final references page across two columns, then close with a
+    # continuous one-column section as required by Word's column balancer.
+    balance_p = doc.add_paragraph(style='Normal')
+    balance_p.paragraph_format.space_before = Pt(0)
+    balance_p.paragraph_format.space_after = Pt(0)
+    balance_p.paragraph_format.line_spacing = 0.2
+    balance_p.add_run('').font.size = Pt(1)
+    balance_section = parse_xml(r'''
+    <w:sectPr {}>
+        <w:headerReference w:type="default" r:id="rId22"/>
+        <w:type w:val="continuous"/>
+        <w:pgSz w:w="12240" w:h="15840" w:code="1"/>
+        <w:pgMar w:top="1008" w:right="936" w:bottom="1008" w:left="936" w:header="432" w:footer="432" w:gutter="0"/>
+        <w:cols w:num="2" w:space="288"/>
+    </w:sectPr>
+    '''.format(nsdecls('w', 'r')))
+    balance_p._p.get_or_add_pPr().append(balance_section)
+    final_type = sectPr.xpath('./w:type')
+    if not final_type:
+        type_element = OxmlElement('w:type')
+        type_element.set(qn('w:val'), 'continuous')
+        sectPr.insert(0, type_element)
+    else:
+        final_type[0].set(qn('w:val'), 'continuous')
+    final_columns = sectPr.xpath('./w:cols')[0]
+    final_columns.set(qn('w:num'), '1')
+
     doc.save(output_path)
+    update_footnotes_xml(output_path)
     print(f"Successfully generated SSRC paper at: {output_path}")
+
+
+def update_footnotes_xml(docx_path):
+    with zipfile.ZipFile(docx_path, 'r') as zin:
+        xml_content = zin.read('word/footnotes.xml')
+
+    root = etree.fromstring(xml_content)
+    ns_w = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main'
+    for footnote in root.xpath('//w:footnote[@w:id="1"]', namespaces={'w': ns_w}):
+        paragraphs = footnote.xpath('./w:p', namespaces={'w': ns_w})
+        for paragraph in paragraphs[1:]:
+            footnote.remove(paragraph)
+        if not paragraphs:
+            continue
+        first_paragraph = paragraphs[0]
+        for run in list(first_paragraph.xpath(
+            './w:r[not(w:rPr/w:rStyle/@w:val="FootnoteReference")]',
+            namespaces={'w': ns_w},
+        )):
+            first_paragraph.remove(run)
+        new_run = etree.SubElement(first_paragraph, f'{{{ns_w}}}r')
+        run_properties = etree.SubElement(new_run, f'{{{ns_w}}}rPr')
+        for size_name in ('sz', 'szCs'):
+            size = etree.SubElement(run_properties, f'{{{ns_w}}}{size_name}')
+            size.set(f'{{{ns_w}}}val', '16')
+        text = etree.SubElement(new_run, f'{{{ns_w}}}t')
+        text.set('{http://www.w3.org/XML/1998/namespace}space', 'preserve')
+        text.text = (
+            " Nguyen Hai Dang, Tran Van Truong, Tran Tan Tai, and Vo Van Tu Tai are "
+            "with the Information Systems Program, Faculty of Information Technology, "
+            "Industrial University of Ho Chi Minh City, Ho Chi Minh City, Vietnam "
+            "(e-mail: haidang23102003@gmail.com; vantruong1305.vn@gmail.com; "
+            "tantai2976@gmail.com; tutaivovan@gmail.com). Huynh Nam (corresponding author) "
+            "is with the Faculty of Information Technology, Industrial University of Ho Chi "
+            "Minh City, Ho Chi Minh City, Vietnam (e-mail: huynhnam@iuh.edu.vn)."
+        )
+
+    new_xml = etree.tostring(root, encoding='utf-8', xml_declaration=True, standalone='yes')
+    temp_path = docx_path + '.tmp'
+    with zipfile.ZipFile(docx_path, 'r') as zin, zipfile.ZipFile(temp_path, 'w') as zout:
+        for item in zin.infolist():
+            zout.writestr(
+                item,
+                new_xml if item.filename == 'word/footnotes.xml' else zin.read(item.filename),
+            )
+    shutil.move(temp_path, docx_path)
 
 if __name__ == '__main__':
     create_ssrc_paper()
