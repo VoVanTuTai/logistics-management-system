@@ -1,7 +1,6 @@
 import { opsApiClient } from '../../services/api/client';
 import { opsEndpoints } from '../../services/api/endpoints';
 import type {
-  CskhInternalNote,
   CskhSummaryStats,
   CskhTicket,
   CskhTicketCategory,
@@ -14,6 +13,7 @@ export const CSKH_CATEGORY_LABELS: Record<CskhTicketCategory, { label: string; i
   DELIVERY_EXPEDITE: { label: 'Giục giao khẩn cấp', icon: 'truck', color: 'blue' },
   ADDRESS_CHANGE: { label: 'Đổi địa chỉ / SĐT', icon: 'map-pin', color: 'purple' },
   DAMAGE_COMPLAINT: { label: 'Khiếu nại bể vỡ / Hư hỏng', icon: 'alert-triangle', color: 'red' },
+  LOST_IN_TRANSIT: { label: 'Thất lạc / Mất hàng', icon: 'package-search', color: 'red' },
   COURIER_ATTITUDE: { label: 'Phản ánh thái độ bưu tá', icon: 'user-x', color: 'amber' },
   AI_HANDOVER: { label: 'Chuyển tiếp từ AI Chatbot', icon: 'bot', color: 'indigo' },
   COD_DISCREPANCY: { label: 'Khiếu nại tiền COD', icon: 'dollar-sign', color: 'emerald' },
@@ -40,6 +40,7 @@ export const CSKH_SOURCE_LABELS: Record<CskhTicketSource, { label: string; icon:
   HOTLINE_1900: { label: 'Hotline 1900 0000', icon: 'phone-call' },
   MERCHANT_PORTAL: { label: 'Cổng Merchant', icon: 'store' },
   CUSTOMER_MOBILE: { label: 'Khách hàng Mobile', icon: 'smartphone' },
+  CUSTOMER_TRACKING: { label: 'Khách hàng Tracking', icon: 'globe' },
 };
 
 const STORAGE_KEY = 'nexus_cskh_tickets_v1';
@@ -295,372 +296,58 @@ export function saveCskhTickets(tickets: CskhTicket[]): void {
   }
 }
 
+function persistedTicket(ticket: CskhTicket): CskhTicket {
+  if (!ticket?.id || !ticket.ticketCode) throw new Error('Chưa nhận được xác nhận lưu phiếu từ máy chủ.');
+  return { ...ticket, notes: Array.isArray(ticket.notes) ? ticket.notes : [],
+    claimCode: ticket.claimCode || (ticket as CskhTicket & { linkedClaimCode?: string }).linkedClaimCode };
+}
+
 export async function fetchCskhTicketsApi(): Promise<CskhTicket[]> {
-  try {
-    const items = await opsApiClient.request<CskhTicket[]>(opsEndpoints.cskh.list);
-    if (Array.isArray(items)) {
-      saveCskhTickets(items);
-      return items;
-    }
-  } catch (err) {
-    console.warn('[cskhApi] opsApiClient failed, trying public gateway fallback', err);
-    try {
-      const publicItems = await opsApiClient.request<CskhTicket[]>('/public/shipment/cskh/tickets', {
-        skipAuthRefresh: true,
-      });
-      if (Array.isArray(publicItems)) {
-        saveCskhTickets(publicItems);
-        return publicItems;
-      }
-    } catch (pubErr) {
-      console.warn('[cskhApi] public gateway fallback failed, trying direct shipment-service fallback', pubErr);
-      try {
-        const res = await fetch('http://127.0.0.1:3002/cskh/tickets', {
-          headers: { Accept: 'application/json' },
-        });
-        if (res.ok) {
-          const directItems = await res.json();
-          if (Array.isArray(directItems)) {
-            saveCskhTickets(directItems);
-            return directItems;
-          }
-        }
-      } catch (directErr) {
-        console.warn('[cskhApi] direct shipment-service fetch failed', directErr);
-      }
-    }
-  }
-  return readCskhTickets();
+  const tickets = await opsApiClient.request<CskhTicket[]>(opsEndpoints.cskh.list);
+  if (!Array.isArray(tickets)) throw new Error('Danh sách phiếu từ máy chủ không hợp lệ.');
+  return tickets.map(persistedTicket);
 }
 
 export async function createCskhTicketApi(input: Partial<CskhTicket>): Promise<CskhTicket> {
-  try {
-    const created = await opsApiClient.request<CskhTicket>(opsEndpoints.cskh.create, {
-      method: 'POST',
-      body: input,
-    });
-    if (created && created.id) {
-      const current = readCskhTickets();
-      saveCskhTickets([created, ...current]);
-      return created;
-    }
-  } catch (err) {
-    console.warn('[cskhApi] createCskhTicket failed, trying public gateway fallback', err);
-    try {
-      const created = await opsApiClient.request<CskhTicket>('/public/shipment/cskh/tickets', {
-        method: 'POST',
-        body: input,
-        skipAuthRefresh: true,
-      });
-      if (created && created.id) {
-        const current = readCskhTickets();
-        saveCskhTickets([created, ...current]);
-        return created;
-      }
-    } catch (pubErr) {
-      console.warn('[cskhApi] public gateway create failed, trying direct shipment-service', pubErr);
-      try {
-        const res = await fetch('http://127.0.0.1:3002/cskh/tickets', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-          body: JSON.stringify(input),
-        });
-        if (res.ok) {
-          const created = await res.json();
-          if (created && created.id) {
-            const current = readCskhTickets();
-            saveCskhTickets([created, ...current]);
-            return created;
-          }
-        }
-      } catch (directErr) {
-        console.warn('[cskhApi] direct shipment-service create failed', directErr);
-      }
-    }
-  }
-
-  const current = readCskhTickets();
-  const nextNum = current.length + 1;
-  const ticketCode = `TCK-202609-${String(nextNum).padStart(3, '0')}`;
-  const now = new Date();
-  const limitHours = input.priority === 'P1_CRITICAL' ? 4 : input.priority === 'P2_HIGH' ? 12 : 24;
-  const deadline = new Date(now.getTime() + limitHours * 3600 * 1000);
-
-  const cleanShipmentCode = (input.shipmentCode || '').toUpperCase();
-  let defaultHubCode = input.assignedHubCode;
-  let defaultHubName = input.assignedHubName;
-
-  if (!defaultHubCode || defaultHubCode === 'HUB_TAN_BINH') {
-    if (cleanShipmentCode.includes('333693659539') || cleanShipmentCode.includes('HN')) {
-      defaultHubCode = '00103W001';
-      defaultHubName = 'Bưu cục Phường Dịch Vọng - Cầu Giấy (Hà Nội)';
-    } else if (cleanShipmentCode.includes('DA_NANG') || cleanShipmentCode.includes('NX-88992211')) {
-      defaultHubCode = 'HUB_DA_NANG';
-      defaultHubName = 'Hub Đà Nẵng (Liên Chiểu)';
-    } else if (cleanShipmentCode.includes('09412832109')) {
-      defaultHubCode = 'HUB_TAN_BINH';
-      defaultHubName = 'Hub Tân Bình (TP.HCM)';
-    } else {
-      defaultHubCode = defaultHubCode || 'HUB_DELIVERY';
-      defaultHubName = defaultHubName || 'Bưu cục phát tiếp nhận';
-    }
-  }
-
-  const newTicket: CskhTicket = {
-    id: 'tck_' + Date.now(),
-    ticketCode,
-    shipmentCode: input.shipmentCode || 'NX-UNKNOWN',
-    customerName: input.customerName || 'Khách hàng',
-    customerPhone: input.customerPhone || '---',
-    customerEmail: input.customerEmail,
-    source: input.source || 'HOTLINE_1900',
-    category: input.category || 'GENERAL_INQUIRY',
-    priority: input.priority || 'P3_NORMAL',
-    status: 'NEW',
-    title: input.title || 'Yêu cầu hỗ trợ CSKH',
-    description: input.description || 'Chưa có mô tả chi tiết.',
-    assignedHubCode: defaultHubCode,
-    assignedHubName: defaultHubName,
-    assignedAgent: input.assignedAgent || 'Đang phân công',
-    createdAt: now.toISOString(),
-    slaDeadline: deadline.toISOString(),
-    slaLimitHours: limitHours,
-    isOverdue: false,
-    notes: [
-      {
-        id: 'n_' + Date.now(),
-        author: 'Hệ thống',
-        authorRole: 'System',
-        content: 'Tiếp nhận Ticket khiếu nại mới vào hệ thống.',
-        createdAt: now.toISOString(),
-      },
-    ],
-  };
-
-  const updated = [newTicket, ...current];
-  saveCskhTickets(updated);
-  return newTicket;
+  return persistedTicket(await opsApiClient.request<CskhTicket>(opsEndpoints.cskh.create, { method: 'POST', body: input }));
 }
 
-export async function updateCskhTicketStatusApi(
+export async function updateCskhTicketStatusApi(ticketId: string, newStatus: CskhTicketStatus, resolutionNote?: string): Promise<CskhTicket> {
+  return persistedTicket(await opsApiClient.request<CskhTicket>(opsEndpoints.cskh.updateStatus(ticketId), {
+    method: 'PATCH', body: { status: newStatus, resolutionSummary: resolutionNote, author: 'CSKH Operator', authorRole: 'CSKH Operator' },
+  }));
+}
+
+export async function assignCskhTicketHubApi(
   ticketId: string,
-  newStatus: CskhTicketStatus,
-  resolutionNote?: string
+  targetHubCode: string,
+  reason?: string,
+  operator?: string,
 ): Promise<CskhTicket> {
-  try {
-    const updated = await opsApiClient.request<CskhTicket>(opsEndpoints.cskh.updateStatus(ticketId), {
-      method: 'PATCH',
-      body: { status: newStatus, resolutionSummary: resolutionNote, resolutionNote },
-    });
-    if (updated && (updated.id || updated.ticketCode)) {
-      const current = readCskhTickets();
-      const idx = current.findIndex(
-        (t) => t.id === ticketId || t.ticketCode === ticketId || t.id === updated.id || t.ticketCode === updated.ticketCode
-      );
-      if (idx !== -1) {
-        current[idx] = updated;
-      } else {
-        current.unshift(updated);
-      }
-      saveCskhTickets(current);
-      return updated;
-    }
-  } catch (err) {
-    console.warn('[cskhApi] updateCskhTicketStatus failed, trying direct shipment-service', err);
-    try {
-      const res = await fetch(`http://127.0.0.1:3002/cskh/tickets/${encodeURIComponent(ticketId)}/status`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-        body: JSON.stringify({ status: newStatus, resolutionSummary: resolutionNote, resolutionNote }),
-      });
-      if (res.ok) {
-        const updated = await res.json();
-        if (updated && (updated.id || updated.ticketCode)) {
-          const current = readCskhTickets();
-          const idx = current.findIndex(
-            (t) => t.id === ticketId || t.ticketCode === ticketId || t.id === updated.id || t.ticketCode === updated.ticketCode
-          );
-          if (idx !== -1) {
-            current[idx] = updated;
-          } else {
-            current.unshift(updated);
-          }
-          saveCskhTickets(current);
-          return updated;
-        }
-      }
-    } catch (directErr) {
-      console.warn('[cskhApi] direct status update failed', directErr);
-    }
-  }
-
-  const current = readCskhTickets();
-  const index = current.findIndex((t) => t.id === ticketId);
-  if (index === -1) throw new Error('Ticket not found');
-
-  const ticket = { ...current[index], status: newStatus };
-  const nowStr = new Date().toISOString();
-
-  if (newStatus === 'RESOLVED') {
-    ticket.resolvedAt = nowStr;
-    ticket.closedAt = nowStr;
-    if (resolutionNote) ticket.resolutionSummary = resolutionNote;
-  } else if (newStatus === 'CLOSED') {
-    ticket.closedAt = nowStr;
-  }
-
-  if (resolutionNote) {
-    ticket.notes = [
-      ...ticket.notes,
-      {
-        id: 'n_' + Date.now(),
-        author: 'Nhân viên CSKH',
-        authorRole: 'CSKH Specialist',
-        content: `Chuyển trạng thái sang [${CSKH_STATUS_LABELS[newStatus].label}]: ${resolutionNote}`,
-        createdAt: nowStr,
-      },
-    ];
-  }
-
-  current[index] = ticket;
-  saveCskhTickets(current);
-  return ticket;
+  return persistedTicket(await opsApiClient.request<CskhTicket>(opsEndpoints.cskh.assignHub(ticketId), {
+    method: 'PATCH',
+    body: {
+      targetHubCode,
+      reason,
+      operator: operator || 'OPS Điều phối',
+      operatorRole: 'OPS Hub Transfer',
+    },
+  }));
 }
 
 export async function addCskhInternalNoteApi(ticketId: string, content: string): Promise<CskhTicket> {
-  try {
-    const updated = await opsApiClient.request<CskhTicket>(opsEndpoints.cskh.addNote(ticketId), {
-      method: 'POST',
-      body: { content, author: 'CSKH Operator', authorRole: 'CSKH Operator' },
-    });
-    if (updated && updated.id) {
-      const current = readCskhTickets();
-      const idx = current.findIndex((t) => t.id === ticketId || t.ticketCode === ticketId || t.id === updated.id || t.ticketCode === updated.ticketCode);
-      if (idx !== -1) {
-        current[idx] = updated;
-      } else {
-        current.unshift(updated);
-      }
-      saveCskhTickets(current);
-      return updated;
-    }
-  } catch (err) {
-    console.warn('[cskhApi] addCskhInternalNote failed, trying direct shipment-service', err);
-    try {
-      const res = await fetch(`http://127.0.0.1:3002/cskh/tickets/${encodeURIComponent(ticketId)}/notes`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-        body: JSON.stringify({ content, author: 'CSKH Operator', authorRole: 'CSKH Operator' }),
-      });
-      if (res.ok) {
-        const updated = await res.json();
-        if (updated && updated.id) {
-          const current = readCskhTickets();
-          const idx = current.findIndex((t) => t.id === ticketId || t.ticketCode === ticketId || t.id === updated.id || t.ticketCode === updated.ticketCode);
-          if (idx !== -1) {
-            current[idx] = updated;
-          } else {
-            current.unshift(updated);
-          }
-          saveCskhTickets(current);
-          return updated;
-        }
-      }
-    } catch (directErr) {
-      console.warn('[cskhApi] direct add note failed', directErr);
-    }
-  }
-
-  const current = readCskhTickets();
-  const index = current.findIndex((t) => t.id === ticketId);
-  if (index === -1) throw new Error('Ticket not found');
-
-  const ticket = { ...current[index] };
-  const newNote: CskhInternalNote = {
-    id: 'n_' + Date.now(),
-    author: 'Trực nhật CSKH',
-    authorRole: 'CSKH Operator',
-    content: content.trim(),
-    createdAt: new Date().toISOString(),
-  };
-
-  ticket.notes = [...ticket.notes, newNote];
-  current[index] = ticket;
-  saveCskhTickets(current);
-  return ticket;
+  return persistedTicket(await opsApiClient.request<CskhTicket>(opsEndpoints.cskh.addNote(ticketId), {
+    method: 'POST', body: { content, author: 'CSKH Operator', authorRole: 'CSKH Operator' },
+  }));
 }
 
-export async function escalateCskhTicketToClaimApi(
-  ticketId: string,
-  claimData?: {
-    requestedAmount?: number;
-    declaredValue?: number;
-    damageDescription?: string;
-  }
-): Promise<{ ticket: CskhTicket; claim?: any }> {
-  try {
-    const res = await opsApiClient.request<{ ticket: CskhTicket; claim: any }>(
-      opsEndpoints.cskh.escalateClaim(ticketId),
-      {
-        method: 'POST',
-        body: claimData || {},
-      }
-    );
-    if (res && res.ticket) {
-      const current = readCskhTickets();
-      const idx = current.findIndex((t) => t.id === ticketId || t.ticketCode === ticketId);
-      if (idx !== -1) {
-        current[idx] = res.ticket;
-      } else {
-        current.unshift(res.ticket);
-      }
-      saveCskhTickets(current);
-      return res;
-    }
-  } catch (err) {
-    console.warn('[cskhApi] escalateClaim failed, trying direct shipment-service', err);
-    try {
-      const directRes = await fetch(
-        `http://127.0.0.1:3002/cskh/tickets/${encodeURIComponent(ticketId)}/escalate-to-claim`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-          body: JSON.stringify(claimData || {}),
-        }
-      );
-      if (directRes.ok) {
-        const res = await directRes.json();
-        if (res && res.ticket) {
-          const current = readCskhTickets();
-          const idx = current.findIndex((t) => t.id === ticketId || t.ticketCode === ticketId);
-          if (idx !== -1) {
-            current[idx] = res.ticket;
-          } else {
-            current.unshift(res.ticket);
-          }
-          saveCskhTickets(current);
-          return res;
-        }
-      }
-    } catch (directErr) {
-      console.warn('[cskhApi] direct escalateClaim failed', directErr);
-    }
-  }
-
-  // Fallback
-  const current = readCskhTickets();
-  const index = current.findIndex((t) => t.id === ticketId);
-  if (index === -1) throw new Error('Ticket not found');
-
-  const claimCode = `CLM-202610-${Math.floor(100 + Math.random() * 900)}`;
-  const ticket = {
-    ...current[index],
-    status: 'ESCALATED_CLAIMS' as CskhTicketStatus,
-    claimCode,
-  };
-  current[index] = ticket;
-  saveCskhTickets(current);
-  return { ticket, claim: { claimCode, liabilityStage: 'REPORTED' } };
+export async function escalateCskhTicketToClaimApi(ticketId: string, claimData?: { requestedAmount?: number; declaredValue?: number; damageDescription?: string }): Promise<{ ticket: CskhTicket; claim?: any }> {
+  const result = await opsApiClient.request<{ ticket: CskhTicket; claim: unknown }>(opsEndpoints.cskh.escalateClaim(ticketId), {
+    method: 'POST', body: { reportedBy: 'OPS_CSKH', declaredValue: claimData?.declaredValue,
+      claimRequestedAmount: claimData?.requestedAmount, damageDescription: claimData?.damageDescription },
+  });
+  if (!result?.ticket || !result.claim) throw new Error('Chưa nhận được hồ sơ bồi thường đã lưu từ máy chủ.');
+  return { ...result, ticket: persistedTicket(result.ticket) };
 }
 
 export function computeCskhStats(tickets: CskhTicket[]): CskhSummaryStats {

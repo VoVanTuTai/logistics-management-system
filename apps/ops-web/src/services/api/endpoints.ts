@@ -110,6 +110,7 @@ export const opsEndpoints = {
     list: '/ops/shipment/cskh/tickets',
     detail: (id: string) => `/ops/shipment/cskh/tickets/${encodeURIComponent(id)}`,
     create: '/ops/shipment/cskh/tickets',
+    assignHub: (id: string) => `/ops/shipment/cskh/tickets/${encodeURIComponent(id)}/assign-hub`,
     updateStatus: (id: string) => `/ops/shipment/cskh/tickets/${encodeURIComponent(id)}/status`,
     addNote: (id: string) => `/ops/shipment/cskh/tickets/${encodeURIComponent(id)}/notes`,
     escalateClaim: (id: string) => `/ops/shipment/cskh/tickets/${encodeURIComponent(id)}/escalate-to-claim`,

@@ -30,6 +30,7 @@ const CATEGORY_MAP: Record<CskhTicketCategory, { label: string; icon: keyof type
   DELIVERY_EXPEDITE: { label: 'Giục giao khẩn cấp', icon: 'flash', color: '#0284C7' },
   ADDRESS_CHANGE: { label: 'Đổi địa chỉ / SĐT nhận', icon: 'location', color: '#9333EA' },
   DAMAGE_COMPLAINT: { label: 'Khiếu nại bể vỡ / Đền bù', icon: 'warning', color: '#DC2626' },
+  LOST_IN_TRANSIT: { label: 'Thất lạc / Mất hàng', icon: 'search', color: '#DC2626' },
   COURIER_ATTITUDE: { label: 'Phản ánh thái độ shipper', icon: 'person-remove', color: '#D97706' },
   AI_HANDOVER: { label: 'Chuyển từ AI Bot', icon: 'chatbubbles', color: '#4F46E5' },
   COD_DISCREPANCY: { label: 'Khiếu nại tiền COD', icon: 'cash', color: '#059669' },
@@ -81,11 +82,13 @@ export function CustomerComplaintsModal({
   const [activeTab, setActiveTab] = useState<'LIST' | 'CREATE'>('LIST');
   const [tickets, setTickets] = useState<CustomerCskhTicket[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
+  const [loadError, setLoadError] = useState('');
   const [selectedTicket, setSelectedTicket] = useState<CustomerCskhTicket | null>(null);
 
   // Note form for selected ticket
   const [replyText, setReplyText] = useState<string>('');
   const [sendingNote, setSendingNote] = useState<boolean>(false);
+  const [withdrawing, setWithdrawing] = useState<boolean>(false);
 
   // Create form state
   const [shipmentCodeInput, setShipmentCodeInput] = useState<string>(prefilledShipmentCode || '');
@@ -96,6 +99,7 @@ export function CustomerComplaintsModal({
 
   const loadData = async () => {
     setLoading(true);
+    setLoadError('');
     try {
       const data = await cskhApi.getTickets({
         customerPhone: user?.phone || undefined,
@@ -106,8 +110,8 @@ export function CustomerComplaintsModal({
         const refreshed = data.find((t) => t.id === selectedTicket.id);
         if (refreshed) setSelectedTicket(refreshed);
       }
-    } catch {
-      // Ignore
+    } catch (error) {
+      setLoadError(error instanceof Error ? error.message : 'Không tải được phiếu khiếu nại.');
     } finally {
       setLoading(false);
     }
@@ -154,8 +158,8 @@ export function CustomerComplaintsModal({
       );
       setTitleInput('');
       setDescInput('');
-    } catch {
-      Alert.alert('Lỗi', 'Không thể tạo phiếu khiếu nại. Vui lòng thử lại!');
+    } catch (error) {
+      Alert.alert('Lỗi', error instanceof Error ? error.message : 'Không thể tạo phiếu khiếu nại. Vui lòng thử lại!');
     } finally {
       setSubmittingCreate(false);
     }
@@ -180,19 +184,46 @@ export function CustomerComplaintsModal({
     }
   };
 
+  const handleWithdrawTicket = () => {
+    if (!selectedTicket || withdrawing) return;
+    Alert.alert(
+      'Xác nhận rút khiếu nại',
+      `Bạn muốn rút phiếu ${selectedTicket.ticketCode}? Phiếu sẽ được đóng và bưu cục ngừng xử lý.`,
+      [
+        { text: 'Giữ lại', style: 'cancel' },
+        {
+          text: 'Rút khiếu nại',
+          style: 'destructive',
+          onPress: async () => {
+            setWithdrawing(true);
+            try {
+              const updated = await cskhApi.withdrawTicket(selectedTicket.id);
+              setSelectedTicket(updated);
+              setTickets((prev) => prev.map((t) => (t.id === updated.id ? updated : t)));
+            } catch (error) {
+              Alert.alert('Không thể rút', error instanceof Error ? error.message : 'Vui lòng thử lại sau.');
+            } finally {
+              setWithdrawing(false);
+            }
+          },
+        },
+      ],
+    );
+  };
+
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
       <View style={styles.backdrop}>
         <View style={styles.container}>
           {/* Header */}
           <View style={styles.header}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+            <View style={styles.headerIdentity}>
               <View style={styles.headerIcon}>
                 <Ionicons name="shield-checkmark" size={22} color="#0284C7" />
               </View>
-              <View>
-                <Text style={styles.headerTitle}>Trung tâm Khiếu nại & Hỗ trợ</Text>
-                <Text style={styles.headerSubtitle}>
+              <View style={styles.headerCopy}>
+                <Text style={styles.headerTitle} numberOfLines={1} ellipsizeMode="tail">Trung tâm Khiếu nại & Hỗ trợ</Text>
+                <Text style={styles.headerSubtitle} numberOfLines={1} ellipsizeMode="tail">
                   Theo dõi tiến độ xử lý và bồi thường bưu phẩm Nexus
                 </Text>
               </View>
@@ -216,7 +247,7 @@ export function CustomerComplaintsModal({
                 size={16}
                 color={activeTab === 'LIST' ? '#0284C7' : '#64748B'}
               />
-              <Text style={[styles.tabBtnText, activeTab === 'LIST' && styles.tabBtnTextActive]}>
+              <Text numberOfLines={1} ellipsizeMode="tail" style={[styles.tabBtnText, activeTab === 'LIST' && styles.tabBtnTextActive]}>
                 Khiếu nại của tôi ({tickets.length})
               </Text>
             </TouchableOpacity>
@@ -233,7 +264,7 @@ export function CustomerComplaintsModal({
                 size={16}
                 color={activeTab === 'CREATE' ? '#0284C7' : '#64748B'}
               />
-              <Text style={[styles.tabBtnText, activeTab === 'CREATE' && styles.tabBtnTextActive]}>
+              <Text numberOfLines={1} ellipsizeMode="tail" style={[styles.tabBtnText, activeTab === 'CREATE' && styles.tabBtnTextActive]}>
                 + Tạo khiếu nại mới
               </Text>
             </TouchableOpacity>
@@ -435,11 +466,28 @@ export function CustomerComplaintsModal({
                   )}
                 </TouchableOpacity>
               </View>
+
+              {['NEW', 'IN_PROGRESS', 'WAITING_CUSTOMER'].includes(selectedTicket.status) ? (
+                <TouchableOpacity
+                  style={[styles.withdrawBtn, withdrawing && { opacity: 0.6 }]}
+                  onPress={handleWithdrawTicket}
+                  disabled={withdrawing}
+                >
+                  {withdrawing ? (
+                    <ActivityIndicator size="small" color="#BE123C" />
+                  ) : (
+                    <Ionicons name="arrow-undo-outline" size={16} color="#BE123C" />
+                  )}
+                  <Text style={styles.withdrawBtnText}>
+                    {withdrawing ? 'Đang rút khiếu nại...' : 'Rút khiếu nại'}
+                  </Text>
+                </TouchableOpacity>
+              ) : null}
             </ScrollView>
           ) : (
             /* Ticket List View */
             <ScrollView style={styles.scrollContent} contentContainerStyle={{ paddingBottom: 24 }}>
-              {loading ? (
+              {loadError ? <Text accessibilityRole="alert" style={{ padding: 16, color: '#B91C1C' }}>{loadError}</Text> : loading ? (
                 <View style={styles.loadingBox}>
                   <ActivityIndicator size="large" color="#0284C7" />
                   <Text style={styles.loadingText}>Đang tải danh sách khiếu nại...</Text>
@@ -528,6 +576,17 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     marginBottom: spacing.md,
   },
+  headerIdentity: {
+    flex: 1,
+    minWidth: 0,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  headerCopy: {
+    flex: 1,
+    minWidth: 0,
+  },
   headerIcon: {
     width: 44,
     height: 44,
@@ -540,6 +599,7 @@ const styles = StyleSheet.create({
     fontSize: 16,
     fontWeight: '800',
     color: '#0F172A',
+    flexShrink: 1,
   },
   headerSubtitle: {
     fontSize: 11,
@@ -573,6 +633,8 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '600',
     color: '#64748B',
+    flexShrink: 1,
+    textAlign: 'center',
   },
   tabBtnTextActive: {
     color: '#0284C7',
@@ -923,5 +985,22 @@ const styles = StyleSheet.create({
     borderRadius: 10,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  withdrawBtn: {
+    marginTop: 12,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    paddingVertical: 11,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#FECDD3',
+    backgroundColor: '#FFF1F2',
+  },
+  withdrawBtnText: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: '#BE123C',
   },
 });

@@ -11,6 +11,7 @@ import {
   Platform,
   ActivityIndicator,
   Keyboard,
+  Linking,
 } from 'react-native';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import Constants from 'expo-constants';
@@ -22,10 +23,13 @@ import {
   parseWardAndDistrict,
   type ResolvedWard,
 } from '../utils/vietnamProvincesData';
+import { normalizeLocation } from '../utils/hubMatching';
 import { customerApiClient } from '../services/api/client';
 import { authStore } from '../store/authStore';
 import { appEnv } from '../utils/env';
 import { ClaimTicketForm, type ClaimTicketData, type ClaimFormDefaults } from './ClaimTicketForm';
+import { CustomerComplaintsModal } from './CustomerComplaintsModal';
+import { cskhApi } from '../services/api/cskh.api';
 import { colors, spacing, shadows, borderRadius } from '../theme';
 
 export interface ShipmentCard {
@@ -396,8 +400,10 @@ const OrderCreationFormMobile: React.FC<{
   const [submitted, setSubmitted] = useState(false);
 
   // Xác định Bưu cục điều phối lấy hàng và bưu cục phát
-  const senderHub = resolveHubForAddress(senderCity, senderWard);
-  const receiverHub = resolveHubForAddress(receiverCity, receiverWard);
+  const senderParsedPreview = parseWardAndDistrict(senderWard);
+  const receiverParsedPreview = parseWardAndDistrict(receiverWard);
+  const senderHub = resolveHubForAddress(senderCity, senderParsedPreview.wardName || senderWard, senderParsedPreview.district || initialData?.senderDistrict);
+  const receiverHub = resolveHubForAddress(receiverCity, receiverParsedPreview.wardName || receiverWard, receiverParsedPreview.district || initialData?.receiverDistrict);
 
   const handleSubmit = () => {
     if (!senderName.trim() || !senderPhone.trim()) {
@@ -648,7 +654,7 @@ const OrderCreationFormMobile: React.FC<{
 
         <ScrollView style={formStyles.pickerList} keyboardShouldPersistTaps="handled">
           {filteredWards.map((w) => {
-            const isSelected = currentSelected === w.name;
+            const isSelected = normalizeLocation(currentSelected) === normalizeLocation(w.wardName || w.name);
             return (
               <TouchableOpacity
                 key={w.name}
@@ -1536,6 +1542,9 @@ export function FloatingAiChatModal({ visible, onClose }: FloatingAiChatModalPro
 
   const [inputMessage, setInputMessage] = useState('');
   const [isLoading, setIsLoading] = useState(false);
+  const [complaintsVisible, setComplaintsVisible] = useState(false);
+  const [complaintCount, setComplaintCount] = useState(0);
+  const [headerTab, setHeaderTab] = useState<'chat' | 'tickets'>('chat');
   const [messages, setMessages] = useState<ChatMessage[]>([
     {
       id: 'welcome',
@@ -1558,6 +1567,20 @@ export function FloatingAiChatModal({ visible, onClose }: FloatingAiChatModalPro
       },
     ]);
   }, [currentUserId]);
+
+  useEffect(() => {
+    let active = true;
+    if (!visible || !currentUserId) {
+      setComplaintCount(0);
+      return () => { active = false; };
+    }
+    void cskhApi.getTickets().then((tickets) => {
+      if (active) setComplaintCount(tickets.length);
+    }).catch(() => {
+      if (active) setComplaintCount(0);
+    });
+    return () => { active = false; };
+  }, [visible, currentUserId]);
 
   const scrollViewRef = useRef<any>(null);
   const [conversationId, setConversationId] = useState<string | null>(null);
@@ -1790,6 +1813,7 @@ export function FloatingAiChatModal({ visible, onClose }: FloatingAiChatModalPro
   };
 
   return (
+    <>
     <Modal
       visible={visible}
       animationType="slide"
@@ -1810,20 +1834,21 @@ export function FloatingAiChatModal({ visible, onClose }: FloatingAiChatModalPro
           <View style={styles.chatSheet}>
             {/* 1. Header (Synchronized with Web Tracking Nexus AI Robot) */}
             <View style={styles.header}>
+              <View style={styles.headerTop}>
               <View style={styles.headerLeft}>
                 <View style={styles.botIconWrapper}>
                   <MaterialCommunityIcons name="robot" size={22} color="#FFFFFF" />
                 </View>
-                <View>
+                <View style={styles.headerCopy}>
                   <View style={styles.titleRow}>
-                    <Text style={styles.headerTitle}>Nexus AI Robot</Text>
+                    <Text style={styles.headerTitle} numberOfLines={1} ellipsizeMode="tail">Nexus AI Robot</Text>
                     <View style={styles.ragBadge}>
                       <Text style={styles.ragBadgeText}>AI BOT</Text>
                     </View>
                   </View>
                   <View style={styles.statusRow}>
                     <View style={styles.statusDot} />
-                    <Text style={styles.headerSubtitle}>Trợ lý robot bưu chính trực tuyến 24/7</Text>
+                    <Text style={styles.headerSubtitle} numberOfLines={1} ellipsizeMode="tail">Trợ lý robot bưu chính trực tuyến 24/7</Text>
                   </View>
                 </View>
               </View>
@@ -1835,6 +1860,36 @@ export function FloatingAiChatModal({ visible, onClose }: FloatingAiChatModalPro
               >
                 <Ionicons name="close" size={22} color="#FFFFFF" />
               </TouchableOpacity>
+              </View>
+              <View style={styles.headerTabs}>
+                <TouchableOpacity
+                  onPress={() => {
+                    setHeaderTab('tickets');
+                    setComplaintsVisible(true);
+                  }}
+                  style={[styles.headerTab, headerTab === 'tickets' && styles.headerTabActive]}
+                  activeOpacity={0.85}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Khiếu nại của tôi, ${complaintCount} phiếu`}
+                >
+                  <Ionicons name="shield-outline" size={15} color={headerTab === 'tickets' ? '#E11D48' : '#FFFFFF'} />
+                  <Text style={[styles.headerTabText, headerTab === 'tickets' && styles.headerTabTextActive]}>Khiếu nại</Text>
+                  {complaintCount > 0 && (
+                    <View style={styles.headerCountBadge}>
+                      <Text style={styles.headerCountText}>{complaintCount > 99 ? '99+' : complaintCount}</Text>
+                    </View>
+                  )}
+                </TouchableOpacity>
+                <TouchableOpacity
+                  onPress={() => Linking.openURL('https://zalo.me/0869500573')}
+                  style={styles.headerTab}
+                  activeOpacity={0.85}
+                  accessibilityRole="link"
+                  accessibilityLabel="Mở Zalo hỗ trợ"
+                >
+                  <Text style={styles.headerTabText}>Zalo</Text>
+                </TouchableOpacity>
+              </View>
             </View>
 
             {/* Operational Linehaul SLA Banner */}
@@ -2137,6 +2192,14 @@ export function FloatingAiChatModal({ visible, onClose }: FloatingAiChatModalPro
         </KeyboardAvoidingView>
       </View>
     </Modal>
+    <CustomerComplaintsModal
+      visible={complaintsVisible}
+      onClose={() => {
+        setComplaintsVisible(false);
+        setHeaderTab('chat');
+      }}
+    />
+    </>
   );
 }
 
@@ -2158,17 +2221,27 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
   },
   header: {
+    backgroundColor: '#1D4ED8',
+    paddingHorizontal: 16,
+    paddingTop: 12,
+    paddingBottom: 0,
+  },
+  headerTop: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: 16,
-    paddingVertical: 14,
-    backgroundColor: '#1D4ED8',
+    minHeight: 48,
+  },
+  headerCopy: {
+    minWidth: 0,
+    flexShrink: 1,
   },
   headerLeft: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
+    flex: 1,
+    minWidth: 0,
   },
   botIconWrapper: {
     width: 38,
@@ -2189,6 +2262,7 @@ const styles = StyleSheet.create({
     fontSize: 15,
     fontWeight: '700',
     color: '#FFFFFF',
+    flexShrink: 1,
   },
   ragBadge: {
     backgroundColor: 'rgba(255, 255, 255, 0.2)',
@@ -2223,6 +2297,52 @@ const styles = StyleSheet.create({
     padding: 6,
     borderRadius: 8,
     backgroundColor: 'rgba(255, 255, 255, 0.18)',
+  },
+  headerTabs: {
+    flexDirection: 'row',
+    alignItems: 'stretch',
+    gap: 8,
+    marginTop: 10,
+    minHeight: 42,
+  },
+  headerTab: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    minWidth: 82,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    borderTopLeftRadius: 15,
+    borderTopRightRadius: 15,
+    backgroundColor: 'rgba(255, 255, 255, 0.12)',
+  },
+  headerTabActive: {
+    backgroundColor: '#FFFFFF',
+  },
+  headerTabText: {
+    color: '#FFFFFF',
+    fontSize: 13,
+    fontWeight: '700',
+    includeFontPadding: false,
+  },
+  headerTabTextActive: {
+    color: '#1E293B',
+  },
+  headerCountBadge: {
+    minWidth: 26,
+    height: 22,
+    paddingHorizontal: 5,
+    borderRadius: 12,
+    backgroundColor: '#C92342',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  headerCountText: {
+    color: '#FFFFFF',
+    fontSize: 11,
+    fontWeight: '800',
+    includeFontPadding: false,
   },
   slaBanner: {
     flexDirection: 'row',

@@ -19,8 +19,9 @@ export class ChatController {
   async listTickets(
     @Query('phone') phone?: string,
     @Query('shipmentCode') shipmentCode?: string,
+    @Query('userId') userId?: string,
   ) {
-    return this.chatService.listTickets(phone, shipmentCode);
+    return this.chatService.listTickets(phone, shipmentCode, userId);
   }
 
   /**

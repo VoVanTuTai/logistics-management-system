@@ -203,7 +203,8 @@ export class HmasGraphOrchestrator {
       .filter(Boolean)
       .join('\n\n');
 
-    let answer = finalState.draftAnswer;
+    // Transaction receipts use tool output verbatim so the LLM cannot invent waybill or hub codes.
+    let answer = this.formatter.formatCreatedOrderReceipt(finalState.operationContext) || finalState.draftAnswer;
     if (!answer) {
       answer = this.formatter.generateOfflineDemoAnswer(question, fullContext, finalState.citations);
     }

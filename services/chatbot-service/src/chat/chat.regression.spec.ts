@@ -10,7 +10,7 @@ const session = (selectedCode?: string): ChatSessionContext => ({ history: [], l
 const router = new IntentRouterService({ hasAnyLlmKey: () => false } as any);
 const intent = (name: StructuredIntentResult['intent'], params = {}): StructuredIntentResult => ({ intent: name, params, confidence: 1, source: 'deterministic-fallback' });
 function orchestrator(tools: Partial<LogisticsToolsService> = {}) {
-  return new LogisticsOrchestratorService(tools as any, {} as any, {} as any, {} as any, {} as any);
+  return new LogisticsOrchestratorService({ resolveOrderHubs: async (order: any) => order, ...tools } as any, {} as any, {} as any, {} as any, {} as any);
 }
 const sample = 'Tạo đơn gửi hàng: Người gửi Nguyễn Văn A, 0909123456, 300 Hà Huy Giáp, Phường An Phú Đông, TP.HCM. Người nhận Trần Thị B, 0912345678, 25 Tràng Tiền,Phường Dịch Vọng, Hà Nội. Gửi 2 đôi giày 3kg, thu hộ COD 450000';
 
@@ -189,4 +189,138 @@ test('offline chat answer includes the shipping fee rather than a general tracki
     assert.ok(shippingFee === undefined ? answer.includes('chưa có dữ liệu cước') : answer.includes(`${shippingFee.toLocaleString('vi-VN')} VNĐ`));
     assert.ok(!answer.includes('450.000'));
   }
+});
+
+test('natural route create message extracts wards, districts and resolves matching ward hubs', async (t) => {
+  t.mock.method(globalThis, 'fetch', async () => { throw new Error('Offline'); });
+  const tools = new LogisticsToolsService();
+  const handler = new LogisticsOrchestratorService(tools, {} as any, {} as any, {} as any, {} as any);
+  const result = await handler.execute(
+    { message: 'Tạo đơn gửi 1 đôi giày từ 300 Hà Huy Giáp, Phường An Phú Đông, Quận 12, TP.HCM đi 25 Cầu Giấy, Phường Dịch Vọng, Quận Cầu Giấy, Hà Nội' },
+    session(),
+    intent('CREATE_ORDER'),
+  );
+  assert.equal(result.orderFormRequested, true);
+  assert.equal(result.orderFormData?.senderAddress, '300 Hà Huy Giáp');
+  assert.equal(result.orderFormData?.senderWard, 'Phường An Phú Đông');
+  assert.equal(result.orderFormData?.senderHubCode, '07912W001');
+  assert.equal(result.orderFormData?.receiverAddress, '25 Cầu Giấy');
+  assert.equal(result.orderFormData?.receiverWard, 'Phường Dịch Vọng');
+  assert.equal(result.orderFormData?.receiverHubCode, '00103W001');
+
+  const reverse = await handler.execute(
+    { message: 'Tạo đơn từ Phường Dịch Vọng đi Phường An Phú Đông' },
+    session(),
+    intent('CREATE_ORDER'),
+  );
+  assert.equal(reverse.orderFormRequested, true);
+  assert.equal(reverse.orderFormData?.senderHubCode, '00103W001');
+  assert.equal(reverse.orderFormData?.receiverHubCode, '07912W001');
+});
+
+test('complaint form preview routes by custody phase: pre-pickup -> origin hub, in-transit -> last custody hub, delivered -> destination hub', async (t) => {
+  t.mock.method(globalThis, 'fetch', async () => { throw new Error('Offline'); });
+  const tools = new LogisticsToolsService();
+  const handler = new LogisticsOrchestratorService(tools, {} as any, {} as any, {} as any, {} as any);
+
+  t.mock.method(tools, 'trackShipment', async () => ({
+    found: true,
+    trackingNumber: '333111222333',
+    status: 'TASK_ASSIGNED',
+    statusText: 'Chờ lấy hàng',
+    currentTaskType: 'PICKUP',
+    originHubCode: '07912W001',
+    originHubName: 'Bưu cục Phường An Phú Đông - Quận 12',
+    currentHubCode: '07912W001',
+    destinationHubCode: '00103W001',
+    destinationHubName: 'Bưu cục Phường Dịch Vọng - Cầu Giấy',
+    timeline: [],
+  }));
+  const prePickupForm = await handler.execute(
+    { message: 'Mở form khiếu nại', action: 'OPEN_CLAIM_FORM' },
+    session('333111222333'),
+    intent('TRACK_CLAIM'),
+  );
+  assert.equal(prePickupForm.claimFormData?.assignedHubCode, '07912W001');
+
+  t.mock.method(tools, 'trackShipment', async () => ({
+    found: true,
+    trackingNumber: '333111222333',
+    status: 'IN_TRANSIT',
+    statusText: 'Đang trung chuyển',
+    originHubCode: '07912W001',
+    currentHubCode: '003079B001',
+    currentHubName: 'Bưu cục Hồ Chí Minh',
+    destinationHubCode: '00103W001',
+    destinationHubName: 'Bưu cục Phường Dịch Vọng - Cầu Giấy',
+    timeline: [],
+  }));
+  const transitForm = await handler.execute(
+    { message: 'Mở form khiếu nại', action: 'OPEN_CLAIM_FORM' },
+    session('333111222333'),
+    intent('TRACK_CLAIM'),
+  );
+  assert.equal(transitForm.claimFormData?.assignedHubCode, '003079B001');
+
+  t.mock.method(tools, 'trackShipment', async () => ({
+    found: true,
+    trackingNumber: '333111222333',
+    status: 'DELIVERED',
+    statusText: 'Đã giao',
+    originHubCode: '07912W001',
+    currentHubCode: '00103W001',
+    destinationHubCode: '00103W001',
+    destinationHubName: 'Bưu cục Phường Dịch Vọng - Cầu Giấy',
+    timeline: [],
+  }));
+  const deliveredForm = await handler.execute(
+    { message: 'Mở form khiếu nại', action: 'OPEN_CLAIM_FORM' },
+    session('333111222333'),
+    intent('TRACK_CLAIM'),
+  );
+  assert.equal(deliveredForm.claimFormData?.assignedHubCode, '00103W001');
+});
+
+test('listUserTickets supports phone-only lookup for chatbot complaint tracking', async (t) => {
+  let requestedUrl = '';
+  t.mock.method(globalThis, 'fetch', async (url: any) => {
+    requestedUrl = String(url);
+    return Response.json([{ ticketCode: 'TCK-202609-008', customerPhone: '0869500573' }]);
+  });
+  const items = await new LogisticsToolsService().listUserTickets('0869500573');
+  assert.equal(items.length, 1);
+  assert.match(requestedUrl, /customerPhone=0869500573/);
+});
+
+test('complaint lookup never falls through to claimIntakeRouter when unauthenticated or empty, and ignores unrelated selectedShipmentCode', async (t) => {
+  t.mock.method(globalThis, 'fetch', async () => { throw new Error('Offline'); });
+  const tools = new LogisticsToolsService();
+  const handler = new LogisticsOrchestratorService(tools, {} as any, {} as any, {} as any, {} as any);
+
+  const unauthRes = await handler.execute(
+    { message: 'kiểm tra phiếu khiếu nại của tôi' },
+    session(),
+    intent('TRACK_CLAIM'),
+  );
+  assert.equal(unauthRes.toolsUsed.some((u) => u.includes('claimIntakeRouter')), false);
+  assert.match(unauthRes.toolAugmentedContext, /YÊU CẦU ĐĂNG NHẬP/i);
+
+  let listedArgs: any[] = [];
+  t.mock.method(tools, 'listUserTickets', async (...args: any[]) => {
+    listedArgs = args;
+    return [];
+  });
+  const emptyRes = await handler.execute(
+    {
+      message: 'kiểm tra phiếu khiếu nại của tôi',
+      userPhone: '0909000001',
+      selectedShipmentCode: '333558357018',
+    },
+    session('333558357018'),
+    intent('TRACK_CLAIM'),
+  );
+  assert.equal(listedArgs[0], '0909000001');
+  assert.equal(listedArgs[1], undefined);
+  assert.deepEqual(emptyRes.toolsUsed, ['listUserTickets(0 tickets found)']);
+  assert.match(emptyRes.toolAugmentedContext, /KHÔNG TÌM THẤY PHIẾU KHIẾU NẠI/i);
 });

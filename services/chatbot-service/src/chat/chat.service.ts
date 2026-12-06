@@ -110,8 +110,8 @@ export class ChatService {
     };
   }
 
-  async listTickets(phone?: string, shipmentCode?: string) {
-    return this.toolsService.listUserTickets(phone, shipmentCode);
+  async listTickets(phone?: string, shipmentCode?: string, userId?: string) {
+    return this.toolsService.listUserTickets(phone, shipmentCode, userId);
   }
 
   async callValidationAgent(userPrompt: string, actionType: string, targetCode?: string) {

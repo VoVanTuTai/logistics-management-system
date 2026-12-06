@@ -148,6 +148,8 @@ export interface OrchestrationResult {
     customerPhone?: string;
     assignedHubCode?: string;
     assignedHubName?: string;
+    routingReason?: string;
+    custodyStage?: string;
     defaultDescription?: string;
   };
   sessionPatch: Partial<ChatSessionContext>;
