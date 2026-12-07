@@ -348,6 +348,108 @@ export interface OrderFormDataMobile {
   notes?: string;
 }
 
+const normalizeAdminTextMobile = (value?: string | null): string =>
+  (value || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd')
+    .replace(/Đ/g, 'd')
+    .toLowerCase()
+    .replace(/[^\w\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+const stripWardPrefixMobile = (value?: string | null): string =>
+  normalizeAdminTextMobile(value).replace(/^(?:phuong|xa|thi tran|p|x|tt)\s+/i, '').trim();
+
+const stripDistrictPrefixMobile = (value?: string | null): string =>
+  normalizeAdminTextMobile(value).replace(/^(?:thanh pho|tp|quan|q|huyen|h|thi xa|tx)\s+/i, '').trim();
+
+const resolveProvinceOptionMobile = (rawCity?: string, fallback = 'TP. Hồ Chí Minh'): string => {
+  if (!rawCity?.trim()) return fallback;
+  const norm = normalizeLocation(rawCity);
+  const compact = normalizeAdminTextMobile(rawCity);
+  if (/^(?:hcm|tphcm|tp hcm|ho chi minh|sai gon|saigon)$/.test(norm) || /\b(?:tphcm|tp hcm|ho chi minh|sai gon)\b/.test(compact)) {
+    return 'TP. Hồ Chí Minh';
+  }
+  if (compact === 'hue' || compact === 'tp hue' || compact === 'thanh pho hue' || norm === 'hue') {
+    return 'Thừa Thiên Huế';
+  }
+  if (compact === 'vung tau' || compact === 'tp vung tau' || compact === 'ba ria') {
+    return 'Bà Rịa - Vũng Tàu';
+  }
+  const exact = ALL_VIETNAMESE_PROVINCES.find(
+    (p) => normalizeLocation(p) === norm || normalizeAdminTextMobile(p) === compact,
+  );
+  if (exact) return exact;
+  const partial = ALL_VIETNAMESE_PROVINCES.find((p) => {
+    const np = normalizeLocation(p);
+    return Boolean(np && norm && (np.includes(norm) || norm.includes(np)));
+  });
+  return partial || fallback;
+};
+
+const findMatchingWardOptionMobile = (
+  wards: ResolvedWard[],
+  rawWard?: string,
+  rawDistrict?: string,
+): ResolvedWard | undefined => {
+  if (!wards.length) return undefined;
+  const parsed = parseWardAndDistrict(rawWard || '');
+  const cleanWard = parsed.wardName || rawWard?.trim() || '';
+  const targetWard = stripWardPrefixMobile(cleanWard);
+  const targetDistrict = stripDistrictPrefixMobile(rawDistrict || parsed.district || '');
+
+  if (rawWard?.trim()) {
+    const targetDisplay = normalizeAdminTextMobile(rawWard);
+    const wardMatches = wards.filter((w) => {
+      const candidateWard = stripWardPrefixMobile(w.wardName || parseWardAndDistrict(w.name).wardName);
+      return Boolean(targetWard && candidateWard === targetWard) || normalizeLocation(w.wardName || w.name) === normalizeLocation(cleanWard);
+    });
+    if (wardMatches.length > 0) {
+      if (targetDistrict) {
+        const distMatch = wardMatches.find((w) => {
+          const d = stripDistrictPrefixMobile(w.district);
+          return d === targetDistrict || (Boolean(d) && (d.includes(targetDistrict) || targetDistrict.includes(d)));
+        });
+        if (distMatch) return distMatch;
+      }
+      return wardMatches[0];
+    }
+    const displayMatch = wards.find((w) => normalizeAdminTextMobile(w.name) === targetDisplay);
+    if (displayMatch) return displayMatch;
+  }
+
+  if (targetDistrict) {
+    return wards.find((w) => {
+      const d = stripDistrictPrefixMobile(w.district);
+      return d === targetDistrict || (Boolean(d) && (d.includes(targetDistrict) || targetDistrict.includes(d)));
+    });
+  }
+  return undefined;
+};
+
+const resolveInitialWardValueMobile = (
+  city: string,
+  rawWard: string | undefined,
+  rawDistrict: string | undefined,
+  hasLocationContext: boolean,
+  defaultWard: string,
+): string => {
+  if (!hasLocationContext && !rawWard?.trim() && !rawDistrict?.trim()) {
+    return defaultWard;
+  }
+  const wards = getWardsForProvinceName(city);
+  const match = findMatchingWardOptionMobile(wards, rawWard, rawDistrict);
+  if (match) return match.name;
+  if (rawWard?.trim()) {
+    return rawDistrict?.trim() && !rawWard.includes('(')
+      ? `${rawWard.trim()} (${rawDistrict.trim()})`
+      : rawWard.trim();
+  }
+  return '';
+};
+
 const OrderCreationFormMobile: React.FC<{
   defaultSenderName?: string;
   defaultSenderPhone?: string;
@@ -356,16 +458,36 @@ const OrderCreationFormMobile: React.FC<{
   onCancel: () => void;
   disabled?: boolean;
 }> = ({ defaultSenderName = '', defaultSenderPhone = '', initialData, onSubmit, onCancel, disabled = false }) => {
+  const initialSenderCity = resolveProvinceOptionMobile(initialData?.senderCity, 'TP. Hồ Chí Minh');
+  const hasSenderLocContext = Boolean(initialData?.senderCity || initialData?.senderWard || initialData?.senderDistrict);
+  const initialSenderWard = resolveInitialWardValueMobile(
+    initialSenderCity,
+    initialData?.senderWard,
+    initialData?.senderDistrict,
+    hasSenderLocContext,
+    'Phường An Nhơn (Quận Gò Vấp)',
+  );
+
+  const initialReceiverCity = resolveProvinceOptionMobile(initialData?.receiverCity, 'Hà Nội');
+  const hasReceiverLocContext = Boolean(initialData?.receiverCity || initialData?.receiverWard || initialData?.receiverDistrict);
+  const initialReceiverWard = resolveInitialWardValueMobile(
+    initialReceiverCity,
+    initialData?.receiverWard,
+    initialData?.receiverDistrict,
+    hasReceiverLocContext,
+    'Phường Tràng Tiền (Quận Hoàn Kiếm)',
+  );
+
   const [senderName, setSenderName] = useState(initialData?.senderName || defaultSenderName);
   const [senderPhone, setSenderPhone] = useState(initialData?.senderPhone || defaultSenderPhone);
-  const [senderCity, setSenderCity] = useState(initialData?.senderCity || 'TP. Hồ Chí Minh');
-  const [senderWard, setSenderWard] = useState(initialData?.senderWard || 'Phường An Nhơn (Quận Gò Vấp)');
+  const [senderCity, setSenderCity] = useState(initialSenderCity);
+  const [senderWard, setSenderWard] = useState(initialSenderWard);
   const [senderAddress, setSenderAddress] = useState(initialData?.senderAddress || '');
 
   const [receiverName, setReceiverName] = useState(initialData?.receiverName || '');
   const [receiverPhone, setReceiverPhone] = useState(initialData?.receiverPhone || '');
-  const [receiverCity, setReceiverCity] = useState(initialData?.receiverCity || 'Hà Nội');
-  const [receiverWard, setReceiverWard] = useState(initialData?.receiverWard || 'Phường Tràng Tiền (Quận Hoàn Kiếm)');
+  const [receiverCity, setReceiverCity] = useState(initialReceiverCity);
+  const [receiverWard, setReceiverWard] = useState(initialReceiverWard);
   const [receiverAddress, setReceiverAddress] = useState(initialData?.receiverAddress || '');
 
   const [itemName, setItemName] = useState(initialData?.itemName || '');
@@ -450,7 +572,7 @@ const OrderCreationFormMobile: React.FC<{
       senderAddress: senderAddress.trim(),
       senderCity,
       senderWard,
-      senderDistrict: senderParsed.district,
+      senderDistrict: senderParsed.district || initialData?.senderDistrict || '',
       senderHubCode: senderHub.hubCode,
       senderHubName: senderHub.hubName,
       receiverName: receiverName.trim(),
@@ -458,7 +580,7 @@ const OrderCreationFormMobile: React.FC<{
       receiverAddress: receiverAddress.trim(),
       receiverCity,
       receiverWard,
-      receiverDistrict: receiverParsed.district,
+      receiverDistrict: receiverParsed.district || initialData?.receiverDistrict || '',
       receiverHubCode: receiverHub.hubCode,
       receiverHubName: receiverHub.hubName,
       itemName: itemName.trim(),
@@ -654,7 +776,13 @@ const OrderCreationFormMobile: React.FC<{
 
         <ScrollView style={formStyles.pickerList} keyboardShouldPersistTaps="handled">
           {filteredWards.map((w) => {
-            const isSelected = normalizeLocation(currentSelected) === normalizeLocation(w.wardName || w.name);
+            const parsedCur = parseWardAndDistrict(currentSelected);
+            const curDistrict = stripDistrictPrefixMobile(parsedCur.district);
+            const wDistrict = stripDistrictPrefixMobile(w.district);
+            const sameWard =
+              stripWardPrefixMobile(parsedCur.wardName || currentSelected) === stripWardPrefixMobile(w.wardName || w.name) ||
+              normalizeLocation(currentSelected) === normalizeLocation(w.wardName || w.name);
+            const isSelected = Boolean(sameWard && (!curDistrict || !wDistrict || curDistrict === wDistrict));
             return (
               <TouchableOpacity
                 key={w.name}
@@ -702,7 +830,24 @@ const OrderCreationFormMobile: React.FC<{
       </View>
 
       {/* AI Pre-fill Banner */}
-      {Boolean(initialData?.itemName || initialData?.receiverName || initialData?.receiverPhone || (initialData?.codAmount && initialData.codAmount > 0)) && (
+      {Boolean(
+        initialData?.senderName ||
+        initialData?.senderPhone ||
+        initialData?.senderCity ||
+        initialData?.senderWard ||
+        initialData?.senderAddress ||
+        initialData?.receiverName ||
+        initialData?.receiverPhone ||
+        initialData?.receiverCity ||
+        initialData?.receiverWard ||
+        initialData?.receiverDistrict ||
+        initialData?.receiverAddress ||
+        initialData?.itemName ||
+        initialData?.notes ||
+        initialData?.payer ||
+        initialData?.weightKg ||
+        (initialData?.codAmount && initialData.codAmount > 0),
+      ) && (
         <View style={{ flexDirection: 'row', alignItems: 'center', backgroundColor: '#EFF6FF', borderWidth: 1, borderColor: '#BFDBFE', paddingHorizontal: 10, paddingVertical: 8, borderRadius: 8, marginTop: 4, marginBottom: 8, gap: 6 }}>
           <Ionicons name="sparkles" size={14} color="#2563EB" />
           <Text style={{ fontSize: 11, color: '#1E40AF', flex: 1, fontWeight: '500' }}>
@@ -1677,10 +1822,12 @@ export function FloatingAiChatModal({ visible, onClose }: FloatingAiChatModalPro
         senderRole: currentUser ? 'CUSTOMER' : 'GUEST',
       };
 
+      const accessToken = authStore.getAccessToken();
       let answerData: any = null;
       try {
         answerData = await customerApiClient.request<any>('/api/v1/ai-assistant/message', {
           method: 'POST',
+          accessToken,
           body: requestPayload,
         });
       } catch (error) {
@@ -1701,7 +1848,10 @@ export function FloatingAiChatModal({ visible, onClose }: FloatingAiChatModalPro
           try {
             const fallbackResp = await fetch(url, {
               method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
+              headers: {
+                'Content-Type': 'application/json',
+                ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
+              },
               body: JSON.stringify(requestPayload),
             });
             if (fallbackResp.ok) {
