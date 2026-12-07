@@ -88,6 +88,52 @@ export function phonesMatch(
   return false;
 }
 
+function accountIdsMatch(storedId: unknown, accountUserId?: string): boolean {
+  if (!accountUserId || typeof storedId !== 'string') return false;
+  const cleanStored = storedId.trim();
+  const cleanAccount = accountUserId.trim();
+  if (!cleanStored || !cleanAccount) return false;
+  if (cleanStored.toLowerCase() === cleanAccount.toLowerCase()) return true;
+
+  // Customer IDs can equal normalized phone numbers in +84 / 0 / 84 forms; match full variants only.
+  const storedDigits = cleanStored.replace(/\D/g, '');
+  const accountDigits = cleanAccount.replace(/\D/g, '');
+  if (storedDigits.length >= 9 && accountDigits.length >= 9) {
+    const storedVars = phoneVariants(storedDigits);
+    for (const v of phoneVariants(accountDigits)) {
+      if (storedVars.has(v)) return true;
+    }
+  }
+  return false;
+}
+
+function isOwnedByLoggedInAccount(params: {
+  isGuest: boolean;
+  accountUserId?: string;
+  accountPhone?: string;
+  recordUserIds: unknown[];
+  senderPhone?: string;
+  receiverPhone?: string;
+}): boolean {
+  if (params.isGuest) return false;
+  if (
+    params.accountUserId &&
+    params.recordUserIds.some((id) => accountIdsMatch(id, params.accountUserId))
+  ) {
+    return true;
+  }
+  const resolvedPhone =
+    params.accountPhone ||
+    (params.accountUserId && /^(?:\+?84|0)\d{8,11}$/.test(params.accountUserId.trim())
+      ? params.accountUserId.trim()
+      : undefined);
+  if (!resolvedPhone) return false;
+  return (
+    phonesMatch(params.senderPhone, resolvedPhone) ||
+    phonesMatch(params.receiverPhone, resolvedPhone)
+  );
+}
+
 function maskVietnameseName(name?: string): string {
   if (!name) return 'Khách hàng';
   const parts = name.trim().split(/\s+/);
@@ -485,9 +531,12 @@ export class LogisticsToolsService {
     isGuest = true,
     receiverPhone?: string,
     accountPhone?: string,
+    accountUserId?: string,
   ): Promise<TrackingResult> {
     const cleanTracking = trackingNumber.trim().toUpperCase();
-    this.logger.log(`Tool trackShipment invoked for: ${cleanTracking} (isGuest: ${isGuest}, receiverPhone: ${receiverPhone || 'none'}, accountPhone: ${accountPhone || 'none'})`);
+    this.logger.log(
+      `Tool trackShipment invoked for: ${cleanTracking} (isGuest: ${isGuest}, receiverPhone: ${receiverPhone || 'none'}, accountPhone: ${accountPhone || 'none'}, userId: ${accountUserId || 'none'})`,
+    );
 
     // 1. Kiểm tra đơn hàng mới tạo trong phiên của Giao dịch viên bưu cục
     if (this.createdShipmentsMap.has(cleanTracking)) {
@@ -495,10 +544,15 @@ export class LogisticsToolsService {
       const storedPhone = raw.receiverPhone;
       const storedSenderPhone = raw.senderPhone;
 
-      // Kiểm tra xem tài khoản đăng nhập có phải là người gửi hoặc người nhận của đơn không
-      const isAccountParty = !isGuest && !!accountPhone && (
-        phonesMatch(storedSenderPhone, accountPhone) || phonesMatch(storedPhone, accountPhone)
-      );
+      // Kiểm tra xem tài khoản đăng nhập có phải chủ đơn hoặc người gửi/người nhận của đơn không
+      const isAccountParty = isOwnedByLoggedInAccount({
+        isGuest,
+        accountUserId,
+        accountPhone,
+        recordUserIds: [raw.userId],
+        senderPhone: storedSenderPhone,
+        receiverPhone: storedPhone,
+      });
 
       // Kiểm tra xem số điện thoại người nhận cung cấp có khớp không
       const isReceiverPhoneMatched = !!receiverPhone && phonesMatch(storedPhone, receiverPhone);
@@ -596,9 +650,31 @@ export class LogisticsToolsService {
           sender.phone || sender.phoneNumber || shipData?.senderPhone || meta.senderPhone || meta.sender?.phone ||
           (cleanTracking === 'NX-88992211' ? '0901234567' : cleanTracking === 'NX-77889900' || cleanTracking === 'NX-DELIVERING' ? '0901234567' : undefined);
 
-        const isAccountParty = !isGuest && !!accountPhone && (
-          phonesMatch(storedSenderPhone, accountPhone) || phonesMatch(storedPhone, accountPhone)
-        );
+        const ownerUserId: string | undefined =
+          shipData?.createdByUserId ||
+          meta.createdByUserId ||
+          meta.userId ||
+          meta.sender?.userId ||
+          meta.createdBy?.id ||
+          payload.createdByUserId ||
+          payload.userId;
+
+        const isAccountParty = isOwnedByLoggedInAccount({
+          isGuest,
+          accountUserId,
+          accountPhone,
+          recordUserIds: [
+            shipData?.createdByUserId,
+            meta.createdByUserId,
+            meta.userId,
+            meta.sender?.userId,
+            meta.createdBy?.id,
+            payload.createdByUserId,
+            payload.userId,
+          ],
+          senderPhone: storedSenderPhone,
+          receiverPhone: storedPhone,
+        });
 
         const isReceiverPhoneMatched = !!receiverPhone && phonesMatch(storedPhone, receiverPhone);
 
@@ -752,6 +828,7 @@ export class LogisticsToolsService {
         return {
           found: true,
           trackingNumber: cleanTracking,
+          userId: ownerUserId,
           status,
           statusText,
           senderName,
@@ -1033,7 +1110,7 @@ export class LogisticsToolsService {
    * Lấy danh sách các đơn hàng gần đây (theo userId nếu đã đăng nhập)
    * Hỗ trợ trường hợp khách có 1 đơn hoặc NHIỀU ĐƠN HÀNG (Multiple Shipments)
    */
-  public async getUserShipments(userId?: string, limit = 5): Promise<{
+  public async getUserShipments(userId?: string, limit = 5, accountPhone?: string): Promise<{
     found: boolean;
     isUserSpecific: boolean;
     total: number;
@@ -1173,7 +1250,15 @@ export class LogisticsToolsService {
 
         let singleTracking: TrackingResult | undefined;
         if (items.length === 1) {
-          singleTracking = await this.trackShipment(items[0].code, false);
+          const resolvedPhone =
+            accountPhone || (/^(?:\+?84|0)\d{8,11}$/.test(userId.trim()) ? userId.trim() : undefined);
+          singleTracking = await this.trackShipment(
+            items[0].code,
+            false,
+            undefined,
+            resolvedPhone,
+            userId,
+          );
         }
 
         return {

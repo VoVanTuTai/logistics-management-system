@@ -31,7 +31,7 @@ export class AiAssistantController {
     }
     try {
       const session = await this.authServiceClient.introspect(token);
-      if (session.active && session.user?.roles?.includes('CUSTOMER')) {
+      if (session.active && session.user?.id) {
         next.userId = session.user.id;
         next.userPhone = session.user.phone || session.user.username;
         next.userName = session.user.displayName || session.user.username;

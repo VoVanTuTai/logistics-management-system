@@ -218,6 +218,128 @@ test('natural route create message extracts wards, districts and resolves matchi
   assert.equal(reverse.orderFormData?.receiverHubCode, '07912W001');
 });
 
+test('unlabeled natural delivery message routes to CREATE_ORDER while pricing question stays CALCULATE_PRICING', async () => {
+  const routedOrder = await router.route(
+    {
+      message:
+        'Gửi 2kg quần áo cho anh Minh 18 Cầu Giấy, P. Dịch Vọng, Q. Cầu Giấy, Hà Nội sđt 0912345678 thu hộ 1tr2 freeship hàng dễ vỡ',
+    },
+    session(),
+  );
+  assert.equal(routedOrder.intent, 'CREATE_ORDER');
+  assert.equal(routedOrder.params.stepAction, 'OPEN_FORM');
+
+  const resOrder = await orchestrator().execute(
+    {
+      message:
+        'Gửi 2kg quần áo cho anh Minh 18 Cầu Giấy, P. Dịch Vọng, Q. Cầu Giấy, Hà Nội sđt 0912345678 thu hộ 1tr2 freeship hàng dễ vỡ',
+    },
+    session(),
+    routedOrder,
+  );
+  assert.equal(resOrder.orderFormRequested, true);
+
+  const routedPrice = await router.route(
+    { message: 'Gửi 2kg ra Hà Nội bao nhiêu tiền?' },
+    session(),
+  );
+  assert.equal(routedPrice.intent, 'CALCULATE_PRICING');
+});
+
+test('extracts messy shorthand addresses, urban city hints, 63 provinces, weight-before-item, 1tr2 COD, payer and notes', async (t) => {
+  t.mock.method(globalThis, 'fetch', async () => {
+    throw new Error('Offline');
+  });
+  const tools = new LogisticsToolsService();
+  const handler = new LogisticsOrchestratorService(tools, {} as any, {} as any, {} as any, {} as any);
+
+  const messy = await handler.execute(
+    {
+      message:
+        'Gửi 2kg quần áo từ 300 Bạch Đằng, P.13, Q. Bình Thạnh, Sài Gòn 0901112222 đến 18 Cầu Giấy, P. Dịch Vọng, Q. Cầu Giấy cho anh Minh 0912345678 thu hộ 1tr2 freeship hàng dễ vỡ',
+    },
+    session(),
+    intent('CREATE_ORDER'),
+  );
+  assert.equal(messy.orderFormRequested, true);
+  assert.equal(messy.orderFormData?.senderCity, 'TP. Hồ Chí Minh');
+  assert.equal(messy.orderFormData?.senderWard, 'Phường 13');
+  assert.equal(messy.orderFormData?.senderDistrict, 'Quận Bình Thạnh');
+  assert.equal(messy.orderFormData?.senderPhone, '0901112222');
+  assert.equal(messy.orderFormData?.receiverCity, 'Hà Nội');
+  assert.equal(messy.orderFormData?.receiverWard, 'Phường Dịch Vọng');
+  assert.equal(messy.orderFormData?.receiverDistrict, 'Quận Cầu Giấy');
+  assert.equal(messy.orderFormData?.receiverPhone, '0912345678');
+  assert.equal(messy.orderFormData?.weightKg, 2);
+  assert.match(messy.orderFormData?.itemName || '', /quần áo/i);
+  assert.equal(messy.orderFormData?.codAmount, 1200000);
+  assert.equal(messy.orderFormData?.payer, 'SENDER');
+  assert.match(messy.orderFormData?.notes || '', /dễ vỡ/i);
+
+  const nonTop3 = await handler.execute(
+    {
+      message:
+        'Giao 5kg sách vở từ số 10 Đại lộ Bình Dương, Thủ Dầu Một, Bình Dương 0909888777 ra Huế 45 Lê Lợi cho chị Lan 0987654321',
+    },
+    session(),
+    intent('CREATE_ORDER'),
+  );
+  assert.equal(nonTop3.orderFormRequested, true);
+  assert.equal(nonTop3.orderFormData?.senderCity, 'Bình Dương');
+  assert.equal(nonTop3.orderFormData?.senderAddress, 'số 10 Đại lộ Bình Dương');
+  assert.equal(nonTop3.orderFormData?.receiverCity, 'Thừa Thiên Huế');
+  assert.equal(nonTop3.orderFormData?.receiverAddress, '45 Lê Lợi');
+  assert.equal(nonTop3.orderFormData?.senderPhone, '0909888777');
+  assert.equal(nonTop3.orderFormData?.receiverPhone, '0987654321');
+  assert.equal(nonTop3.orderFormData?.weightKg, 5);
+  assert.match(nonTop3.orderFormData?.itemName || '', /sách/i);
+});
+
+test('multi-turn CREATE_ORDER merges session.pendingOrderData across follow-up messages', async (t) => {
+  t.mock.method(globalThis, 'fetch', async () => {
+    throw new Error('Offline');
+  });
+  const tools = new LogisticsToolsService();
+  const handler = new LogisticsOrchestratorService(tools, {} as any, {} as any, {} as any, {} as any);
+  const s = session();
+
+  const turn1 = await handler.execute(
+    { message: 'Gửi cho chị Hoa 0988777666 ở Hải Phòng 3kg mỹ phẩm' },
+    s,
+    intent('CREATE_ORDER'),
+  );
+  assert.equal(turn1.orderFormRequested, true);
+  assert.equal(turn1.orderFormData?.receiverPhone, '0988777666');
+  assert.equal(turn1.orderFormData?.receiverCity, 'Hải Phòng');
+  assert.equal(turn1.orderFormData?.receiverAddress, '');
+  assert.match(turn1.orderFormData?.itemName || '', /mỹ phẩm/i);
+  assert.equal(turn1.orderFormData?.weightKg, 3);
+  assert.equal(turn1.sessionPatch?.pendingIntent, 'CREATE_ORDER');
+  assert.ok(turn1.sessionPatch?.pendingOrderData);
+  Object.assign(s, turn1.sessionPatch);
+
+  const routedTurn2 = await router.route(
+    { message: 'địa chỉ 22 Lạch Tray, COD 500k, người gửi trả ship' },
+    s,
+  );
+  assert.equal(routedTurn2.intent, 'CREATE_ORDER');
+
+  const turn2 = await handler.execute(
+    { message: 'địa chỉ 22 Lạch Tray, COD 500k, người gửi trả ship' },
+    s,
+    routedTurn2,
+  );
+  assert.equal(turn2.orderFormRequested, true);
+  assert.notEqual(turn2.orderFormData?.senderName, 'trả ship');
+  assert.equal(turn2.orderFormData?.receiverPhone, '0988777666');
+  assert.equal(turn2.orderFormData?.receiverCity, 'Hải Phòng');
+  assert.match(turn2.orderFormData?.itemName || '', /mỹ phẩm/i);
+  assert.equal(turn2.orderFormData?.weightKg, 3);
+  assert.equal(turn2.orderFormData?.codAmount, 500000);
+  assert.equal(turn2.orderFormData?.payer, 'SENDER');
+  assert.match(turn2.orderFormData?.receiverAddress || '', /22 Lạch Tray/i);
+});
+
 test('complaint form preview routes by custody phase: pre-pickup -> origin hub, in-transit -> last custody hub, delivered -> destination hub', async (t) => {
   t.mock.method(globalThis, 'fetch', async () => { throw new Error('Offline'); });
   const tools = new LogisticsToolsService();
@@ -323,4 +445,60 @@ test('complaint lookup never falls through to claimIntakeRouter when unauthentic
   assert.equal(listedArgs[1], undefined);
   assert.deepEqual(emptyRes.toolsUsed, ['listUserTickets(0 tickets found)']);
   assert.match(emptyRes.toolAugmentedContext, /KHÔNG TÌM THẤY PHIẾU KHIẾU NẠI/i);
+});
+
+test('logged-in customer can track an order they created even when sender/receiver phones differ, while non-owners still require receiverPhone', async (t) => {
+  t.mock.method(globalThis, 'fetch', async (url: any) => {
+    const rawUrl = String(url);
+    if (rawUrl.includes('/shipments/333500436704')) {
+      return Response.json({
+        code: '333500436704',
+        currentStatus: 'TASK_ASSIGNED',
+        createdByUserId: '0773586656',
+        receiverPhone: '0912345678',
+        metadata: {
+          sender: { name: 'Nguyễn Văn A', phone: '0909123456', ward: 'Phường An Phú Đông' },
+          receiver: { name: 'Trần Thị B', phone: '0912345678', province: 'Hà Nội' },
+          originHubCode: '07912W001',
+          destinationHubCode: '00103W001',
+        },
+      });
+    }
+    if (rawUrl.includes('/masterdata') || rawUrl.includes(':3001')) {
+      return Response.json([]);
+    }
+    return new Response('Not found', { status: 404 });
+  });
+
+  const tools = new LogisticsToolsService();
+  const handler = new LogisticsOrchestratorService(tools, {} as any, {} as any, {} as any, {} as any);
+
+  // Logged-in creator tracking their own order without repeating receiverPhone
+  const ownerTrack = await handler.execute(
+    {
+      message: 'Tra cứu hành trình đơn 333500436704',
+      userId: '0773586656',
+      userPhone: '0773586656',
+      senderRole: 'CUSTOMER',
+    },
+    session(),
+    intent('TRACK_SHIPMENT', { trackingCode: '333500436704' }),
+  );
+  assert.equal(ownerTrack.shipmentCards?.length, 1);
+  assert.equal(ownerTrack.shipmentCards?.[0].code, '333500436704');
+  assert.doesNotMatch(ownerTrack.toolAugmentedContext, /YÊU CẦU BẮT BUỘC CUNG CẤP SỐ ĐIỆN THOẠI NGƯỜI NHẬN/);
+
+  // Another logged-in user who is neither creator nor sender/receiver still triggers receiverPhone gate
+  const strangerTrack = await handler.execute(
+    {
+      message: 'Tra cứu hành trình đơn 333500436704',
+      userId: '0999888777',
+      userPhone: '0999888777',
+      senderRole: 'CUSTOMER',
+    },
+    session(),
+    intent('TRACK_SHIPMENT', { trackingCode: '333500436704' }),
+  );
+  assert.equal(strangerTrack.shipmentCards?.length, 0);
+  assert.match(strangerTrack.toolAugmentedContext, /YÊU CẦU BẮT BUỘC CUNG CẤP SỐ ĐIỆN THOẠI NGƯỜI NHẬN/);
 });

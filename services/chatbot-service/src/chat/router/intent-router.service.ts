@@ -208,15 +208,35 @@ const ROUTER_TOOLS: LlmToolDefinition[] = [
     function: {
       name: 'create_order_flow',
       description:
-        'CHỈ DÙNG khi người dùng THỰC SỰ MUỐN MỞ HOẶC THAO TÁC TRÊN FORM TẠO ĐƠN HÀNG (VD: "Tôi muốn tạo đơn", "Mở form đặt đơn", "Tạo đơn ngay", "Lên đơn giao hàng", "Hủy tạo đơn"). TUYỆT ĐỐI KHÔNG DÙNG khi khách chỉ nói câu xã giao, cảm ơn, xác nhận ("ok", "ok em", "cảm ơn", "ừ", "vâng", "mình ở Hà Nội nhé" -> dùng greeting), khách hỏi cước giá ("bao nhiêu tiền" -> dùng calculate_pricing), khách hỏi thời gian vận chuyển ("mất bao lâu" -> dùng answer_policy_rag), hỏi đóng gói, hỏi tra cứu đơn.',
+        'DÙNG khi người dùng muốn mở form đặt đơn hàng, HOẶC nhắn trực tiếp thông tin giao/nhận hàng (tên/SĐT người nhận, địa chỉ lấy/giao, tên hàng, cân nặng, COD, ghi chú...) để AI điền sẵn vào biểu mẫu tạo đơn — kể cả khi không nói nguyên văn "tạo đơn" hoặc đang ở bước bổ sung thông tin cho form tạo đơn. KHÔNG dùng cho câu xã giao ("ok", "cảm ơn", "dạ vâng"), câu hỏi cước giá ("bao nhiêu tiền", "tính cước", "báo giá" -> dùng calculate_pricing), hỏi thời gian vận chuyển / quy định ("mất bao lâu", "quy trình" -> dùng answer_policy_rag), hay tra cứu vận đơn.',
       parameters: {
         type: 'object',
         properties: {
           stepAction: {
             type: 'string',
             enum: ['OPEN_FORM', 'INQUIRY', 'CANCEL_FORM'],
-            description: 'OPEN_FORM nếu muốn mở form tạo đơn ngay; INQUIRY nếu mới hỏi tham khảo; CANCEL_FORM nếu hủy form',
+            description: 'OPEN_FORM nếu khách muốn tạo/giao đơn hoặc cung cấp ít nhất 1 thông tin giao nhận hàng; INQUIRY nếu chỉ hỏi chung cách tạo đơn; CANCEL_FORM nếu hủy form',
           },
+          senderName: { type: 'string', description: 'Tên người gửi (nếu khách có nêu)' },
+          senderPhone: { type: 'string', description: 'SĐT người gửi (nếu khách có nêu)' },
+          senderAddress: { type: 'string', description: 'Số nhà, tên đường nơi lấy hàng' },
+          senderWard: { type: 'string', description: 'Phường/Xã/Thị trấn nơi lấy hàng' },
+          senderDistrict: { type: 'string', description: 'Quận/Huyện/TP thuộc tỉnh nơi lấy hàng' },
+          senderCity: { type: 'string', description: 'Tỉnh/Thành phố nơi lấy hàng' },
+          receiverName: { type: 'string', description: 'Họ tên người nhận hàng' },
+          receiverPhone: { type: 'string', description: 'Số điện thoại người nhận hàng' },
+          receiverAddress: { type: 'string', description: 'Số nhà, tên đường nơi giao hàng' },
+          receiverWard: { type: 'string', description: 'Phường/Xã/Thị trấn nơi giao hàng' },
+          receiverDistrict: { type: 'string', description: 'Quận/Huyện/TP thuộc tỉnh nơi giao hàng' },
+          receiverCity: { type: 'string', description: 'Tỉnh/Thành phố nơi giao hàng' },
+          itemName: { type: 'string', description: 'Tên hàng hóa / bưu phẩm (VD: 2 đôi giày, Laptop Dell)' },
+          weightKg: { type: 'number', description: 'Khối lượng quy đổi ra kg (500g -> 0.5)' },
+          lengthCm: { type: 'number', description: 'Chiều dài cm' },
+          widthCm: { type: 'number', description: 'Chiều rộng cm' },
+          heightCm: { type: 'number', description: 'Chiều cao cm' },
+          codAmount: { type: 'number', description: 'Tiền thu hộ COD bằng VNĐ (500k -> 500000, 1tr2 -> 1200000)' },
+          payer: { type: 'string', enum: ['SENDER', 'RECEIVER'], description: 'SENDER nếu người gửi trả/bao ship/freeship; RECEIVER nếu người nhận trả' },
+          notes: { type: 'string', description: 'Ghi chú giao hàng (VD: hàng dễ vỡ, giao giờ hành chính, cho xem hàng)' },
         },
       },
     },
@@ -387,9 +407,13 @@ export class IntentRouterService {
       };
     }
 
-    if (/^(?:toi muon |giup toi )?(?:tao don|len don)\b/i.test(normalizedQ) &&
-      /\b(?:nguoi gui|nguoi nhan)\b/i.test(normalizedQ) &&
-      !/\b(?:huong dan|quy dinh|chinh sach|bao gia|uoc tinh|du toan)\b/i.test(normalizedQ)) {
+    if (
+      (/\b(?:tao don|len don|dat don|ship don)\b/i.test(normalizedQ) ||
+        /\b(?:giao cho|gui cho|ship cho|giao toi)\b/i.test(normalizedQ)) &&
+      (/\b(?:nguoi gui|nguoi nhan)\b/i.test(normalizedQ) ||
+        Boolean(extractedPhone && !extractedCode)) &&
+      !/\b(?:huong dan|quy dinh|chinh sach|bao gia|uoc tinh|du toan|bao nhieu|nhieu tien|tinh cuoc)\b/i.test(normalizedQ)
+    ) {
       return { intent: 'CREATE_ORDER', confidence: 1, params: { stepAction: 'OPEN_FORM' }, source: 'deterministic-fallback' };
     }
 
@@ -434,11 +458,11 @@ export class IntentRouterService {
         `4. Nếu khách hỏi chính sách chung (COD có mất phí không, chính sách bồi thường hàng vỡ, cách tra cứu đơn hàng cho khách vãng lai...) -> gọi answer_policy_rag.\n` +
         `5. Nếu khách viết sai chính tả, nói lóng, đảo ngữ ("ship giùm tui 3 kí từ sg ra huế nhiu xèng") -> bóc tham số vào calculate_pricing; nếu đang pendingIntent=PRICING thì gộp thêm thông tin mới.\n` +
         `6. Nếu khách yêu cầu hủy đơn lần đầu chưa xác nhận rõ -> confirmed=false.\n` +
-        `7. ĐẶC BIỆT LƯU Ý VỀ create_order_flow: CHỈ gọi create_order_flow khi khách THỰC SỰ MUỐN MỞ FORM ĐẶT ĐƠN HÀNG MỚI (VD: "tạo đơn ngay", "tôi muốn tạo đơn", "mở form", "lên đơn giúp tôi").\n` +
+        `7. ĐẶC BIỆT LƯU Ý VỀ create_order_flow: Gọi create_order_flow (stepAction="OPEN_FORM") khi khách muốn mở form đặt đơn HOẶC nhắn thông tin giao nhận hàng (tên/SĐT người nhận, địa chỉ giao/lấy, tên hàng, cân nặng, COD...) để điền vào đơn hàng — đồng thời BÓC TÁCH ĐẦY ĐỦ tất cả trường thông tin có trong tin nhắn (receiverName, receiverPhone, receiverAddress, receiverWard, receiverDistrict, receiverCity, sender..., itemName, weightKg, codAmount, payer, notes). Nếu đang pendingIntent=CREATE_ORDER và khách bổ sung thêm/sửa thông tin giao nhận -> tiếp tục gọi create_order_flow (stepAction="OPEN_FORM") kèm các trường mới.\n` +
         `- NẾU KHÁCH HỎI CƯỚC CỦA ĐƠN ĐÃ CÓ ("phí vận chuyển của đơn hàng", "đơn đó phí ship bao nhiêu") -> gọi follow_up_shipment với attribute=shippingFee. calculate_pricing chỉ dùng dự toán lô hàng mới.\n` +
         `- NẾU KHÁCH HỎI GIÁ/CƯỚC ("bao nhiêu tiền", "hết bao nhiêu", "tính cước", "cước gửi", "giá ship") -> BẮT BUỘC gọi calculate_pricing, KHÔNG được gọi create_order_flow!\n` +
         `- NẾU KHÁCH HỎI CHÍNH SÁCH/HƯỚNG DẪN/THỜI GIAN ("làm sao để tạo đơn", "quy định", "hàng cồng kềnh có nhận không", "giao mất mấy ngày") -> BẮT BUỘC gọi answer_policy_rag!\n` +
-        `- NẾU KHÁCH TRA CỨU ĐƠN / SỬA ĐƠN / KHIẾU NẠI -> KHÔNG được gọi create_order_flow!\n` +
+        `- NẾU KHÁCH TRA CỨU ĐƠN / SỬA ĐƠN ĐÃ CÓ / KHIẾU NẠI -> KHÔNG được gọi create_order_flow!\n` +
         `8. ĐẶC BIỆT VỀ CÂU NÓI XÃ GIAO / CẢM ƠN / XÁC NHẬN ("cảm ơn", "cảm ơn em", "ok em", "ok bạn", "dạ vâng", "được rồi", "tôi hiểu rồi", "mình biết rồi"): BẮT BUỘC gọi greeting. TUYỆT ĐỐI KHÔNG gọi create_order_flow hay track_claim dù trong ngữ cảnh phiên có pendingIntent hay selectedCode!\n` +
         `9. ĐẶC BIỆT VỀ KHIẾU NẠI / BỒI THƯỜNG: CHỈ gọi track_claim khi khách yêu cầu mở phiếu khiếu nại mới cho đơn hàng cụ thể hoặc tra cứu mã CLM-... Nếu khách chỉ hỏi về thời gian giải quyết ("bao giờ xong", "mất bao lâu", "thời hạn bồi thường"), hỏi quy trình hoặc chính sách đền bù -> BẮT BUỘC gọi answer_policy_rag, KHÔNG được gọi track_claim!`;
 
@@ -594,6 +618,31 @@ export class IntentRouterService {
     const isPolicyOrHowToQuery =
       /\b(?:chinh sach|quy dinh|luat|boi thuong|den bu|co duoc|nhu the nao|the nao|sao khong|tai sao|huong dan|cach|lam sao|co nhan|nhan khong|quy trinh|dieu 25|luat buu chinh)\b/i.test(nq);
 
+    const hasBookingDetails =
+      !isPricingQuery &&
+      !isPolicyOrHowToQuery &&
+      !trackingCode &&
+      (Boolean(phone && /(?:giao|gui|ship|dat|tao|len|nhan|cho\s+(?:anh|chi|em|bac|co|chu|ban|[A-ZÀ-Ỹ]))/i.test(nq)) ||
+        ((/\b(?:nguoi nhan|khach nhan|nguoi gui|giao cho|giao toi|giao den|ship cho|lay tai|lay o)\b/i.test(nq) ||
+          /\b(?:gui|giao|ship|chuyen)\b.*\bcho\s+(?:anh|chi|em|bac|co|chu|ban)\b/i.test(nq)) &&
+          (/(?:\+?84|0)[35789]\d{8}/.test(q) ||
+            /\b(?:thu ho|cod|kg|gram|g|phuong|quan|ha noi|hcm|ho chi minh|da nang)\b/i.test(nq) ||
+            /\btu\s+.+\s+(?:di|ra|vao|den|toi)\b/i.test(nq))));
+
+    const isPendingOrderUpdate =
+      session.pendingIntent === 'CREATE_ORDER' &&
+      !isPricingQuery &&
+      !isPolicyOrHowToQuery &&
+      !trackingCode &&
+      (Boolean(phone) ||
+        /\b(?:nguoi gui|nguoi nhan|dia chi|phuong|quan|tinh|thanh pho|cod|thu ho|kg|gram|khoi luong|can nang|kich thuoc|ten hang|mon hang|noi dung|ten nguoi|ghi chu|freeship|bao ship|nguoi tra|giao den|giao toi|lay tai|lay o)\b/i.test(
+          nq,
+        ));
+
+    if (hasBookingDetails || isPendingOrderUpdate) {
+      return wrap('CREATE_ORDER', { stepAction: 'OPEN_FORM' });
+    }
+
     if (/\b(?:phi hoan|cuoc hoan|chuyen hoàn|chuyen hoan|hoan ve|hoan hang|tra ve nguoi gui|giao 3 lan that bai)\b/i.test(nq) && (nq.includes('phi') || nq.includes('cuoc') || nq.includes('bao nhieu') || nq.includes('tinh'))) {
       return wrap('RETURN_FEE', { trackingCode: trackingCode || session.selectedCode });
     }
@@ -625,7 +674,7 @@ export class IntentRouterService {
       return wrap('LIST_USER_SHIPMENTS');
     }
 
-    // PRICING CHECK: Must evaluate BEFORE create order so pricing questions are never intercepted by create order
+    // PRICING CHECK: Must evaluate BEFORE bare create order inquiry so pricing questions are never intercepted by create order
     const hasPricingKeywords =
       isPricingQuery ||
       /\b(?:cuoc|phi van chuyen|phi ship|cuoc phi|du toan|uoc tinh|tinh phi|tinh cuoc|bao gia|gia cuoc)\b/i.test(nq) ||
@@ -654,7 +703,7 @@ export class IntentRouterService {
       return wrap('CREATE_ORDER', { stepAction: 'CANCEL_FORM' });
     }
 
-    // STRICT CREATE ORDER: Only when user explicitly intends to create / book order, NOT asking questions
+    // EXPLICIT CREATE ORDER: When user explicitly intends to create / book / ship an order with info
     const isExplicitCreateOrder =
       /\b(?:tao don|dat don|gui hang moi|gui don moi|len don|ship don|mo form|mo bieu mau|tao don ngay|toi muon tao don|toi muon dat don|muon gui hang|can gui hang|muon ship|can ship|dat giao hang)\b/i.test(nq) &&
       !/\b(?:bao nhieu|nhieu tien|gia|cuoc|phi|mat bao lau|bao lau|khi nao|quy dinh|chinh sach|huong dan|lam sao|ok|cam on)\b/i.test(nq);
@@ -667,7 +716,9 @@ export class IntentRouterService {
         nq === 'toi muon tao don hang' ||
         nq === 'toi muon gui hang moi' ||
         nq.includes('mo bieu mau') ||
-        nq.includes('mo form');
+        nq.includes('mo form') ||
+        Boolean(phone) ||
+        /\b(?:nguoi gui|nguoi nhan|giao cho|giao toi|cod|thu ho|kg|gram)\b/i.test(nq);
       return wrap('CREATE_ORDER', { stepAction: openForm ? 'OPEN_FORM' : 'INQUIRY' });
     }
 
