@@ -244,6 +244,17 @@ export class ResponseFormatterService {
       return `Dạ em chào anh/chị${name ? ' ' + name : ''} ạ. Em là Trợ lý AI Bưu cục Nexus Logistics. Em có thể hỗ trợ gì cho anh/chị hôm nay ạ?`;
     }
 
+    if (section.includes('[YÊU CẦU XÁC NHẬN HẸN GIAO LẠI (HUMAN-IN-THE-LOOP)]')) {
+      const code = this.extractLineValue(section, '- Mã vận đơn');
+      const time = this.extractLineValue(section, '- Thời gian hẹn giao lại', 'Ngày mai (trong giờ hành chính)');
+      return `Dạ em đã chuẩn bị lịch hẹn giao lại cho vận đơn **${code}** vào **${time}** (hoàn toàn miễn phí 0 VNĐ).\n\nAnh/chị vui lòng kiểm tra thông tin ở thẻ bên dưới rồi bấm nút **"Xác nhận hẹn giao lại"** (hoặc nhắn **"Xác nhận"**) để em gửi lệnh đồng bộ tới bưu tá và bưu cục phát nhé ạ.`;
+    }
+
+    if (section.includes('[HỦY YÊU CẦU HẸN GIAO LẠI]')) {
+      const code = this.extractLineValue(section, '- Mã vận đơn');
+      return `Dạ em đã hủy yêu cầu hẹn giao lại${code ? ` cho vận đơn **${code}**` : ''} rồi ạ. Đơn hàng vẫn tiếp tục giữ lịch giao hiện tại nhé ạ.`;
+    }
+
     if (section.includes('[KẾT QUẢ GHI NHẬN LỊCH HẸN GIAO LẠI HÀNG CHO VẬN ĐƠN')) {
       const code = this.extractLineValue(section, 'Mã vận đơn');
       const time = this.extractLineValue(section, 'Thời gian hẹn giao lại', 'Ngày mai (trong giờ hành chính)');
@@ -298,12 +309,18 @@ export class ResponseFormatterService {
     if (section.includes('[THÔNG BÁO SỐ ĐIỆN THOẠI NGƯỜI NHẬN KHÔNG KHỚP')) {
       const code = this.extractLineValue(section, 'Mã vận đơn');
       const phone = this.extractLineValue(section, 'Số điện thoại cung cấp');
-      return `Dạ em chào anh/chị ạ. Số điện thoại **${phone}** chưa trùng khớp với số người nhận trên vận đơn **${code}**. Để bảo vệ dữ liệu cá nhân theo Luật Bưu chính, anh/chị vui lòng kiểm tra lại SĐT người nhận hoặc đăng nhập tài khoản chính chủ nhé ạ.`;
+      const isLoggedIn = section.includes('Đã đăng nhập');
+      return isLoggedIn
+        ? `Dạ em chào anh/chị ạ. Số điện thoại **${phone}** chưa trùng khớp với số người nhận trên vận đơn **${code}**. Anh/chị vui lòng kiểm tra và nhập lại đúng số điện thoại người nhận (hoặc 4 số cuối) để hệ thống mở khóa chi tiết vận đơn ạ.`
+        : `Dạ em chào anh/chị ạ. Số điện thoại **${phone}** chưa trùng khớp với số người nhận trên vận đơn **${code}**. Để bảo vệ dữ liệu cá nhân theo Luật Bưu chính, anh/chị vui lòng kiểm tra lại SĐT người nhận hoặc đăng nhập tài khoản chính chủ nhé ạ.`;
     }
 
     if (section.includes('[YÊU CẦU BẮT BUỘC CUNG CẤP SỐ ĐIỆN THOẠI NGƯỜI NHẬN')) {
       const code = this.extractLineValue(section, 'Mã vận đơn');
-      return `Dạ em chào anh/chị ạ. Để bảo mật thông tin bưu gửi cho đơn hàng **${code}**, anh/chị vui lòng cung cấp **Số điện thoại người nhận** (hoặc đăng nhập tài khoản chính chủ) để hệ thống đối chiếu và hiển thị chi tiết hành trình nhé ạ.`;
+      const isLoggedIn = section.includes('khác SĐT gửi/nhận của đơn');
+      return isLoggedIn
+        ? `Dạ em chào anh/chị ạ. Tài khoản hiện tại không phải người gửi hoặc người nhận của vận đơn **${code}**. Để bảo mật thông tin bưu gửi, anh/chị vui lòng cung cấp **Số điện thoại người nhận** (hoặc 4 số cuối) của đơn này để hệ thống đối chiếu và hiển thị chi tiết hành trình nhé ạ.`
+        : `Dạ em chào anh/chị ạ. Để bảo mật thông tin bưu gửi cho đơn hàng **${code}**, anh/chị vui lòng cung cấp **Số điện thoại người nhận** (hoặc đăng nhập tài khoản chính chủ) để hệ thống đối chiếu và hiển thị chi tiết hành trình nhé ạ.`;
     }
 
     if (section.includes('[HƯỚNG DẪN AI TRẢ LỜI CÂU HỎI TIẾP THEO VỀ ĐƠN HÀNG')) {

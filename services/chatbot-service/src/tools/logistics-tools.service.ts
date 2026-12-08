@@ -128,6 +128,9 @@ function isOwnedByLoggedInAccount(params: {
       ? params.accountUserId.trim()
       : undefined);
   if (!resolvedPhone) return false;
+  if (params.recordUserIds.some((id) => accountIdsMatch(id, resolvedPhone))) {
+    return true;
+  }
   return (
     phonesMatch(params.senderPhone, resolvedPhone) ||
     phonesMatch(params.receiverPhone, resolvedPhone)
@@ -669,6 +672,9 @@ export class LogisticsToolsService {
             meta.userId,
             meta.sender?.userId,
             meta.createdBy?.id,
+            meta.createdBy?.userId,
+            meta.createdBy?.username,
+            meta.createdBy?.phone,
             payload.createdByUserId,
             payload.userId,
           ],
@@ -1128,15 +1134,25 @@ export class LogisticsToolsService {
     singleTracking?: TrackingResult;
     notFoundMessage?: string;
   }> {
-    this.logger.log(`Tool getUserShipments invoked for userId: ${userId || 'anonymous'}, limit: ${limit}`);
+    const cleanUserId = userId && userId !== 'anonymous' ? userId.trim() : undefined;
+    const resolvedPhone =
+      (accountPhone && accountPhone.trim()) ||
+      (cleanUserId && /^(?:\+?84|0)\d{8,11}$/.test(cleanUserId) ? cleanUserId : undefined);
+    const effectiveIdentity = cleanUserId || resolvedPhone;
+
+    this.logger.log(
+      `Tool getUserShipments invoked for userId: ${cleanUserId || 'anonymous'}, accountPhone: ${resolvedPhone || 'none'}, limit: ${limit}`,
+    );
 
     const createdItems = Array.from(this.createdShipmentsMap.values())
       .filter((s) => {
-        if (!userId || userId === 'anonymous') return true;
+        if (!effectiveIdentity) return true;
         return (
-          s.userId === userId ||
-          phonesMatch(s.senderPhone, userId) ||
-          phonesMatch(s.receiverPhone, userId)
+          (cleanUserId && accountIdsMatch(s.userId, cleanUserId)) ||
+          (resolvedPhone &&
+            (accountIdsMatch(s.userId, resolvedPhone) ||
+              phonesMatch(s.senderPhone, resolvedPhone) ||
+              phonesMatch(s.receiverPhone, resolvedPhone)))
         );
       })
       .map((s) => ({
@@ -1152,7 +1168,7 @@ export class LogisticsToolsService {
     }));
 
     // Khách vãng lai (chưa đăng nhập) -> Nếu có đơn vừa tạo trong phiên thì trả về đơn vừa tạo
-    if (!userId || userId === 'anonymous') {
+    if (!effectiveIdentity) {
       if (createdItems.length > 0) {
         return {
           found: true,
@@ -1173,39 +1189,66 @@ export class LogisticsToolsService {
 
     try {
       // 1. Query đa nguồn: Đơn gửi qua /shipments/sent và Đơn nhận qua /shipments/received
+      // Dùng đúng userId cho createdByUserId và đúng accountPhone (kèm biến thể 0 / 84) cho phone/senderPhone/receiverPhone
+      const phoneQueryCandidates = Array.from(
+        new Set(
+          [
+            ...(resolvedPhone ? [resolvedPhone, ...Array.from(phoneVariants(resolvedPhone))] : []),
+          ].filter((p) => Boolean(p && p.trim().length >= 8)),
+        ),
+      );
+      const primaryPhone = resolvedPhone || '';
+
+      const sentParams = new URLSearchParams({ limit: String(limit) });
+      if (cleanUserId) sentParams.set('userId', cleanUserId);
+      if (primaryPhone) {
+        sentParams.set('phone', primaryPhone);
+        sentParams.set('senderPhone', primaryPhone);
+      }
+
+      const authHeaders: Record<string, string> = {
+        'x-user-roles': 'CUSTOMER',
+        ...(cleanUserId ? { 'x-user-id': cleanUserId } : {}),
+        ...(primaryPhone ? { 'x-user-phone': primaryPhone } : {}),
+      };
+
       const fetchPromises: Promise<any>[] = [
-        fetch(`${this.shipmentServiceUrl}/shipments/sent?limit=${limit}&userId=${encodeURIComponent(userId)}&phone=${encodeURIComponent(userId)}&senderPhone=${encodeURIComponent(userId)}`, {
-          headers: {
-            'x-user-id': userId,
-            'x-user-phone': userId,
-            'x-user-roles': 'CUSTOMER',
-          },
-          signal: AbortSignal.timeout(3000),
-        }).then((r) => (r.ok ? r.json() : null)).catch(() => null),
-        fetch(`${this.shipmentServiceUrl}/shipments/received?limit=${limit}&phone=${encodeURIComponent(userId)}`, {
-          headers: {
-            'x-user-id': userId,
-            'x-user-phone': userId,
-            'x-user-roles': 'CUSTOMER',
-          },
-          signal: AbortSignal.timeout(3000),
-        }).then((r) => (r.ok ? r.json() : null)).catch(() => null),
-        fetch(`${this.shipmentServiceUrl}/shipments?createdByUserId=${encodeURIComponent(userId)}&limit=${limit}`, {
-          headers: {
-            'x-user-id': userId,
-            'x-user-roles': 'CUSTOMER',
-          },
+        fetch(`${this.shipmentServiceUrl}/shipments/sent?${sentParams.toString()}`, {
+          headers: authHeaders,
           signal: AbortSignal.timeout(3000),
         }).then((r) => (r.ok ? r.json() : null)).catch(() => null),
       ];
 
-      // Nếu userId là số điện thoại hoặc chứa số, query thêm cả receiverPhone
-      if (/\d{8,11}/.test(userId)) {
+      if (cleanUserId) {
         fetchPromises.push(
-          fetch(`${this.shipmentServiceUrl}/shipments?receiverPhone=${encodeURIComponent(userId)}&limit=${limit}`, {
+          fetch(`${this.shipmentServiceUrl}/shipments?createdByUserId=${encodeURIComponent(cleanUserId)}&limit=${limit}`, {
+            headers: authHeaders,
             signal: AbortSignal.timeout(3000),
-          }).then((r) => (r.ok ? r.json() : null)).catch(() => null)
+          }).then((r) => (r.ok ? r.json() : null)).catch(() => null),
         );
+      }
+
+      for (const phoneVariant of phoneQueryCandidates) {
+        fetchPromises.push(
+          fetch(`${this.shipmentServiceUrl}/shipments/received?limit=${limit}&phone=${encodeURIComponent(phoneVariant)}`, {
+            headers: {
+              ...authHeaders,
+              'x-user-phone': phoneVariant,
+            },
+            signal: AbortSignal.timeout(3000),
+          }).then((r) => (r.ok ? r.json() : null)).catch(() => null),
+          fetch(`${this.shipmentServiceUrl}/shipments?receiverPhone=${encodeURIComponent(phoneVariant)}&limit=${limit}`, {
+            signal: AbortSignal.timeout(3000),
+          }).then((r) => (r.ok ? r.json() : null)).catch(() => null),
+        );
+        if (phoneVariant !== cleanUserId) {
+          fetchPromises.push(
+            fetch(`${this.shipmentServiceUrl}/shipments?createdByUserId=${encodeURIComponent(phoneVariant)}&limit=${limit}`, {
+              headers: authHeaders,
+              signal: AbortSignal.timeout(3000),
+            }).then((r) => (r.ok ? r.json() : null)).catch(() => null),
+          );
+        }
       }
 
       const results = await Promise.all(fetchPromises);
@@ -1250,14 +1293,12 @@ export class LogisticsToolsService {
 
         let singleTracking: TrackingResult | undefined;
         if (items.length === 1) {
-          const resolvedPhone =
-            accountPhone || (/^(?:\+?84|0)\d{8,11}$/.test(userId.trim()) ? userId.trim() : undefined);
           singleTracking = await this.trackShipment(
             items[0].code,
             false,
             undefined,
             resolvedPhone,
-            userId,
+            cleanUserId,
           );
         }
 
@@ -1270,7 +1311,7 @@ export class LogisticsToolsService {
         };
       }
     } catch (err: any) {
-      this.logger.warn(`Failed to fetch shipments for user ${userId}: ${err.message}`);
+      this.logger.warn(`Failed to fetch shipments for user ${effectiveIdentity}: ${err.message}`);
     }
 
     if (createdItems.length > 0) {
@@ -1288,7 +1329,7 @@ export class LogisticsToolsService {
       isUserSpecific: true,
       total: 0,
       items: [],
-      notFoundMessage: `Tài khoản ${userId} hiện chưa phát sinh đơn gửi/nhận nào trên hệ thống Nexus Logistics. Quý khách vui lòng cung cấp mã vận đơn cụ thể để tra cứu nhanh.`,
+      notFoundMessage: `Tài khoản ${resolvedPhone || cleanUserId} hiện chưa phát sinh đơn gửi/nhận nào trên hệ thống Nexus Logistics. Quý khách vui lòng cung cấp mã vận đơn cụ thể để tra cứu nhanh.`,
     };
   }
 

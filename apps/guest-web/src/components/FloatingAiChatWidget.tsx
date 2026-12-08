@@ -176,6 +176,18 @@ interface ChatMessage {
     custodyStage?: string;
     defaultDescription?: string;
   };
+  redeliveryConfirmation?: {
+    trackingCode: string;
+    preferredTime: string;
+    itemName?: string;
+    receiverName?: string;
+    receiverPhone?: string;
+    receiverAddress?: string;
+    destinationHubName?: string;
+    currentStatusText?: string;
+    feePolicy: string;
+  };
+  redeliveryConfirmationResolved?: 'CONFIRMED' | 'CANCELLED';
 }
 
 const QUICK_SUGGESTIONS = [
@@ -2128,7 +2140,9 @@ export const FloatingAiChatWidget: React.FC = () => {
         | 'CONFIRM_ORDER'
         | 'CANCEL_ORDER'
         | 'OPEN_CLAIM_FORM'
-        | 'SUBMIT_CLAIM_TICKET';
+        | 'SUBMIT_CLAIM_TICKET'
+        | 'CONFIRM_REDELIVERY'
+        | 'CANCEL_REDELIVERY';
       orderData?: OrderFormData;
       claimData?: ClaimFormData;
     }
@@ -2207,6 +2221,7 @@ export const FloatingAiChatWidget: React.FC = () => {
         orderConfirmation: responseData.orderConfirmation,
         claimFormRequested: responseData.claimFormRequested,
         claimFormData: responseData.claimFormData,
+        redeliveryConfirmation: responseData.redeliveryConfirmation,
       };
       setMessages((prev) => [...prev, botMsg]);
       if (responseData.claimFormRequested || options?.action === 'SUBMIT_CLAIM_TICKET') {
@@ -2603,6 +2618,104 @@ export const FloatingAiChatWidget: React.FC = () => {
                         />
                       )}
 
+                      {/* Redelivery Confirmation Card (Human-in-the-Loop) */}
+                      {msg.redeliveryConfirmation && (
+                        <div className="mt-3 p-3 bg-blue-50/70 border border-blue-200/90 rounded-2xl space-y-2 text-xs shadow-xs">
+                          <div className="font-semibold text-blue-900 flex items-center justify-between pb-1.5 border-b border-blue-200/60">
+                            <span className="flex items-center gap-1.5">
+                              <Clock className="h-4 w-4 text-blue-600" />
+                              Xác nhận lịch hẹn giao lại
+                            </span>
+                            <span
+                              className={`text-[10px] px-2 py-0.5 rounded-full font-medium ${
+                                msg.redeliveryConfirmationResolved === 'CONFIRMED'
+                                  ? 'bg-emerald-100 text-emerald-800'
+                                  : msg.redeliveryConfirmationResolved === 'CANCELLED'
+                                  ? 'bg-slate-200 text-slate-600'
+                                  : 'bg-amber-100 text-amber-800'
+                              }`}
+                            >
+                              {msg.redeliveryConfirmationResolved === 'CONFIRMED'
+                                ? 'Đã xác nhận'
+                                : msg.redeliveryConfirmationResolved === 'CANCELLED'
+                                ? 'Đã hủy'
+                                : 'Chờ xác nhận'}
+                            </span>
+                          </div>
+                          <div className="text-slate-600 space-y-1">
+                            <div>
+                              Mã vận đơn: <span className="font-semibold text-slate-900">{msg.redeliveryConfirmation.trackingCode}</span>
+                            </div>
+                            <div>
+                              Thời gian hẹn mới: <span className="font-semibold text-blue-800">{msg.redeliveryConfirmation.preferredTime}</span>
+                            </div>
+                            {msg.redeliveryConfirmation.itemName && (
+                              <div>
+                                Hàng hóa: <span className="font-medium text-slate-800">{msg.redeliveryConfirmation.itemName}</span>
+                              </div>
+                            )}
+                            {msg.redeliveryConfirmation.receiverName && (
+                              <div>
+                                Người nhận:{' '}
+                                <span className="font-medium text-slate-800">
+                                  {msg.redeliveryConfirmation.receiverName}
+                                  {msg.redeliveryConfirmation.receiverPhone ? ` (${msg.redeliveryConfirmation.receiverPhone})` : ''}
+                                </span>
+                              </div>
+                            )}
+                            {msg.redeliveryConfirmation.receiverAddress && (
+                              <div>
+                                Địa chỉ giao: <span className="font-medium text-slate-800">{msg.redeliveryConfirmation.receiverAddress}</span>
+                              </div>
+                            )}
+                            <div className="pt-1 border-t border-blue-100 font-semibold text-emerald-700">
+                              Phí phát lại: {msg.redeliveryConfirmation.feePolicy}
+                            </div>
+                          </div>
+                          {!msg.redeliveryConfirmationResolved && (
+                            <div className="pt-2 flex gap-2">
+                              <button
+                                type="button"
+                                disabled={isLoading}
+                                onClick={() => {
+                                  const conf = msg.redeliveryConfirmation!;
+                                  setMessages((prev) =>
+                                    prev.map((item) =>
+                                      item.id === msg.id ? { ...item, redeliveryConfirmationResolved: 'CONFIRMED' } : item,
+                                    ),
+                                  );
+                                  handleSendMessage(
+                                    `Xác nhận hẹn giao lại đơn ${conf.trackingCode} vào ${conf.preferredTime}`,
+                                    { action: 'CONFIRM_REDELIVERY' },
+                                  );
+                                }}
+                                className="flex-1 py-1.5 px-3 bg-blue-600 hover:bg-blue-700 active:scale-95 disabled:opacity-50 text-white rounded-lg font-semibold text-center shadow-xs transition cursor-pointer"
+                              >
+                                Xác nhận hẹn giao lại
+                              </button>
+                              <button
+                                type="button"
+                                disabled={isLoading}
+                                onClick={() => {
+                                  const conf = msg.redeliveryConfirmation!;
+                                  setMessages((prev) =>
+                                    prev.map((item) =>
+                                      item.id === msg.id ? { ...item, redeliveryConfirmationResolved: 'CANCELLED' } : item,
+                                    ),
+                                  );
+                                  handleSendMessage(`Hủy yêu cầu hẹn giao lại đơn ${conf.trackingCode}`, {
+                                    action: 'CANCEL_REDELIVERY',
+                                  });
+                                }}
+                                className="py-1.5 px-3 border border-slate-300 hover:bg-slate-100 active:scale-95 disabled:opacity-50 text-slate-700 rounded-lg font-medium text-center transition cursor-pointer"
+                              >
+                                Hủy
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      )}
+
                       {/* Interactive Shipment Cards */}
                       {msg.shipmentCards && msg.shipmentCards.length > 0 && (
                         <InteractiveShipmentCards
@@ -2631,8 +2744,12 @@ export const FloatingAiChatWidget: React.FC = () => {
                                   handleSendMessage('Tạo đơn ngay', { action: 'OPEN_ORDER_FORM' });
                                 } else if (chip.label === 'Hủy tạo đơn' || chip.query === 'Hủy tạo đơn') {
                                   handleSendMessage('Hủy tạo đơn', { action: 'CANCEL_ORDER' });
-                                } else if (chip.label === 'Tạo phiếu khiếu nại' || chip.query === 'Mở form khiếu nại') {
-                                  handleSendMessage('Mở biểu mẫu khiếu nại', { action: 'OPEN_CLAIM_FORM' });
+                                } else if (chip.label === 'Xác nhận hẹn giao lại') {
+                                  handleSendMessage(chip.query, { action: 'CONFIRM_REDELIVERY' });
+                                } else if (chip.label === 'Hủy hẹn giao lại') {
+                                  handleSendMessage(chip.query, { action: 'CANCEL_REDELIVERY' });
+                                } else if (chip.label === 'Tạo phiếu khiếu nại' || chip.query === 'Mở form khiếu nại' || chip.query.startsWith('Mở form khiếu nại')) {
+                                  handleSendMessage(chip.query || 'Mở biểu mẫu khiếu nại', { action: 'OPEN_CLAIM_FORM' });
                                 } else if (chip.label === 'Khiếu nại của tôi' || chip.query === 'Kiểm tra phiếu khiếu nại của tôi') {
                                   setActiveTab('tickets');
                                   loadCustomerTickets();
@@ -2641,7 +2758,7 @@ export const FloatingAiChatWidget: React.FC = () => {
                                 }
                               }}
                               className={`px-3 py-1 text-xs font-semibold transition rounded-full cursor-pointer shadow-xs active:scale-95 whitespace-nowrap ${
-                                chip.label === 'Xác nhận tạo đơn'
+                                chip.label === 'Xác nhận tạo đơn' || chip.label === 'Xác nhận hẹn giao lại'
                                   ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
                                   : chip.label === 'Tạo đơn ngay'
                                   ? 'bg-blue-600 hover:bg-blue-700 text-white'

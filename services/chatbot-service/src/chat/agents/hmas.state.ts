@@ -1,5 +1,5 @@
 import { Annotation } from '@langchain/langgraph';
-import { ActionChipDto, Citation, ShipmentCardDto } from '../../rag/rag.types';
+import { ActionChipDto, Citation, RedeliveryConfirmationDto, ShipmentCardDto } from '../../rag/rag.types';
 import {
   ChatSessionContext,
   GuardrailEvaluation,
@@ -122,6 +122,10 @@ export const HmasStateAnnotation = Annotation.Root({
     default: () => undefined,
   }),
   claimFormData: Annotation<any | undefined>({
+    reducer: (curr, update) => (update !== undefined ? (update === null ? undefined : update) : curr),
+    default: () => undefined,
+  }),
+  redeliveryConfirmation: Annotation<RedeliveryConfirmationDto | undefined>({
     reducer: (curr, update) => (update !== undefined ? (update === null ? undefined : update) : curr),
     default: () => undefined,
   }),

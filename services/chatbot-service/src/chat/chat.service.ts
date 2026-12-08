@@ -92,6 +92,7 @@ export class ChatService {
         orderConfirmation: result.orderConfirmation,
         claimFormRequested: result.claimFormRequested,
         claimFormData: result.claimFormData,
+        redeliveryConfirmation: result.redeliveryConfirmation,
       },
     };
 

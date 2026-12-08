@@ -53,7 +53,21 @@ export interface ClaimFormDataDto {
   customerPhone?: string;
   assignedHubCode?: string;
   assignedHubName?: string;
+  routingReason?: string;
+  custodyStage?: string;
   defaultDescription?: string;
+}
+
+export interface RedeliveryConfirmationDto {
+  trackingCode: string;
+  preferredTime: string;
+  itemName?: string;
+  receiverName?: string;
+  receiverPhone?: string;
+  receiverAddress?: string;
+  destinationHubName?: string;
+  currentStatusText?: string;
+  feePolicy: string;
 }
 
 export interface ChatResponseDto {
@@ -104,4 +118,5 @@ export interface ChatResponseDto {
   };
   claimFormRequested?: boolean;
   claimFormData?: ClaimFormDataDto;
+  redeliveryConfirmation?: RedeliveryConfirmationDto;
 }

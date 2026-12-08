@@ -149,12 +149,15 @@ const ROUTER_TOOLS: LlmToolDefinition[] = [
     type: 'function',
     function: {
       name: 'schedule_redelivery',
-      description: 'Khách hẹn lại lịch/khung giờ/ngày giao hàng hoặc báo bận/cuộc gọi nhỡ muốn bưu tá gọi lại phát lại.',
+      description:
+        'Khách hẹn lại lịch/khung giờ/ngày giao hàng, báo bận/cuộc gọi nhỡ muốn bưu tá giao lại, hoặc đang xác nhận / đổi giờ / hủy yêu cầu hẹn giao lại trong bước HITL.',
       parameters: {
         type: 'object',
         properties: {
           trackingCode: { type: 'string' },
-          preferredTime: { type: 'string', description: 'Thời gian khách hẹn nhận lại (VD: Ngày mai, 14:00 Chiều nay, Sáng mai...)' },
+          preferredTime: { type: 'string', description: 'Thời gian khách hẹn nhận lại (VD: Ngày mai, Sáng mai, 14:00 Chiều nay...)' },
+          confirmed: { type: 'boolean', description: 'true CHỈ KHI khách xác nhận đồng ý chốt lịch hẹn giao lại sau khi hệ thống đã hỏi xác nhận ở lượt trước' },
+          cancelled: { type: 'boolean', description: 'true nếu khách hủy yêu cầu hẹn giao lại / giữ lịch cũ' },
         },
       },
     },
@@ -192,13 +195,13 @@ const ROUTER_TOOLS: LlmToolDefinition[] = [
     function: {
       name: 'track_claim',
       description:
-        'Tra cứu hồ sơ khiếu nại đã có (CLM-...) hoặc khi khách báo cáo kiện hàng thực tế của chính họ bị vỡ/hư hỏng để MỞ PHIẾU KHIẾU NẠI MỚI. TUYỆT ĐỐI KHÔNG dùng khi khách chỉ hỏi về quy trình, thủ tục, thời gian giải quyết khiếu nại ("bao giờ xong", "mất bao lâu", "khiếu nại giải quyết thế nào" -> dùng answer_policy_rag) hoặc câu nói xã giao, cảm ơn ("cảm ơn", "ok" -> dùng greeting).',
+        'Tra cứu hồ sơ khiếu nại đã có (CLM-...), HOẶC khi khách muốn mở biểu mẫu / tạo phiếu khiếu nại (VD: "khiếu nại", "tôi muốn khiếu nại", "tạo khiếu nại", "mở form khiếu nại", "khiếu nại đơn 333...", "hàng bị vỡ muốn đền bù"). TUYỆT ĐỐI KHÔNG dùng khi khách chỉ hỏi về quy trình, thủ tục, thời gian giải quyết khiếu nại ("bao giờ xong", "mất bao lâu", "khiếu nại giải quyết thế nào" -> dùng answer_policy_rag) hoặc câu nói xã giao, cảm ơn ("cảm ơn", "ok" -> dùng greeting).',
       parameters: {
         type: 'object',
         properties: {
           claimCode: { type: 'string', description: 'Mã phiếu khiếu nại (CLM-...)' },
-          trackingCode: { type: 'string', description: 'Mã vận đơn bị hư hỏng/thất lạc' },
-          isDamageReport: { type: 'boolean', description: 'true nếu khách yêu cầu mở phiếu khiếu nại sự cố' },
+          trackingCode: { type: 'string', description: 'Mã vận đơn bị hư hỏng/thất lạc/cần khiếu nại' },
+          isDamageReport: { type: 'boolean', description: 'true nếu khách yêu cầu mở phiếu khiếu nại hoặc báo cáo sự cố' },
         },
       },
     },
@@ -366,6 +369,22 @@ export class IntentRouterService {
       };
     }
 
+    if (dto.action === 'CONFIRM_REDELIVERY' || dto.action === 'CANCEL_REDELIVERY') {
+      const explicitCode = extractTrackingCode(dto.message || '');
+      return {
+        intent: 'SCHEDULE_REDELIVERY',
+        confidence: 1.0,
+        params: {
+          action: dto.action,
+          confirmed: dto.action === 'CONFIRM_REDELIVERY',
+          cancelled: dto.action === 'CANCEL_REDELIVERY',
+          trackingCode: explicitCode || dto.selectedShipmentCode || session.selectedCode,
+          preferredTime: session.pendingData?.preferredTime,
+        },
+        source: 'explicit-action',
+      };
+    }
+
     const question = (dto.message || '').trim();
     const extractedCode = extractTrackingCode(question);
     const extractedPhone = dto.receiverPhone || extractPhone(question);
@@ -402,6 +421,94 @@ export class IntentRouterService {
           trackingCode: extractedCode || session.selectedCode,
           newAddress: session.pendingData?.newAddress,
           confirmed: true,
+        },
+        source: 'deterministic-fallback',
+      };
+    }
+
+    if (session.pendingIntent === 'REDELIVERY') {
+      const isRedeliveryCancel =
+        normalizedQ.length <= 80 &&
+        /\b(?:huy hen|huy yeu cau|khong hen|dung hen|thoi hen|giu lich cu|khong doi lich|huy giao lai|thoi khong|khong can nua)\b/i.test(normalizedQ);
+      const isRedeliveryConfirm =
+        !isRedeliveryCancel &&
+        normalizedQ.length <= 90 &&
+        /\b(?:xac nhan hen|dong y hen|xac nhan giao lai|dong y giao lai|dong y|xac nhan|chac chan|ok hen|hen di|chot lich|chot|duoc roi|ok|dong y nhe|xac nhan nhe)\b/i.test(
+          normalizedQ,
+        );
+      if (isRedeliveryCancel) {
+        return {
+          intent: 'SCHEDULE_REDELIVERY',
+          confidence: 0.99,
+          params: {
+            trackingCode: extractedCode || session.selectedCode,
+            cancelled: true,
+          },
+          source: 'deterministic-fallback',
+        };
+      }
+      if (isRedeliveryConfirm) {
+        return {
+          intent: 'SCHEDULE_REDELIVERY',
+          confidence: 0.99,
+          params: {
+            trackingCode: extractedCode || session.selectedCode,
+            preferredTime: session.pendingData?.preferredTime,
+            confirmed: true,
+          },
+          source: 'deterministic-fallback',
+        };
+      }
+      const isRedeliveryTimeOrCodeUpdate =
+        Boolean(extractedCode) ||
+        /\b(?:doi gio|doi khung gio|doi lich|sang mai|chieu mai|ngay mai|chieu nay|toi nay|cuoi tuan|thu \d|chu nhat|\d{1,2}\s*(?:h|gio|:))\b/i.test(
+          normalizedQ,
+        );
+      if (isRedeliveryTimeOrCodeUpdate) {
+        return {
+          intent: 'SCHEDULE_REDELIVERY',
+          confidence: 0.98,
+          params: {
+            trackingCode: extractedCode || session.selectedCode,
+            confirmed: false,
+            changeTimeOnly:
+              /\b(?:doi gio|doi khung gio|khung gio khac)\b/i.test(normalizedQ) &&
+              !/\b(?:sang|chieu|toi|ngay mai|cuoi tuan|thu \d|chu nhat|\d{1,2}\s*(?:h|gio|:))\b/i.test(normalizedQ),
+          },
+          source: 'deterministic-fallback',
+        };
+      }
+    }
+
+    // Explicit complaint form opening fast-path (prevents LLM router from misrouting "khiếu nại" to policy text)
+    const isTicketListQuery =
+      !/\b(?:tao|lap|mo|gui)\b/i.test(normalizedQ) &&
+      /\b(?:kiem tra phieu|danh sach phieu|cac phieu|phieu khieu nai cua toi|khieu nai cua toi|trang thai khieu nai|trang thai phieu|cac phieu da tao|danh sach khieu nai)\b/i.test(
+        normalizedQ,
+      );
+    const isClaimPolicyOrTimeline =
+      /\b(?:chinh sach|quy dinh|quy trinh|thu tuc|bao gio|bao lau|khi nao|mat bao lau|thoi gian|thoi han|nhu the nao|bao nhieu ngay|bao lau xong|sau khi|thi sao|dieu 25|luat buu chinh)\b/i.test(
+        normalizedQ,
+      );
+    const isExplicitComplaintOpen =
+      !extractedClaim &&
+      !isTicketListQuery &&
+      !isClaimPolicyOrTimeline &&
+      (/^(?:khieu nai|toi muon khieu nai|muon khieu nai|minh muon khieu nai|em muon khieu nai|cho minh khieu nai|can khieu nai|tao khieu nai|lap khieu nai|gui khieu nai|bao su co)$/i.test(
+        normalizedQ.trim(),
+      ) ||
+        /\b(?:mo form khieu nai|mo bieu mau khieu nai|tao phieu khieu nai|lap phieu khieu nai|tao khieu nai|lap khieu nai|khieu nai ngay|gui khieu nai|toi muon khieu nai|minh muon khieu nai|em muon khieu nai|muon khieu nai|can khieu nai|yeu cau khieu nai|yeu cau den bu|khieu nai don|khieu nai van don|khieu nai hang|khieu nai buu kien|khieu nai shipper|khieu nai cod)\b/i.test(
+          normalizedQ,
+        ));
+
+    if (isExplicitComplaintOpen) {
+      return {
+        intent: 'TRACK_CLAIM',
+        confidence: 1.0,
+        params: {
+          action: 'OPEN_CLAIM_FORM',
+          isDamageReport: true,
+          trackingCode: extractedCode || dto.selectedShipmentCode || session.selectedCode,
         },
         source: 'deterministic-fallback',
       };
@@ -464,7 +571,7 @@ export class IntentRouterService {
         `- NẾU KHÁCH HỎI CHÍNH SÁCH/HƯỚNG DẪN/THỜI GIAN ("làm sao để tạo đơn", "quy định", "hàng cồng kềnh có nhận không", "giao mất mấy ngày") -> BẮT BUỘC gọi answer_policy_rag!\n` +
         `- NẾU KHÁCH TRA CỨU ĐƠN / SỬA ĐƠN ĐÃ CÓ / KHIẾU NẠI -> KHÔNG được gọi create_order_flow!\n` +
         `8. ĐẶC BIỆT VỀ CÂU NÓI XÃ GIAO / CẢM ƠN / XÁC NHẬN ("cảm ơn", "cảm ơn em", "ok em", "ok bạn", "dạ vâng", "được rồi", "tôi hiểu rồi", "mình biết rồi"): BẮT BUỘC gọi greeting. TUYỆT ĐỐI KHÔNG gọi create_order_flow hay track_claim dù trong ngữ cảnh phiên có pendingIntent hay selectedCode!\n` +
-        `9. ĐẶC BIỆT VỀ KHIẾU NẠI / BỒI THƯỜNG: CHỈ gọi track_claim khi khách yêu cầu mở phiếu khiếu nại mới cho đơn hàng cụ thể hoặc tra cứu mã CLM-... Nếu khách chỉ hỏi về thời gian giải quyết ("bao giờ xong", "mất bao lâu", "thời hạn bồi thường"), hỏi quy trình hoặc chính sách đền bù -> BẮT BUỘC gọi answer_policy_rag, KHÔNG được gọi track_claim!`;
+        `9. ĐẶC BIỆT VỀ KHIẾU NẠI / BỒI THƯỜNG: Gọi track_claim (isDamageReport=true) khi khách muốn khiếu nại, mở form khiếu nại, báo sự cố hàng vỡ/thất lạc/sai COD, hoặc tra cứu mã CLM-... CHỈ gọi answer_policy_rag khi khách hỏi về chính sách chung, quy trình, hoặc thời gian giải quyết ("bao giờ xong", "mất bao lâu", "thời hạn bồi thường").`;
 
       const decision = await this.llmClient.callToolRouter(
         routerSystemPrompt,
@@ -577,8 +684,11 @@ export class IntentRouterService {
       });
     }
 
-    if (/\b(?:hen giao lai|giao lai|ngay mai giao|chieu giao|doi lich giao|cuoc goi nho|goi nho|luc nay ban|hop khong nghe|goi lai giao)\b/i.test(nq)) {
-      return wrap('SCHEDULE_REDELIVERY', { trackingCode: trackingCode || session.selectedCode });
+    if (/\b(?:hen giao lai|giao lai|ngay mai giao|chieu giao|doi lich giao|cuoc goi nho|goi nho|luc nay ban|hop khong nghe|goi lai giao|doi gio hen|doi khung gio)\b/i.test(nq)) {
+      return wrap('SCHEDULE_REDELIVERY', {
+        trackingCode: trackingCode || session.selectedCode,
+        confirmed: false,
+      });
     }
 
     if (!/\b(?:tao|lap|mo|gui)\b/i.test(nq) && /\b(?:phieu khieu nai|khieu nai cua toi|kiem tra phieu|cac phieu da tao|trang thai phieu|danh sach khieu nai)\b/i.test(nq)) {

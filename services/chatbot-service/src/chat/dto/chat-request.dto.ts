@@ -65,7 +65,9 @@ export class ChatRequestDto {
     | 'CONFIRM_ORDER'
     | 'CANCEL_ORDER'
     | 'OPEN_CLAIM_FORM'
-    | 'SUBMIT_CLAIM_TICKET';
+    | 'SUBMIT_CLAIM_TICKET'
+    | 'CONFIRM_REDELIVERY'
+    | 'CANCEL_REDELIVERY';
   orderData?: OrderDataDto;
   claimData?: ClaimDataDto;
   /** Optional fallback history from UI client if server session restarted */
