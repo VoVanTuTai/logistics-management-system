@@ -124,7 +124,7 @@ describe('E2E Automated Test Suite: 4-Tier Ops Scope & Courier Geofence Polygon 
     it('resolves REGION tier correctly for regional operators', () => {
       const regionTier = resolveOpsTier('20000003', ['REGIONAL_OPS'], ['003']);
       expect(regionTier.tier).toBe('REGION');
-      expect(regionTier.badgeLabel).toBe('MIỀN MIỀN NAM');
+      expect(regionTier.badgeLabel).toBe('MIỀN NAM');
 
       const regionScopes = resolveAllowedScopes('20000003', ['REGIONAL_OPS'], ['003']);
       expect(regionScopes.map((s) => s.key)).toEqual(['REGION_SOUTH', 'PROVINCE', 'HUB']);
@@ -139,13 +139,49 @@ describe('E2E Automated Test Suite: 4-Tier Ops Scope & Courier Geofence Polygon 
       expect(provScopes.map((s) => s.key)).toEqual(['PROVINCE', 'HUB']);
     });
 
-    it('resolves WARD tier correctly for local ward hub operators', () => {
+    it('resolves WARD tier correctly for local ward hub operators (including OPS_ADMIN on 07904W001 An Nhơn)', () => {
       const wardTier = resolveOpsTier('20001001', ['HUB_OPS'], ['HCM-001']);
       expect(wardTier.tier).toBe('WARD');
       expect(wardTier.badgeLabel).toBe('BƯU CỤC PHƯỜNG');
 
       const wardScopes = resolveAllowedScopes('20001001', ['HUB_OPS'], ['HCM-001']);
       expect(wardScopes.map((s) => s.key)).toEqual(['HUB']);
+
+      // Regression: ward hub 07904W001 ends with "001" and must NEVER be misclassified as REGION (Miền Bắc)
+      const anNhonTier = resolveOpsTier('20001004', ['OPS_ADMIN'], ['07904W001']);
+      expect(anNhonTier.tier).toBe('WARD');
+      expect(anNhonTier.badgeLabel).toBe('BƯU CỤC PHƯỜNG');
+      expect(resolveAllowedScopes('20001004', ['OPS_ADMIN'], ['07904W001']).map((s) => s.key)).toEqual(['HUB']);
+      expect(resolveOpsActor('20001004', ['OPS_ADMIN'], ['07904W001'])).toBe('HUB_OPS');
+      expect(resolveOpsActor('ops_annhon', ['OPS_ADMIN'], ['07904W001'])).toBe('HUB_OPS');
+    });
+
+    it('uses Masterdata Hub level/zoneCode/province/ward as single source of truth for exact badges', () => {
+      const northRegion = resolveOpsTier('ops_any', ['OPS_ADMIN'], ['001N001'], {
+        code: '001N001', name: 'Hub Miền Bắc', level: 1, zoneCode: '001',
+      });
+      expect(northRegion.tier).toBe('REGION');
+      expect(northRegion.badgeLabel).toBe('MIỀN BẮC');
+
+      const centralRegion = resolveOpsTier('ops_any', ['OPS_ADMIN'], ['002C001'], {
+        code: '002C001', name: 'Hub Miền Trung', level: 1, zoneCode: '002',
+      });
+      expect(centralRegion.tier).toBe('REGION');
+      expect(centralRegion.badgeLabel).toBe('MIỀN TRUNG');
+
+      const hcmProvince = resolveOpsTier('ops_any', ['OPS_ADMIN'], ['003079B001'], {
+        code: '003079B001', name: 'Bưu cục TP. Hồ Chí Minh', level: 2, zoneCode: '003', province: 'Thành phố Hồ Chí Minh',
+      });
+      expect(hcmProvince.tier).toBe('PROVINCE');
+      expect(hcmProvince.badgeLabel).toBe('TỈNH · TP. HỒ CHÍ MINH');
+      expect(resolveOpsActor('ops_any', ['OPS_ADMIN'], ['003079B001'], 2)).toBe('PROVINCIAL_OPS');
+
+      const anNhonWard = resolveOpsTier('ops_annhon', ['OPS_ADMIN'], ['07904W001'], {
+        code: '07904W001', name: 'Bưu cục Phường An Nhơn', level: 3, zoneCode: '003', ward: 'Phường An Nhơn',
+      });
+      expect(anNhonWard.tier).toBe('WARD');
+      expect(anNhonWard.badgeLabel).toBe('PHƯỜNG AN NHƠN');
+      expect(resolveOpsActor('ops_annhon', ['OPS_ADMIN'], ['07904W001'], 3)).toBe('HUB_OPS');
     });
   });
 

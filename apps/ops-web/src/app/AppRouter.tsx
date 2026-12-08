@@ -1,4 +1,4 @@
-import React, { Suspense, lazy, useEffect, useMemo, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import {
   BrowserRouter,
   MemoryRouter,
@@ -75,6 +75,7 @@ import { appEnv } from '../utils/env';
 import { formatHubFullAddress } from '../utils/locationScope';
 import { formatRoleLabel } from '../utils/logisticsLabels';
 import { OpsUserAccountMenu } from '../features/auth/components/OpsUserAccountMenu';
+import { OpsNotificationsModal, useOpsTodayNotifications } from '../features/notifications/OpsNotificationsModal';
 import { NexusBrandLogo } from './NexusBrandLogo';
 import {
   Globe2,
@@ -151,7 +152,7 @@ function lazyRoutePage<T extends React.ComponentType<any>>(
   );
 }
 
-import { SCOPE_OPTIONS, resolveAllowedScopes, resolveOpsTier, useOpsScopeStore, type ScopeLevel } from '../store/opsScopeStore';
+import { SCOPE_OPTIONS, resolveAllowedScopes, resolveOpsRegion, resolveOpsTier, useOpsScopeStore, type ScopeLevel } from '../store/opsScopeStore';
 import { canAccessOpsFeature, resolveOpsActor } from '../features/permissions/opsPermissions';
 import { useHubScope } from '../hooks/useHubScope';
 
@@ -544,6 +545,7 @@ function DashboardLayout(): React.JSX.Element {
   const logoutMutation = useLogoutMutation(accessToken);
   const [quickSearchCode, setQuickSearchCode] = useState('');
   const [isNotificationsOpen, setIsNotificationsOpen] = useState(false);
+  const notificationsBellRef = useRef<HTMLButtonElement | null>(null);
 
   const roleText =
     (session?.user.roles ?? []).map((role) => formatRoleLabel(role)).join(', ') ||
@@ -555,47 +557,50 @@ function DashboardLayout(): React.JSX.Element {
   const scopeLevel = useOpsScopeStore((state) => state.scopeLevel);
   const setScopeLevel = useOpsScopeStore((state) => state.setScopeLevel);
 
+  const hubsQuery = useHubsQuery(accessToken, {});
+  const primaryHubCode = (session?.user.hubCodes ?? [])[0] ?? '';
+  const currentOperatorHub = useMemo(() => {
+    const list = hubsQuery.data ?? [];
+    if (!primaryHubCode) {
+      return null;
+    }
+    const norm = primaryHubCode.trim().toUpperCase();
+    return list.find((h) => h.code.trim().toUpperCase() === norm) ?? null;
+  }, [hubsQuery.data, primaryHubCode]);
+
   const opsTierMeta = useMemo(() => {
     return resolveOpsTier(
       session?.user.username,
       session?.user.roles,
       session?.user.hubCodes,
+      currentOperatorHub,
     );
-  }, [session?.user.username, session?.user.roles, session?.user.hubCodes]);
+  }, [session?.user.username, session?.user.roles, session?.user.hubCodes, currentOperatorHub]);
 
   const allowedScopes = useMemo(() => {
     return resolveAllowedScopes(
       session?.user.username,
       session?.user.roles,
       session?.user.hubCodes,
+      currentOperatorHub,
     );
-  }, [session?.user.username, session?.user.roles, session?.user.hubCodes]);
+  }, [session?.user.username, session?.user.roles, session?.user.hubCodes, currentOperatorHub]);
 
   useEffect(() => {
     if (opsTierMeta.tier === 'HQ') {
       if (scopeLevel !== 'NATIONWIDE') setScopeLevel('NATIONWIDE');
     } else if (opsTierMeta.tier === 'REGION') {
-      const isNorth = (session?.user.username ?? '').includes('1') || (session?.user.username ?? '').includes('4');
-      const isCentral = (session?.user.username ?? '').includes('2') || (session?.user.username ?? '').includes('5');
-      const target = isNorth ? 'REGION_NORTH' : isCentral ? 'REGION_CENTRAL' : 'REGION_SOUTH';
+      const region =
+        resolveOpsRegion(session?.user.username, session?.user.hubCodes, currentOperatorHub) ?? 'SOUTH';
+      const target =
+        region === 'NORTH' ? 'REGION_NORTH' : region === 'CENTRAL' ? 'REGION_CENTRAL' : 'REGION_SOUTH';
       if (scopeLevel !== target) setScopeLevel(target);
     } else if (opsTierMeta.tier === 'PROVINCE') {
       if (scopeLevel !== 'PROVINCE') setScopeLevel('PROVINCE');
     } else if (opsTierMeta.tier === 'WARD') {
       if (scopeLevel !== 'HUB') setScopeLevel('HUB');
     }
-  }, [opsTierMeta.tier, session?.user.username, setScopeLevel]);
-
-  const hubsQuery = useHubsQuery(accessToken, {});
-  const primaryHubCode = (session?.user.hubCodes ?? [])[0] ?? '';
-  const currentOperatorHub = useMemo(() => {
-    const list = hubsQuery.data ?? [];
-    if (!primaryHubCode) {
-      return list[0] ?? null;
-    }
-    const norm = primaryHubCode.trim().toUpperCase();
-    return list.find((h) => h.code.trim().toUpperCase() === norm) ?? list[0] ?? null;
-  }, [hubsQuery.data, primaryHubCode]);
+  }, [opsTierMeta.tier, session?.user.username, session?.user.hubCodes, currentOperatorHub, setScopeLevel]);
 
   const currentOperatorHubAddress = useMemo(() => {
     return formatHubFullAddress(currentOperatorHub);
@@ -605,6 +610,17 @@ function DashboardLayout(): React.JSX.Element {
     || location.pathname.startsWith('/app/coming-soon');
 
   const hubScope = useHubScope();
+  const todayNotifs = useOpsTodayNotifications({
+    accessToken,
+    userKey: session?.user.id || session?.user.username || 'ops',
+    scopedHubCodes:
+      hubScope.isAllSystem
+        ? undefined
+        : hubScope.scopedHubCodes.length > 0
+          ? hubScope.scopedHubCodes
+          : session?.user.hubCodes,
+    isOpen: isNotificationsOpen,
+  });
   const canViewHq = canAccessOpsFeature(session?.user, 'nav.hq-command-center');
   const canViewBranch = canAccessOpsFeature(session?.user, 'nav.branch-business');
   const canViewFleet = canAccessOpsFeature(session?.user, 'nav.linehaul-fleet-control');
@@ -1205,9 +1221,22 @@ function DashboardLayout(): React.JSX.Element {
                   </span>
                 </div>
 
-                <button type="button" className="ops-header-icon-btn" aria-label="Thông báo" title="Thông báo hệ thống">
+                <button
+                  ref={notificationsBellRef}
+                  type="button"
+                  className="ops-header-icon-btn"
+                  aria-label={`Thông báo mới trong ngày (${todayNotifs.totalCount})`}
+                  aria-expanded={isNotificationsOpen}
+                  aria-haspopup="dialog"
+                  title="Thông báo mới trong ngày"
+                  onClick={() => setIsNotificationsOpen((prev) => !prev)}
+                >
                   <Bell size={18} strokeWidth={2} aria-hidden="true" />
-                  <span className="ops-header-badge-dot" />
+                  {todayNotifs.totalCount > 0 && (
+                    <span className="ops-bell-count-badge">
+                      {todayNotifs.totalCount > 99 ? '99+' : todayNotifs.totalCount}
+                    </span>
+                  )}
                 </button>
 
                 <div className="ops-header-divider" />
@@ -1243,6 +1272,21 @@ function DashboardLayout(): React.JSX.Element {
           </div>
         </div>
         <GlobalChatBubble />
+        <OpsNotificationsModal
+          isOpen={isNotificationsOpen}
+          onClose={() => setIsNotificationsOpen(false)}
+          notifications={todayNotifs.notifications}
+          isLoading={todayNotifs.isLoading}
+          todayDateLabel={todayNotifs.todayDateLabel}
+          currentOperatorHub={currentOperatorHub}
+          anchorRef={notificationsBellRef}
+          onDismissOne={todayNotifs.dismissOne}
+          onDismissAll={todayNotifs.dismissAll}
+          onSelectNotification={(item) => {
+            setIsNotificationsOpen(false);
+            if (item.targetPath) navigate(item.targetPath);
+          }}
+        />
       </>
     );
   }
@@ -1290,13 +1334,22 @@ function DashboardLayout(): React.JSX.Element {
           </form>
 
           <button
+            ref={notificationsBellRef}
             type="button"
             className="ops-func-bell"
-            aria-label="Thông báo"
-            onClick={() => setIsNotificationsOpen(true)}
-            title="Thông báo hệ thống"
+            aria-label={`Thông báo mới trong ngày (${todayNotifs.totalCount})`}
+            aria-expanded={isNotificationsOpen}
+            aria-haspopup="dialog"
+            onClick={() => setIsNotificationsOpen((prev) => !prev)}
+            title="Thông báo mới trong ngày"
+            style={{ position: 'relative' }}
           >
             <Bell size={17} strokeWidth={2} aria-hidden="true" />
+            {todayNotifs.totalCount > 0 && (
+              <span className="ops-bell-count-badge">
+                {todayNotifs.totalCount > 99 ? '99+' : todayNotifs.totalCount}
+              </span>
+            )}
           </button>
 
           <div className="ops-func-tier" style={{ display: 'flex', alignItems: 'center', gap: '8px', margin: '0 4px' }}>
@@ -1362,6 +1415,7 @@ function DashboardLayout(): React.JSX.Element {
             isLoggingOut={logoutMutation.isPending}
             variant="func"
             isNotificationsOpen={isNotificationsOpen}
+            notificationCount={todayNotifs.totalCount}
             onToggleNotifications={() => setIsNotificationsOpen((prev) => !prev)}
           />
         </div>
@@ -1642,6 +1696,21 @@ function DashboardLayout(): React.JSX.Element {
       </div>
       </div>
       <GlobalChatBubble />
+      <OpsNotificationsModal
+        isOpen={isNotificationsOpen}
+        onClose={() => setIsNotificationsOpen(false)}
+        notifications={todayNotifs.notifications}
+        isLoading={todayNotifs.isLoading}
+        todayDateLabel={todayNotifs.todayDateLabel}
+        currentOperatorHub={currentOperatorHub}
+        anchorRef={notificationsBellRef}
+        onDismissOne={todayNotifs.dismissOne}
+        onDismissAll={todayNotifs.dismissAll}
+        onSelectNotification={(item) => {
+          setIsNotificationsOpen(false);
+          if (item.targetPath) navigate(item.targetPath);
+        }}
+      />
     </>
   );
 }
