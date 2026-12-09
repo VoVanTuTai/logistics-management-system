@@ -1,5 +1,5 @@
 import { OrderDataDto } from './dto/chat-request.dto';
-import { ActionChipDto, Citation, ShipmentCardDto } from '../rag/rag.types';
+import { ActionChipDto, Citation, RedeliveryConfirmationDto, ShipmentCardDto } from '../rag/rag.types';
 
 export interface ChatHistoryMessage {
   role: 'user' | 'assistant';
@@ -152,6 +152,7 @@ export interface OrchestrationResult {
     custodyStage?: string;
     defaultDescription?: string;
   };
+  redeliveryConfirmation?: RedeliveryConfirmationDto;
   sessionPatch: Partial<ChatSessionContext>;
   skipRag?: boolean;
   /** Used when intent is purely informational and RAG should run in parallel/sequence */

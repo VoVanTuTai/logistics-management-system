@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   AlertTriangle,
@@ -29,7 +29,7 @@ import {
   X,
   Zap,
 } from 'lucide-react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 
 import {
   CSKH_CATEGORY_LABELS,
@@ -113,6 +113,8 @@ const CUSTODY_STAGE_LABELS: Record<string, string> = {
 
 export function CustomerServiceTicketsPage(): React.JSX.Element {
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const refetchedTicketParamRef = useRef<string | null>(null);
   const session = useAuthStore((state) => state.session);
   const accessToken = session?.tokens.accessToken ?? null;
 
@@ -207,6 +209,49 @@ export function CustomerServiceTicketsPage(): React.JSX.Element {
       window.removeEventListener('focus', handleFocus);
     };
   }, []);
+
+  const requestedTicketParam = (
+    searchParams.get('ticket') ||
+    searchParams.get('ticketCode') ||
+    ''
+  ).trim();
+
+  useEffect(() => {
+    if (!requestedTicketParam) {
+      refetchedTicketParamRef.current = null;
+      return;
+    }
+    if (isLoading) return;
+
+    const normalized = requestedTicketParam.toLowerCase();
+    const matched = tickets.find(
+      (t) =>
+        t.ticketCode.toLowerCase() === normalized ||
+        t.id.toLowerCase() === normalized ||
+        t.shipmentCode.toLowerCase() === normalized,
+    );
+
+    if (matched) {
+      setActiveCategoryTab('ALL');
+      setSelectedStatus('ALL');
+      setSelectedPriority('ALL');
+      setSelectedHub('ALL');
+      setSearchQuery('');
+      setSelectedTicket(matched);
+      refetchedTicketParamRef.current = null;
+
+      const nextParams = new URLSearchParams(searchParams);
+      nextParams.delete('ticket');
+      nextParams.delete('ticketCode');
+      setSearchParams(nextParams, { replace: true });
+      return;
+    }
+
+    if (refetchedTicketParamRef.current !== normalized) {
+      refetchedTicketParamRef.current = normalized;
+      void loadTickets();
+    }
+  }, [requestedTicketParam, isLoading, tickets, searchParams, setSearchParams]);
 
   // Compute stats
   const stats = useMemo(() => computeCskhStats(tickets), [tickets]);

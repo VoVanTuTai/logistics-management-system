@@ -156,7 +156,7 @@ export class HmasGraphOrchestrator {
   ): Promise<GraphExecutionOutput> {
     const startTime = Date.now();
     const question = (dto.message || '').trim();
-    const isGuest = (!dto.userId && !dto.userName) || dto.senderRole === 'GUEST';
+    const isGuest = (!dto.userId && !dto.userPhone && !dto.userName) || dto.senderRole === 'GUEST';
     const userDisplayName = dto.userName || dto.userId || 'Quý khách';
 
     const initialUpdate: HmasAgentStateUpdate = {
@@ -183,6 +183,7 @@ export class HmasGraphOrchestrator {
       orderConfirmation: null as any,
       claimFormRequested: false,
       claimFormData: null as any,
+      redeliveryConfirmation: null as any,
       shipmentCards: null as any,
       actionChips: null as any,
     };
@@ -229,6 +230,7 @@ export class HmasGraphOrchestrator {
         orderConfirmation: finalState.orderConfirmation,
         claimFormRequested: Boolean(finalState.claimFormRequested),
         claimFormData: finalState.claimFormRequested ? finalState.claimFormData : undefined,
+        redeliveryConfirmation: finalState.redeliveryConfirmation,
         latencyMs: Date.now() - startTime,
       },
       sessionPatch: finalState.sessionPatch,

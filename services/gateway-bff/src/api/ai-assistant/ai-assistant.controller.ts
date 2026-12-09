@@ -26,20 +26,33 @@ export class AiAssistantController {
     const next = { ...(body || {}) } as Record<string, unknown>;
     const token = /^Bearer\s+(\S+)$/i.exec(request.headers.authorization ?? '')?.[1];
     if (!token) {
-      delete next.userId; delete next.userPhone; delete next.userName;
+      delete next.userId;
+      delete next.userPhone;
+      delete next.userName;
+      next.senderRole = 'GUEST';
       return next;
     }
     try {
       const session = await this.authServiceClient.introspect(token);
-      if (session.active && session.user?.roles?.includes('CUSTOMER')) {
+      if (session.active && session.user?.id) {
+        const roles = Array.isArray(session.user.roles) ? session.user.roles.map((r) => String(r).toUpperCase()) : [];
         next.userId = session.user.id;
         next.userPhone = session.user.phone || session.user.username;
         next.userName = session.user.displayName || session.user.username;
+        next.senderRole = roles.includes('MERCHANT') ? 'MERCHANT' : 'CUSTOMER';
       } else {
-        delete next.userId; delete next.userPhone; delete next.userName;
+        this.logger.warn('AI assistant auth introspect returned inactive session; falling back to GUEST');
+        delete next.userId;
+        delete next.userPhone;
+        delete next.userName;
+        next.senderRole = 'GUEST';
       }
-    } catch {
-      delete next.userId; delete next.userPhone; delete next.userName;
+    } catch (err: any) {
+      this.logger.warn(`AI assistant auth introspect failed (${err?.message || 'unknown'}); falling back to GUEST`);
+      delete next.userId;
+      delete next.userPhone;
+      delete next.userName;
+      next.senderRole = 'GUEST';
     }
     return next;
   }

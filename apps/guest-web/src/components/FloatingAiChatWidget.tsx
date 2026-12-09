@@ -176,6 +176,18 @@ interface ChatMessage {
     custodyStage?: string;
     defaultDescription?: string;
   };
+  redeliveryConfirmation?: {
+    trackingCode: string;
+    preferredTime: string;
+    itemName?: string;
+    receiverName?: string;
+    receiverPhone?: string;
+    receiverAddress?: string;
+    destinationHubName?: string;
+    currentStatusText?: string;
+    feePolicy: string;
+  };
+  redeliveryConfirmationResolved?: 'CONFIRMED' | 'CANCELLED';
 }
 
 const QUICK_SUGGESTIONS = [
@@ -480,6 +492,108 @@ const InteractiveShipmentCards: React.FC<{
   );
 };
 
+const normalizeAdminText = (value?: string | null): string =>
+  (value || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd')
+    .replace(/Đ/g, 'd')
+    .toLowerCase()
+    .replace(/[^\w\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+const stripWardPrefix = (value?: string | null): string =>
+  normalizeAdminText(value).replace(/^(?:phuong|xa|thi tran|p|x|tt)\s+/i, '').trim();
+
+const stripDistrictPrefix = (value?: string | null): string =>
+  normalizeAdminText(value).replace(/^(?:thanh pho|tp|quan|q|huyen|h|thi xa|tx)\s+/i, '').trim();
+
+const resolveProvinceOption = (rawCity?: string, fallback = 'TP. Hồ Chí Minh'): string => {
+  if (!rawCity?.trim()) return fallback;
+  const norm = normalizeLocation(rawCity);
+  const compact = normalizeAdminText(rawCity);
+  if (/^(?:hcm|tphcm|tp hcm|ho chi minh|sai gon|saigon)$/.test(norm) || /\b(?:tphcm|tp hcm|ho chi minh|sai gon)\b/.test(compact)) {
+    return 'TP. Hồ Chí Minh';
+  }
+  if (compact === 'hue' || compact === 'tp hue' || compact === 'thanh pho hue' || norm === 'hue') {
+    return 'Thừa Thiên Huế';
+  }
+  if (compact === 'vung tau' || compact === 'tp vung tau' || compact === 'ba ria') {
+    return 'Bà Rịa - Vũng Tàu';
+  }
+  const exact = VIETNAM_63_PROVINCES.find(
+    (p) => normalizeLocation(p) === norm || normalizeAdminText(p) === compact,
+  );
+  if (exact) return exact;
+  const partial = VIETNAM_63_PROVINCES.find((p) => {
+    const np = normalizeLocation(p);
+    return Boolean(np && norm && (np.includes(norm) || norm.includes(np)));
+  });
+  return partial || fallback;
+};
+
+const findMatchingWardOption = <T extends { name: string; district?: string; displayName?: string }>(
+  wardList: T[],
+  rawWard?: string,
+  rawDistrict?: string,
+): T | undefined => {
+  if (!wardList.length) return undefined;
+  const parsed = parseWardAndDistrict(rawWard || '');
+  const cleanWard = parsed.ward || rawWard?.trim() || '';
+  const targetWard = stripWardPrefix(cleanWard);
+  const targetDistrict = stripDistrictPrefix(rawDistrict || parsed.district || '');
+
+  if (rawWard?.trim()) {
+    const targetDisplay = normalizeAdminText(rawWard);
+    const wardMatches = wardList.filter((w) => {
+      const candidateWard = stripWardPrefix(w.name);
+      return Boolean(targetWard && candidateWard === targetWard) || normalizeLocation(w.name) === normalizeLocation(cleanWard);
+    });
+    if (wardMatches.length > 0) {
+      if (targetDistrict) {
+        const distMatch = wardMatches.find((w) => {
+          const d = stripDistrictPrefix(w.district);
+          return d === targetDistrict || (Boolean(d) && (d.includes(targetDistrict) || targetDistrict.includes(d)));
+        });
+        if (distMatch) return distMatch;
+      }
+      return wardMatches[0];
+    }
+    const displayMatch = wardList.find((w) => normalizeAdminText(w.displayName || w.name) === targetDisplay);
+    if (displayMatch) return displayMatch;
+  }
+
+  if (targetDistrict) {
+    return wardList.find((w) => {
+      const d = stripDistrictPrefix(w.district);
+      return d === targetDistrict || (Boolean(d) && (d.includes(targetDistrict) || targetDistrict.includes(d)));
+    });
+  }
+  return undefined;
+};
+
+const resolveInitialWardValue = (
+  city: string,
+  rawWard: string | undefined,
+  rawDistrict: string | undefined,
+  hasLocationContext: boolean,
+  defaultWard: string,
+): string => {
+  if (!hasLocationContext && !rawWard?.trim() && !rawDistrict?.trim()) {
+    return defaultWard;
+  }
+  const wards = getWardsForProvinceName(city);
+  const match = findMatchingWardOption(wards, rawWard, rawDistrict);
+  if (match) return match.displayName || match.name;
+  if (rawWard?.trim()) {
+    return rawDistrict?.trim() && !rawWard.includes('(')
+      ? `${rawWard.trim()} (${rawDistrict.trim()})`
+      : rawWard.trim();
+  }
+  return '';
+};
+
 const OrderCreationForm: React.FC<{
   defaultSenderName?: string;
   defaultSenderPhone?: string;
@@ -488,16 +602,36 @@ const OrderCreationForm: React.FC<{
   onCancel: () => void;
   disabled?: boolean;
 }> = ({ defaultSenderName = '', defaultSenderPhone = '', initialData, onSubmit, onCancel, disabled = false }) => {
+  const initialSenderCity = resolveProvinceOption(initialData?.senderCity, 'TP. Hồ Chí Minh');
+  const hasSenderLocContext = Boolean(initialData?.senderCity || initialData?.senderWard || initialData?.senderDistrict);
+  const initialSenderWard = resolveInitialWardValue(
+    initialSenderCity,
+    initialData?.senderWard,
+    initialData?.senderDistrict,
+    hasSenderLocContext,
+    'Phường 10 (Quận Gò Vấp)',
+  );
+
+  const initialReceiverCity = resolveProvinceOption(initialData?.receiverCity, 'Hà Nội');
+  const hasReceiverLocContext = Boolean(initialData?.receiverCity || initialData?.receiverWard || initialData?.receiverDistrict);
+  const initialReceiverWard = resolveInitialWardValue(
+    initialReceiverCity,
+    initialData?.receiverWard,
+    initialData?.receiverDistrict,
+    hasReceiverLocContext,
+    'Phường Tràng Tiền (Quận Hoàn Kiếm)',
+  );
+
   const [senderName, setSenderName] = useState(initialData?.senderName || defaultSenderName);
   const [senderPhone, setSenderPhone] = useState(initialData?.senderPhone || defaultSenderPhone);
-  const [senderCity, setSenderCity] = useState(initialData?.senderCity || 'TP. Hồ Chí Minh');
-  const [senderWard, setSenderWard] = useState(initialData?.senderWard || 'Phường 10 (Quận Gò Vấp)');
+  const [senderCity, setSenderCity] = useState(initialSenderCity);
+  const [senderWard, setSenderWard] = useState(initialSenderWard);
   const [senderAddress, setSenderAddress] = useState(initialData?.senderAddress || '');
 
   const [receiverName, setReceiverName] = useState(initialData?.receiverName || '');
   const [receiverPhone, setReceiverPhone] = useState(initialData?.receiverPhone || '');
-  const [receiverCity, setReceiverCity] = useState(initialData?.receiverCity || 'Hà Nội');
-  const [receiverWard, setReceiverWard] = useState(initialData?.receiverWard || 'Phường Tràng Tiền (Quận Hoàn Kiếm)');
+  const [receiverCity, setReceiverCity] = useState(initialReceiverCity);
+  const [receiverWard, setReceiverWard] = useState(initialReceiverWard);
   const [receiverAddress, setReceiverAddress] = useState(initialData?.receiverAddress || '');
 
   const [itemName, setItemName] = useState(initialData?.itemName || '');
@@ -534,31 +668,56 @@ const OrderCreationForm: React.FC<{
     return getWardsForProvinceName(receiverCity);
   }, [receiverCity]);
 
-  // Tự động chuyển phường/xã khi đổi Tỉnh/Thành người gửi
+  const prevSenderCityRef = useRef(senderCity);
+  const prevReceiverCityRef = useRef(receiverCity);
+
+  // Tự động chuyển phường/xã khi đổi Tỉnh/Thành người gửi (giữ nguyên ward AI điền nếu tỉnh không đổi)
   useEffect(() => {
-    if (senderWardList.length > 0) {
-      const match = senderWardList.find((w) => normalizeLocation(w.name) === normalizeLocation(senderWard));
-      setSenderWard(match?.displayName || match?.name || senderWardList[0].displayName || senderWardList[0].name);
+    const cityChanged = prevSenderCityRef.current !== senderCity;
+    prevSenderCityRef.current = senderCity;
+    if (senderWardList.length === 0) return;
+
+    const match = findMatchingWardOption(
+      senderWardList,
+      senderWard,
+      cityChanged ? undefined : initialData?.senderDistrict,
+    );
+    if (match) {
+      const nextVal = match.displayName || match.name;
+      if (nextVal !== senderWard) setSenderWard(nextVal);
+    } else if (cityChanged) {
+      setSenderWard(senderWardList[0].displayName || senderWardList[0].name);
     }
   }, [senderCity, senderWardList]);
 
-  // Tự động chuyển phường/xã khi đổi Tỉnh/Thành người nhận
+  // Tự động chuyển phường/xã khi đổi Tỉnh/Thành người nhận (giữ nguyên ward AI điền nếu tỉnh không đổi)
   useEffect(() => {
-    if (receiverWardList.length > 0) {
-      const match = receiverWardList.find((w) => normalizeLocation(w.name) === normalizeLocation(receiverWard));
-      setReceiverWard(match?.displayName || match?.name || receiverWardList[0].displayName || receiverWardList[0].name);
+    const cityChanged = prevReceiverCityRef.current !== receiverCity;
+    prevReceiverCityRef.current = receiverCity;
+    if (receiverWardList.length === 0) return;
+
+    const match = findMatchingWardOption(
+      receiverWardList,
+      receiverWard,
+      cityChanged ? undefined : initialData?.receiverDistrict,
+    );
+    if (match) {
+      const nextVal = match.displayName || match.name;
+      if (nextVal !== receiverWard) setReceiverWard(nextVal);
+    } else if (cityChanged) {
+      setReceiverWard(receiverWardList[0].displayName || receiverWardList[0].name);
     }
   }, [receiverCity, receiverWardList]);
 
   // Phân giải bưu cục điều phối lấy hàng (Origin Hub) & bưu cục phát tuyến (Destination Hub)
   const senderParsed = parseWardAndDistrict(senderWard);
   const cleanSenderWard = senderParsed.ward || senderWard;
-  const senderDistrict = senderParsed.district || '';
+  const senderDistrict = senderParsed.district || initialData?.senderDistrict || '';
   const senderHub = resolveHubForAddress(senderCity, cleanSenderWard, senderDistrict);
 
   const receiverParsed = parseWardAndDistrict(receiverWard);
   const cleanReceiverWard = receiverParsed.ward || receiverWard;
-  const receiverDistrict = receiverParsed.district || '';
+  const receiverDistrict = receiverParsed.district || initialData?.receiverDistrict || '';
   const receiverHub = resolveHubForAddress(receiverCity, cleanReceiverWard, receiverDistrict);
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -640,7 +799,24 @@ const OrderCreationForm: React.FC<{
       </div>
 
       {/* AI Pre-fill Banner */}
-      {Boolean(initialData?.itemName || initialData?.receiverName || initialData?.receiverPhone || (initialData?.codAmount && initialData.codAmount > 0)) && (
+      {Boolean(
+        initialData?.senderName ||
+        initialData?.senderPhone ||
+        initialData?.senderCity ||
+        initialData?.senderWard ||
+        initialData?.senderAddress ||
+        initialData?.receiverName ||
+        initialData?.receiverPhone ||
+        initialData?.receiverCity ||
+        initialData?.receiverWard ||
+        initialData?.receiverDistrict ||
+        initialData?.receiverAddress ||
+        initialData?.itemName ||
+        initialData?.notes ||
+        initialData?.payer ||
+        initialData?.weightKg ||
+        (initialData?.codAmount && initialData.codAmount > 0),
+      ) && (
         <div className="flex items-center gap-2 px-3 py-2 bg-gradient-to-r from-blue-50/90 to-indigo-50/90 border border-blue-200/80 rounded-xl text-blue-900 text-[11px] font-medium">
           <Sparkles className="h-3.5 w-3.5 text-blue-600 shrink-0" />
           <span>AI đã tự động điền thông tin từ tin nhắn của bạn. Vui lòng kiểm tra lại trước khi gửi.</span>
@@ -692,6 +868,10 @@ const OrderCreationForm: React.FC<{
               onChange={(e) => setSenderWard(e.target.value)}
               className="w-full px-2 py-1.5 bg-white border border-slate-200 rounded-lg outline-none focus:border-blue-500 text-[11px] font-medium text-slate-700"
             >
+              {!senderWard && <option value="">-- Chọn Phường / Xã --</option>}
+              {senderWard && !senderWardList.some((w) => (w.displayName || w.name) === senderWard) && (
+                <option value={senderWard}>{senderWard}</option>
+              )}
               {senderWardList.map((w, idx) => (
                 <option key={idx} value={w.displayName || w.name}>
                   {w.displayName || w.name}
@@ -761,6 +941,10 @@ const OrderCreationForm: React.FC<{
               onChange={(e) => setReceiverWard(e.target.value)}
               className="w-full px-2 py-1.5 bg-white border border-slate-200 rounded-lg outline-none focus:border-blue-500 text-[11px] font-medium text-slate-700"
             >
+              {!receiverWard && <option value="">-- Chọn Phường / Xã --</option>}
+              {receiverWard && !receiverWardList.some((w) => (w.displayName || w.name) === receiverWard) && (
+                <option value={receiverWard}>{receiverWard}</option>
+              )}
               {receiverWardList.map((w, idx) => (
                 <option key={idx} value={w.displayName || w.name}>
                   {w.displayName || w.name}
@@ -1956,7 +2140,9 @@ export const FloatingAiChatWidget: React.FC = () => {
         | 'CONFIRM_ORDER'
         | 'CANCEL_ORDER'
         | 'OPEN_CLAIM_FORM'
-        | 'SUBMIT_CLAIM_TICKET';
+        | 'SUBMIT_CLAIM_TICKET'
+        | 'CONFIRM_REDELIVERY'
+        | 'CANCEL_REDELIVERY';
       orderData?: OrderFormData;
       claimData?: ClaimFormData;
     }
@@ -2035,6 +2221,7 @@ export const FloatingAiChatWidget: React.FC = () => {
         orderConfirmation: responseData.orderConfirmation,
         claimFormRequested: responseData.claimFormRequested,
         claimFormData: responseData.claimFormData,
+        redeliveryConfirmation: responseData.redeliveryConfirmation,
       };
       setMessages((prev) => [...prev, botMsg]);
       if (responseData.claimFormRequested || options?.action === 'SUBMIT_CLAIM_TICKET') {
@@ -2431,6 +2618,104 @@ export const FloatingAiChatWidget: React.FC = () => {
                         />
                       )}
 
+                      {/* Redelivery Confirmation Card (Human-in-the-Loop) */}
+                      {msg.redeliveryConfirmation && (
+                        <div className="mt-3 p-3 bg-blue-50/70 border border-blue-200/90 rounded-2xl space-y-2 text-xs shadow-xs">
+                          <div className="font-semibold text-blue-900 flex items-center justify-between pb-1.5 border-b border-blue-200/60">
+                            <span className="flex items-center gap-1.5">
+                              <Clock className="h-4 w-4 text-blue-600" />
+                              Xác nhận lịch hẹn giao lại
+                            </span>
+                            <span
+                              className={`text-[10px] px-2 py-0.5 rounded-full font-medium ${
+                                msg.redeliveryConfirmationResolved === 'CONFIRMED'
+                                  ? 'bg-emerald-100 text-emerald-800'
+                                  : msg.redeliveryConfirmationResolved === 'CANCELLED'
+                                  ? 'bg-slate-200 text-slate-600'
+                                  : 'bg-amber-100 text-amber-800'
+                              }`}
+                            >
+                              {msg.redeliveryConfirmationResolved === 'CONFIRMED'
+                                ? 'Đã xác nhận'
+                                : msg.redeliveryConfirmationResolved === 'CANCELLED'
+                                ? 'Đã hủy'
+                                : 'Chờ xác nhận'}
+                            </span>
+                          </div>
+                          <div className="text-slate-600 space-y-1">
+                            <div>
+                              Mã vận đơn: <span className="font-semibold text-slate-900">{msg.redeliveryConfirmation.trackingCode}</span>
+                            </div>
+                            <div>
+                              Thời gian hẹn mới: <span className="font-semibold text-blue-800">{msg.redeliveryConfirmation.preferredTime}</span>
+                            </div>
+                            {msg.redeliveryConfirmation.itemName && (
+                              <div>
+                                Hàng hóa: <span className="font-medium text-slate-800">{msg.redeliveryConfirmation.itemName}</span>
+                              </div>
+                            )}
+                            {msg.redeliveryConfirmation.receiverName && (
+                              <div>
+                                Người nhận:{' '}
+                                <span className="font-medium text-slate-800">
+                                  {msg.redeliveryConfirmation.receiverName}
+                                  {msg.redeliveryConfirmation.receiverPhone ? ` (${msg.redeliveryConfirmation.receiverPhone})` : ''}
+                                </span>
+                              </div>
+                            )}
+                            {msg.redeliveryConfirmation.receiverAddress && (
+                              <div>
+                                Địa chỉ giao: <span className="font-medium text-slate-800">{msg.redeliveryConfirmation.receiverAddress}</span>
+                              </div>
+                            )}
+                            <div className="pt-1 border-t border-blue-100 font-semibold text-emerald-700">
+                              Phí phát lại: {msg.redeliveryConfirmation.feePolicy}
+                            </div>
+                          </div>
+                          {!msg.redeliveryConfirmationResolved && (
+                            <div className="pt-2 flex gap-2">
+                              <button
+                                type="button"
+                                disabled={isLoading}
+                                onClick={() => {
+                                  const conf = msg.redeliveryConfirmation!;
+                                  setMessages((prev) =>
+                                    prev.map((item) =>
+                                      item.id === msg.id ? { ...item, redeliveryConfirmationResolved: 'CONFIRMED' } : item,
+                                    ),
+                                  );
+                                  handleSendMessage(
+                                    `Xác nhận hẹn giao lại đơn ${conf.trackingCode} vào ${conf.preferredTime}`,
+                                    { action: 'CONFIRM_REDELIVERY' },
+                                  );
+                                }}
+                                className="flex-1 py-1.5 px-3 bg-blue-600 hover:bg-blue-700 active:scale-95 disabled:opacity-50 text-white rounded-lg font-semibold text-center shadow-xs transition cursor-pointer"
+                              >
+                                Xác nhận hẹn giao lại
+                              </button>
+                              <button
+                                type="button"
+                                disabled={isLoading}
+                                onClick={() => {
+                                  const conf = msg.redeliveryConfirmation!;
+                                  setMessages((prev) =>
+                                    prev.map((item) =>
+                                      item.id === msg.id ? { ...item, redeliveryConfirmationResolved: 'CANCELLED' } : item,
+                                    ),
+                                  );
+                                  handleSendMessage(`Hủy yêu cầu hẹn giao lại đơn ${conf.trackingCode}`, {
+                                    action: 'CANCEL_REDELIVERY',
+                                  });
+                                }}
+                                className="py-1.5 px-3 border border-slate-300 hover:bg-slate-100 active:scale-95 disabled:opacity-50 text-slate-700 rounded-lg font-medium text-center transition cursor-pointer"
+                              >
+                                Hủy
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      )}
+
                       {/* Interactive Shipment Cards */}
                       {msg.shipmentCards && msg.shipmentCards.length > 0 && (
                         <InteractiveShipmentCards
@@ -2459,8 +2744,12 @@ export const FloatingAiChatWidget: React.FC = () => {
                                   handleSendMessage('Tạo đơn ngay', { action: 'OPEN_ORDER_FORM' });
                                 } else if (chip.label === 'Hủy tạo đơn' || chip.query === 'Hủy tạo đơn') {
                                   handleSendMessage('Hủy tạo đơn', { action: 'CANCEL_ORDER' });
-                                } else if (chip.label === 'Tạo phiếu khiếu nại' || chip.query === 'Mở form khiếu nại') {
-                                  handleSendMessage('Mở biểu mẫu khiếu nại', { action: 'OPEN_CLAIM_FORM' });
+                                } else if (chip.label === 'Xác nhận hẹn giao lại') {
+                                  handleSendMessage(chip.query, { action: 'CONFIRM_REDELIVERY' });
+                                } else if (chip.label === 'Hủy hẹn giao lại') {
+                                  handleSendMessage(chip.query, { action: 'CANCEL_REDELIVERY' });
+                                } else if (chip.label === 'Tạo phiếu khiếu nại' || chip.query === 'Mở form khiếu nại' || chip.query.startsWith('Mở form khiếu nại')) {
+                                  handleSendMessage(chip.query || 'Mở biểu mẫu khiếu nại', { action: 'OPEN_CLAIM_FORM' });
                                 } else if (chip.label === 'Khiếu nại của tôi' || chip.query === 'Kiểm tra phiếu khiếu nại của tôi') {
                                   setActiveTab('tickets');
                                   loadCustomerTickets();
@@ -2469,7 +2758,7 @@ export const FloatingAiChatWidget: React.FC = () => {
                                 }
                               }}
                               className={`px-3 py-1 text-xs font-semibold transition rounded-full cursor-pointer shadow-xs active:scale-95 whitespace-nowrap ${
-                                chip.label === 'Xác nhận tạo đơn'
+                                chip.label === 'Xác nhận tạo đơn' || chip.label === 'Xác nhận hẹn giao lại'
                                   ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
                                   : chip.label === 'Tạo đơn ngay'
                                   ? 'bg-blue-600 hover:bg-blue-700 text-white'

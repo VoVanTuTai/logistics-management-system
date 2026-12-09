@@ -25,7 +25,7 @@ import {
 } from '../utils/vietnamProvincesData';
 import { normalizeLocation } from '../utils/hubMatching';
 import { customerApiClient } from '../services/api/client';
-import { authStore } from '../store/authStore';
+import { authStore, useAuthSession } from '../store/authStore';
 import { appEnv } from '../utils/env';
 import { ClaimTicketForm, type ClaimTicketData, type ClaimFormDefaults } from './ClaimTicketForm';
 import { CustomerComplaintsModal } from './CustomerComplaintsModal';
@@ -49,6 +49,18 @@ export interface ActionChip {
   icon?: string;
 }
 
+export interface RedeliveryConfirmationMobile {
+  trackingCode: string;
+  preferredTime: string;
+  itemName?: string;
+  receiverName?: string;
+  receiverPhone?: string;
+  receiverAddress?: string;
+  destinationHubName?: string;
+  currentStatusText?: string;
+  feePolicy: string;
+}
+
 interface ChatMessage {
   id: string;
   sender: 'user' | 'bot';
@@ -63,6 +75,8 @@ interface ChatMessage {
   orderConfirmation?: any;
   claimFormRequested?: boolean;
   claimFormData?: ClaimFormDefaults;
+  redeliveryConfirmation?: RedeliveryConfirmationMobile;
+  redeliveryConfirmationResolved?: 'CONFIRMED' | 'CANCELLED';
 }
 
 const QUICK_SUGGESTIONS = [
@@ -90,6 +104,11 @@ const QUICK_SUGGESTIONS = [
     icon: 'calculator-outline' as const,
     label: 'Dự toán cước IATA',
     query: 'Dự toán cước bưu kiện tiêu chuẩn 2kg từ TP.HCM đi Hà Nội',
+  },
+  {
+    icon: 'warning-outline' as const,
+    label: 'Khiếu nại đơn hàng',
+    query: 'Mở form khiếu nại',
   },
   {
     icon: 'shield-checkmark-outline' as const,
@@ -348,6 +367,108 @@ export interface OrderFormDataMobile {
   notes?: string;
 }
 
+const normalizeAdminTextMobile = (value?: string | null): string =>
+  (value || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd')
+    .replace(/Đ/g, 'd')
+    .toLowerCase()
+    .replace(/[^\w\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+const stripWardPrefixMobile = (value?: string | null): string =>
+  normalizeAdminTextMobile(value).replace(/^(?:phuong|xa|thi tran|p|x|tt)\s+/i, '').trim();
+
+const stripDistrictPrefixMobile = (value?: string | null): string =>
+  normalizeAdminTextMobile(value).replace(/^(?:thanh pho|tp|quan|q|huyen|h|thi xa|tx)\s+/i, '').trim();
+
+const resolveProvinceOptionMobile = (rawCity?: string, fallback = 'TP. Hồ Chí Minh'): string => {
+  if (!rawCity?.trim()) return fallback;
+  const norm = normalizeLocation(rawCity);
+  const compact = normalizeAdminTextMobile(rawCity);
+  if (/^(?:hcm|tphcm|tp hcm|ho chi minh|sai gon|saigon)$/.test(norm) || /\b(?:tphcm|tp hcm|ho chi minh|sai gon)\b/.test(compact)) {
+    return 'TP. Hồ Chí Minh';
+  }
+  if (compact === 'hue' || compact === 'tp hue' || compact === 'thanh pho hue' || norm === 'hue') {
+    return 'Thừa Thiên Huế';
+  }
+  if (compact === 'vung tau' || compact === 'tp vung tau' || compact === 'ba ria') {
+    return 'Bà Rịa - Vũng Tàu';
+  }
+  const exact = ALL_VIETNAMESE_PROVINCES.find(
+    (p) => normalizeLocation(p) === norm || normalizeAdminTextMobile(p) === compact,
+  );
+  if (exact) return exact;
+  const partial = ALL_VIETNAMESE_PROVINCES.find((p) => {
+    const np = normalizeLocation(p);
+    return Boolean(np && norm && (np.includes(norm) || norm.includes(np)));
+  });
+  return partial || fallback;
+};
+
+const findMatchingWardOptionMobile = (
+  wards: ResolvedWard[],
+  rawWard?: string,
+  rawDistrict?: string,
+): ResolvedWard | undefined => {
+  if (!wards.length) return undefined;
+  const parsed = parseWardAndDistrict(rawWard || '');
+  const cleanWard = parsed.wardName || rawWard?.trim() || '';
+  const targetWard = stripWardPrefixMobile(cleanWard);
+  const targetDistrict = stripDistrictPrefixMobile(rawDistrict || parsed.district || '');
+
+  if (rawWard?.trim()) {
+    const targetDisplay = normalizeAdminTextMobile(rawWard);
+    const wardMatches = wards.filter((w) => {
+      const candidateWard = stripWardPrefixMobile(w.wardName || parseWardAndDistrict(w.name).wardName);
+      return Boolean(targetWard && candidateWard === targetWard) || normalizeLocation(w.wardName || w.name) === normalizeLocation(cleanWard);
+    });
+    if (wardMatches.length > 0) {
+      if (targetDistrict) {
+        const distMatch = wardMatches.find((w) => {
+          const d = stripDistrictPrefixMobile(w.district);
+          return d === targetDistrict || (Boolean(d) && (d.includes(targetDistrict) || targetDistrict.includes(d)));
+        });
+        if (distMatch) return distMatch;
+      }
+      return wardMatches[0];
+    }
+    const displayMatch = wards.find((w) => normalizeAdminTextMobile(w.name) === targetDisplay);
+    if (displayMatch) return displayMatch;
+  }
+
+  if (targetDistrict) {
+    return wards.find((w) => {
+      const d = stripDistrictPrefixMobile(w.district);
+      return d === targetDistrict || (Boolean(d) && (d.includes(targetDistrict) || targetDistrict.includes(d)));
+    });
+  }
+  return undefined;
+};
+
+const resolveInitialWardValueMobile = (
+  city: string,
+  rawWard: string | undefined,
+  rawDistrict: string | undefined,
+  hasLocationContext: boolean,
+  defaultWard: string,
+): string => {
+  if (!hasLocationContext && !rawWard?.trim() && !rawDistrict?.trim()) {
+    return defaultWard;
+  }
+  const wards = getWardsForProvinceName(city);
+  const match = findMatchingWardOptionMobile(wards, rawWard, rawDistrict);
+  if (match) return match.name;
+  if (rawWard?.trim()) {
+    return rawDistrict?.trim() && !rawWard.includes('(')
+      ? `${rawWard.trim()} (${rawDistrict.trim()})`
+      : rawWard.trim();
+  }
+  return '';
+};
+
 const OrderCreationFormMobile: React.FC<{
   defaultSenderName?: string;
   defaultSenderPhone?: string;
@@ -356,16 +477,36 @@ const OrderCreationFormMobile: React.FC<{
   onCancel: () => void;
   disabled?: boolean;
 }> = ({ defaultSenderName = '', defaultSenderPhone = '', initialData, onSubmit, onCancel, disabled = false }) => {
+  const initialSenderCity = resolveProvinceOptionMobile(initialData?.senderCity, 'TP. Hồ Chí Minh');
+  const hasSenderLocContext = Boolean(initialData?.senderCity || initialData?.senderWard || initialData?.senderDistrict);
+  const initialSenderWard = resolveInitialWardValueMobile(
+    initialSenderCity,
+    initialData?.senderWard,
+    initialData?.senderDistrict,
+    hasSenderLocContext,
+    'Phường An Nhơn (Quận Gò Vấp)',
+  );
+
+  const initialReceiverCity = resolveProvinceOptionMobile(initialData?.receiverCity, 'Hà Nội');
+  const hasReceiverLocContext = Boolean(initialData?.receiverCity || initialData?.receiverWard || initialData?.receiverDistrict);
+  const initialReceiverWard = resolveInitialWardValueMobile(
+    initialReceiverCity,
+    initialData?.receiverWard,
+    initialData?.receiverDistrict,
+    hasReceiverLocContext,
+    'Phường Tràng Tiền (Quận Hoàn Kiếm)',
+  );
+
   const [senderName, setSenderName] = useState(initialData?.senderName || defaultSenderName);
   const [senderPhone, setSenderPhone] = useState(initialData?.senderPhone || defaultSenderPhone);
-  const [senderCity, setSenderCity] = useState(initialData?.senderCity || 'TP. Hồ Chí Minh');
-  const [senderWard, setSenderWard] = useState(initialData?.senderWard || 'Phường An Nhơn (Quận Gò Vấp)');
+  const [senderCity, setSenderCity] = useState(initialSenderCity);
+  const [senderWard, setSenderWard] = useState(initialSenderWard);
   const [senderAddress, setSenderAddress] = useState(initialData?.senderAddress || '');
 
   const [receiverName, setReceiverName] = useState(initialData?.receiverName || '');
   const [receiverPhone, setReceiverPhone] = useState(initialData?.receiverPhone || '');
-  const [receiverCity, setReceiverCity] = useState(initialData?.receiverCity || 'Hà Nội');
-  const [receiverWard, setReceiverWard] = useState(initialData?.receiverWard || 'Phường Tràng Tiền (Quận Hoàn Kiếm)');
+  const [receiverCity, setReceiverCity] = useState(initialReceiverCity);
+  const [receiverWard, setReceiverWard] = useState(initialReceiverWard);
   const [receiverAddress, setReceiverAddress] = useState(initialData?.receiverAddress || '');
 
   const [itemName, setItemName] = useState(initialData?.itemName || '');
@@ -450,7 +591,7 @@ const OrderCreationFormMobile: React.FC<{
       senderAddress: senderAddress.trim(),
       senderCity,
       senderWard,
-      senderDistrict: senderParsed.district,
+      senderDistrict: senderParsed.district || initialData?.senderDistrict || '',
       senderHubCode: senderHub.hubCode,
       senderHubName: senderHub.hubName,
       receiverName: receiverName.trim(),
@@ -458,7 +599,7 @@ const OrderCreationFormMobile: React.FC<{
       receiverAddress: receiverAddress.trim(),
       receiverCity,
       receiverWard,
-      receiverDistrict: receiverParsed.district,
+      receiverDistrict: receiverParsed.district || initialData?.receiverDistrict || '',
       receiverHubCode: receiverHub.hubCode,
       receiverHubName: receiverHub.hubName,
       itemName: itemName.trim(),
@@ -654,7 +795,13 @@ const OrderCreationFormMobile: React.FC<{
 
         <ScrollView style={formStyles.pickerList} keyboardShouldPersistTaps="handled">
           {filteredWards.map((w) => {
-            const isSelected = normalizeLocation(currentSelected) === normalizeLocation(w.wardName || w.name);
+            const parsedCur = parseWardAndDistrict(currentSelected);
+            const curDistrict = stripDistrictPrefixMobile(parsedCur.district);
+            const wDistrict = stripDistrictPrefixMobile(w.district);
+            const sameWard =
+              stripWardPrefixMobile(parsedCur.wardName || currentSelected) === stripWardPrefixMobile(w.wardName || w.name) ||
+              normalizeLocation(currentSelected) === normalizeLocation(w.wardName || w.name);
+            const isSelected = Boolean(sameWard && (!curDistrict || !wDistrict || curDistrict === wDistrict));
             return (
               <TouchableOpacity
                 key={w.name}
@@ -702,7 +849,24 @@ const OrderCreationFormMobile: React.FC<{
       </View>
 
       {/* AI Pre-fill Banner */}
-      {Boolean(initialData?.itemName || initialData?.receiverName || initialData?.receiverPhone || (initialData?.codAmount && initialData.codAmount > 0)) && (
+      {Boolean(
+        initialData?.senderName ||
+        initialData?.senderPhone ||
+        initialData?.senderCity ||
+        initialData?.senderWard ||
+        initialData?.senderAddress ||
+        initialData?.receiverName ||
+        initialData?.receiverPhone ||
+        initialData?.receiverCity ||
+        initialData?.receiverWard ||
+        initialData?.receiverDistrict ||
+        initialData?.receiverAddress ||
+        initialData?.itemName ||
+        initialData?.notes ||
+        initialData?.payer ||
+        initialData?.weightKg ||
+        (initialData?.codAmount && initialData.codAmount > 0),
+      ) && (
         <View style={{ flexDirection: 'row', alignItems: 'center', backgroundColor: '#EFF6FF', borderWidth: 1, borderColor: '#BFDBFE', paddingHorizontal: 10, paddingVertical: 8, borderRadius: 8, marginTop: 4, marginBottom: 8, gap: 6 }}>
           <Ionicons name="sparkles" size={14} color="#2563EB" />
           <Text style={{ fontSize: 11, color: '#1E40AF', flex: 1, fontWeight: '500' }}>
@@ -1537,7 +1701,8 @@ const formStyles = StyleSheet.create({
 });
 
 export function FloatingAiChatModal({ visible, onClose }: FloatingAiChatModalProps): React.JSX.Element {
-  const currentUser = authStore.getUser();
+  const authSession = useAuthSession();
+  const currentUser = authSession?.user || authStore.getUser();
   const currentUserId = currentUser?.id || currentUser?.phone || null;
 
   const [inputMessage, setInputMessage] = useState('');
@@ -1554,8 +1719,13 @@ export function FloatingAiChatModal({ visible, onClose }: FloatingAiChatModalPro
     },
   ]);
 
-  // Reset và phân lập đoạn chat khi đổi tài khoản
+  const scrollViewRef = useRef<any>(null);
+  const [conversationId, setConversationId] = useState<string | null>(null);
+  const [keyboardHeight, setKeyboardHeight] = useState(0);
+
+  // Reset và phân lập đoạn chat + conversationId khi đổi tài khoản hoặc mới đăng nhập
   useEffect(() => {
+    setConversationId(null);
     setMessages([
       {
         id: 'welcome_' + (currentUserId || 'guest'),
@@ -1580,11 +1750,7 @@ export function FloatingAiChatModal({ visible, onClose }: FloatingAiChatModalPro
       if (active) setComplaintCount(0);
     });
     return () => { active = false; };
-  }, [visible, currentUserId]);
-
-  const scrollViewRef = useRef<any>(null);
-  const [conversationId, setConversationId] = useState<string | null>(null);
-  const [keyboardHeight, setKeyboardHeight] = useState(0);
+  }, [visible, currentUserId, complaintsVisible]);
 
   useEffect(() => {
     const showEvent = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
@@ -1653,8 +1819,9 @@ export function FloatingAiChatModal({ visible, onClose }: FloatingAiChatModalPro
     scrollToBottom();
 
     try {
-      // 1. Thử gọi trực tiếp Gateway BFF qua customerApiClient, nếu lỗi tự động gọi thẳng Chatbot Service (:3013)
-      const currentUser = authStore.getUser();
+      const activeSession = authStore.getSession();
+      const currentUser = activeSession?.user || authSession?.user || null;
+      const accessToken = activeSession?.accessToken || authSession?.accessToken || null;
       const lastShipmentCode = getLastTrackedShipmentCode();
       const recentHistory = messages
         .filter((m) => (m.sender === 'user' || m.sender === 'bot') && typeof m.text === 'string' && m.text.trim().length > 0)
@@ -1672,41 +1839,62 @@ export function FloatingAiChatModal({ visible, onClose }: FloatingAiChatModalPro
         orderData: options?.orderData,
         claimData: options?.claimData,
         userId: currentUser?.id || currentUser?.phone || undefined,
-        userPhone: currentUser?.phone || undefined,
+        userPhone: currentUser?.phone || currentUser?.username || undefined,
         userName: currentUser?.displayName || currentUser?.username || undefined,
         senderRole: currentUser ? 'CUSTOMER' : 'GUEST',
       };
 
       let answerData: any = null;
       try {
-        answerData = await customerApiClient.request<any>('/api/v1/ai-assistant/message', {
-          method: 'POST',
-          body: requestPayload,
-        });
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 35000);
+        try {
+          answerData = await customerApiClient.request<any>('/api/v1/ai-assistant/message', {
+            method: 'POST',
+            accessToken,
+            body: requestPayload,
+            signal: controller.signal,
+          });
+        } finally {
+          clearTimeout(timer);
+        }
       } catch (error) {
         if (options?.action === 'SUBMIT_CLAIM_TICKET') throw error;
         // Fallback gọi thẳng sang Chatbot Service hoặc Gateway candidates
         const devHost = Constants.expoConfig?.hostUri?.split(':')[0] || 'localhost';
-        const candidateUrls = [
-          `${appEnv.gatewayBaseUrl}/api/v1/ai-assistant/message`,
-          `http://${devHost}:3000/api/v1/ai-assistant/message`,
-          `http://${devHost}:3013/api/v1/chat/message`,
-          `http://localhost:3000/api/v1/ai-assistant/message`,
-          `http://localhost:3013/api/v1/chat/message`,
-          `http://10.0.2.2:3000/api/v1/ai-assistant/message`,
-          `http://10.0.2.2:3013/api/v1/chat/message`,
-        ];
+        const candidateUrls = Array.from(
+          new Set([
+            `${appEnv.gatewayBaseUrl}/api/v1/ai-assistant/message`,
+            ...appEnv.gatewayFallbackBaseUrls.map((base) => `${base}/api/v1/ai-assistant/message`),
+            `http://${devHost}:3000/api/v1/ai-assistant/message`,
+            `http://${devHost}:3013/api/v1/chat/message`,
+            `http://localhost:3000/api/v1/ai-assistant/message`,
+            `http://localhost:3013/api/v1/chat/message`,
+            `http://10.0.2.2:3000/api/v1/ai-assistant/message`,
+            `http://10.0.2.2:3013/api/v1/chat/message`,
+          ]),
+        );
 
         for (const url of candidateUrls) {
           try {
-            const fallbackResp = await fetch(url, {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify(requestPayload),
-            });
-            if (fallbackResp.ok) {
-              answerData = await fallbackResp.json();
-              if (answerData && answerData.answer) break;
+            const fallbackController = new AbortController();
+            const fallbackTimer = setTimeout(() => fallbackController.abort(), 20000);
+            try {
+              const fallbackResp = await fetch(url, {
+                method: 'POST',
+                headers: {
+                  'Content-Type': 'application/json',
+                  ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
+                },
+                body: JSON.stringify(requestPayload),
+                signal: fallbackController.signal,
+              });
+              if (fallbackResp.ok) {
+                answerData = await fallbackResp.json();
+                if (answerData && answerData.answer) break;
+              }
+            } finally {
+              clearTimeout(fallbackTimer);
             }
           } catch {
             // Thử candidate tiếp theo
@@ -1732,9 +1920,16 @@ export function FloatingAiChatModal({ visible, onClose }: FloatingAiChatModalPro
           orderConfirmation: answerData.orderConfirmation,
           claimFormRequested: answerData.claimFormRequested,
           claimFormData: answerData.claimFormData,
+          redeliveryConfirmation: answerData.redeliveryConfirmation,
         };
         setMessages((prev) => [...prev, botMsg]);
-        return options?.action !== 'SUBMIT_CLAIM_TICKET' || Boolean(answerData.toolsUsed?.some((tool: string) => tool.startsWith('createClaimTicket(POST')));
+        const claimSaved =
+          options?.action === 'SUBMIT_CLAIM_TICKET' &&
+          Boolean(answerData.toolsUsed?.some((tool: string) => tool.startsWith('createClaimTicket(POST')));
+        if (claimSaved && currentUser) {
+          void cskhApi.getTickets().then((tickets) => setComplaintCount(tickets.length)).catch(() => {});
+        }
+        return options?.action !== 'SUBMIT_CLAIM_TICKET' || claimSaved;
       } else {
         throw new Error('No answer received from server');
       }
@@ -1815,7 +2010,7 @@ export function FloatingAiChatModal({ visible, onClose }: FloatingAiChatModalPro
   return (
     <>
     <Modal
-      visible={visible}
+      visible={visible && !complaintsVisible}
       animationType="slide"
       transparent={true}
       statusBarTranslucent={true}
@@ -1996,12 +2191,112 @@ export function FloatingAiChatModal({ visible, onClose }: FloatingAiChatModalPro
 
                     {msg.claimFormRequested && (
                       <ClaimTicketForm
-                        defaults={msg.claimFormData} disabled={isLoading}
+                        defaults={{
+                          ...msg.claimFormData,
+                          customerName: msg.claimFormData?.customerName || currentUser?.displayName || currentUser?.username || '',
+                          customerPhone: msg.claimFormData?.customerPhone || currentUser?.phone || '',
+                        }}
+                        disabled={isLoading}
                         onSubmit={(claimData) => handleSendMessage(`Gửi phiếu khiếu nại vận đơn ${claimData.shipmentCode}`, {
                           action: 'SUBMIT_CLAIM_TICKET', claimData,
                         })}
                         onCancel={() => setMessages((prev) => prev.map((item) => item.id === msg.id ? { ...item, claimFormRequested: false } : item))}
                       />
+                    )}
+
+                    {/* Redelivery Confirmation Card (Human-in-the-Loop) */}
+                    {msg.redeliveryConfirmation && (
+                      <View style={formStyles.confirmationCard}>
+                        <View style={formStyles.confHeader}>
+                          <Text style={formStyles.confTitle}>Xác nhận lịch hẹn giao lại</Text>
+                          <View
+                            style={[
+                              formStyles.confBadge,
+                              msg.redeliveryConfirmationResolved === 'CONFIRMED' && { backgroundColor: '#DCFCE7' },
+                              msg.redeliveryConfirmationResolved === 'CANCELLED' && { backgroundColor: '#F1F5F9' },
+                            ]}
+                          >
+                            <Text
+                              style={[
+                                formStyles.confBadgeText,
+                                msg.redeliveryConfirmationResolved === 'CONFIRMED' && { color: '#15803D' },
+                                msg.redeliveryConfirmationResolved === 'CANCELLED' && { color: '#64748B' },
+                              ]}
+                            >
+                              {msg.redeliveryConfirmationResolved === 'CONFIRMED'
+                                ? 'Đã xác nhận'
+                                : msg.redeliveryConfirmationResolved === 'CANCELLED'
+                                ? 'Đã hủy'
+                                : 'Chờ xác nhận'}
+                            </Text>
+                          </View>
+                        </View>
+                        <View style={formStyles.confBody}>
+                          <Text style={formStyles.confLine}>
+                            Mã vận đơn: <Text style={formStyles.confBold}>{msg.redeliveryConfirmation.trackingCode}</Text>
+                          </Text>
+                          <Text style={formStyles.confLine}>
+                            Thời gian hẹn mới: <Text style={formStyles.confBold}>{msg.redeliveryConfirmation.preferredTime}</Text>
+                          </Text>
+                          {msg.redeliveryConfirmation.itemName ? (
+                            <Text style={formStyles.confLine}>
+                              Hàng hóa: <Text style={formStyles.confBold}>{msg.redeliveryConfirmation.itemName}</Text>
+                            </Text>
+                          ) : null}
+                          {msg.redeliveryConfirmation.receiverName ? (
+                            <Text style={formStyles.confLine}>
+                              Người nhận: <Text style={formStyles.confBold}>{msg.redeliveryConfirmation.receiverName}{msg.redeliveryConfirmation.receiverPhone ? ` (${msg.redeliveryConfirmation.receiverPhone})` : ''}</Text>
+                            </Text>
+                          ) : null}
+                          {msg.redeliveryConfirmation.receiverAddress ? (
+                            <Text style={formStyles.confLine}>
+                              Địa chỉ giao: <Text style={formStyles.confBold}>{msg.redeliveryConfirmation.receiverAddress}</Text>
+                            </Text>
+                          ) : null}
+                          <View style={formStyles.confFeeRow}>
+                            <Text style={formStyles.confFee}>Phí phát lại: {msg.redeliveryConfirmation.feePolicy}</Text>
+                          </View>
+                        </View>
+                        {!msg.redeliveryConfirmationResolved && (
+                          <View style={formStyles.confBtnRow}>
+                            <TouchableOpacity
+                              style={[formStyles.confConfirmBtn, isLoading && { opacity: 0.6 }]}
+                              disabled={isLoading}
+                              onPress={() => {
+                                const conf = msg.redeliveryConfirmation!;
+                                setMessages((prev) =>
+                                  prev.map((item) =>
+                                    item.id === msg.id ? { ...item, redeliveryConfirmationResolved: 'CONFIRMED' } : item,
+                                  ),
+                                );
+                                handleSendMessage(
+                                  `Xác nhận hẹn giao lại đơn ${conf.trackingCode} vào ${conf.preferredTime}`,
+                                  { action: 'CONFIRM_REDELIVERY' },
+                                );
+                              }}
+                            >
+                              <Text style={formStyles.confConfirmText}>Xác nhận hẹn giao lại</Text>
+                            </TouchableOpacity>
+                            <TouchableOpacity
+                              style={[formStyles.confCancelBtn, isLoading && { opacity: 0.6 }]}
+                              disabled={isLoading}
+                              onPress={() => {
+                                const conf = msg.redeliveryConfirmation!;
+                                setMessages((prev) =>
+                                  prev.map((item) =>
+                                    item.id === msg.id ? { ...item, redeliveryConfirmationResolved: 'CANCELLED' } : item,
+                                  ),
+                                );
+                                handleSendMessage(`Hủy yêu cầu hẹn giao lại đơn ${conf.trackingCode}`, {
+                                  action: 'CANCEL_REDELIVERY',
+                                });
+                              }}
+                            >
+                              <Text style={formStyles.confCancelText}>Hủy</Text>
+                            </TouchableOpacity>
+                          </View>
+                        )}
+                      </View>
                     )}
 
                     {/* Order Confirmation Card */}
@@ -2111,10 +2406,15 @@ export function FloatingAiChatModal({ visible, onClose }: FloatingAiChatModalPro
                                 handleSendMessage('Tạo đơn ngay', { action: 'OPEN_ORDER_FORM' });
                               } else if (chip.label === 'Hủy tạo đơn' || chip.query === 'Hủy tạo đơn') {
                                 handleSendMessage('Hủy tạo đơn', { action: 'CANCEL_ORDER' });
-                              } else if (chip.label === 'Tạo phiếu khiếu nại' || chip.query === 'Mở form khiếu nại') {
-                                handleSendMessage('Mở biểu mẫu khiếu nại', { action: 'OPEN_CLAIM_FORM' });
+                              } else if (chip.label === 'Xác nhận hẹn giao lại') {
+                                handleSendMessage(chip.query, { action: 'CONFIRM_REDELIVERY' });
+                              } else if (chip.label === 'Hủy hẹn giao lại') {
+                                handleSendMessage(chip.query, { action: 'CANCEL_REDELIVERY' });
+                              } else if (chip.label === 'Tạo phiếu khiếu nại' || chip.query === 'Mở form khiếu nại' || chip.query.startsWith('Mở form khiếu nại')) {
+                                handleSendMessage(chip.query || 'Mở biểu mẫu khiếu nại', { action: 'OPEN_CLAIM_FORM' });
                               } else if (chip.label === 'Khiếu nại của tôi' || chip.query === 'Kiểm tra phiếu khiếu nại của tôi') {
-                                handleSendMessage('Kiểm tra danh sách phiếu khiếu nại của tôi');
+                                setHeaderTab('tickets');
+                                setComplaintsVisible(true);
                               } else {
                                 handleSendMessage(chip.query);
                               }
