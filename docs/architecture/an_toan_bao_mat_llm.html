@@ -1,0 +1,434 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kiến trúc An toàn Thông tin & Bảo mật Dữ liệu khi tích hợp External LLM</title>
+<style>
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body {
+  width: 1760px;
+  height: 760px;
+  background: #ffffff;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  color: #1e293b;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 10px 15px 15px 15px;
+  overflow: hidden;
+}
+
+/* Header summary banner */
+.top-banner {
+  background: linear-gradient(90deg, #0f172a 0%, #1e3a8a 50%, #0f172a 100%);
+  color: #ffffff;
+  border-radius: 12px;
+  padding: 12px 24px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  box-shadow: 0 4px 12px rgba(15, 23, 42, 0.15);
+}
+.banner-title {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 19px;
+  font-weight: 700;
+  letter-spacing: 0.3px;
+}
+.banner-badge {
+  background: rgba(255, 255, 255, 0.15);
+  border: 1px solid rgba(255, 255, 255, 0.3);
+  padding: 4px 12px;
+  border-radius: 20px;
+  font-size: 13px;
+  font-weight: 600;
+  color: #93c5fd;
+}
+.banner-flow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 14px;
+  font-weight: 500;
+  color: #e2e8f0;
+}
+.flow-pill {
+  background: rgba(255, 255, 255, 0.1);
+  padding: 4px 10px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.15);
+}
+.flow-arrow { color: #60a5fa; font-weight: 700; }
+
+/* 4 Columns Grid */
+.cards-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 16px;
+  flex: 1;
+  margin-top: 14px;
+  margin-bottom: 12px;
+}
+
+.card {
+  border-radius: 14px;
+  border-width: 1.5px;
+  border-style: solid;
+  display: flex;
+  flex-direction: column;
+  padding: 18px 16px;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.04);
+  position: relative;
+  background: #ffffff;
+}
+
+/* Column Specific Themes */
+.card-1 {
+  border-color: #fca5a5;
+  background: linear-gradient(180deg, #fff5f5 0%, #ffffff 18%);
+}
+.card-2 {
+  border-color: #86efac;
+  background: linear-gradient(180deg, #f0fdf4 0%, #ffffff 18%);
+}
+.card-3 {
+  border-color: #fde68a;
+  background: linear-gradient(180deg, #fffbeb 0%, #ffffff 18%);
+}
+.card-4 {
+  border-color: #93c5fd;
+  background: linear-gradient(180deg, #eff6ff 0%, #ffffff 18%);
+}
+
+/* Card Header */
+.card-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 12px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid rgba(0, 0, 0, 0.06);
+}
+.badge-circle {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  color: #ffffff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 16px;
+  font-weight: 800;
+  box-shadow: 0 2px 6px rgba(0,0,0,0.15);
+}
+.c1-badge { background: #dc2626; }
+.c2-badge { background: #16a34a; }
+.c3-badge { background: #d97706; }
+.c4-badge { background: #2563eb; }
+
+.card-tag {
+  font-size: 11px;
+  font-weight: 700;
+  padding: 3px 8px;
+  border-radius: 6px;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+}
+.c1-tag { background: #fee2e2; color: #991b1b; }
+.c2-tag { background: #dcfce7; color: #166534; }
+.c3-tag { background: #fef3c7; color: #92400e; }
+.c4-tag { background: #dbeafe; color: #1e40af; }
+
+.card-title {
+  font-size: 17px;
+  font-weight: 800;
+  line-height: 1.35;
+  margin-bottom: 6px;
+}
+.c1-title { color: #991b1b; }
+.c2-title { color: #166534; }
+.c3-title { color: #92400e; }
+.c4-title { color: #1e40af; }
+
+.card-subtitle {
+  font-size: 12.5px;
+  color: #64748b;
+  font-weight: 500;
+  margin-bottom: 14px;
+  line-height: 1.35;
+}
+
+/* Feature Items */
+.feature-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  flex: 1;
+}
+.feature-item {
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  padding: 10px 11px;
+}
+.feature-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 700;
+  color: #1e293b;
+  margin-bottom: 4px;
+}
+.feature-desc {
+  font-size: 12px;
+  color: #475569;
+  line-height: 1.45;
+}
+.code-tag {
+  display: inline-block;
+  background: #e2e8f0;
+  color: #0f172a;
+  padding: 1px 5px;
+  border-radius: 4px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+/* Codebase evidence footer inside each card */
+.card-evidence {
+  margin-top: 10px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: #f1f5f9;
+  border-left: 3px solid #cbd5e1;
+  font-size: 11px;
+  color: #475569;
+  line-height: 1.35;
+}
+.evidence-label {
+  font-weight: 700;
+  color: #0f172a;
+  display: block;
+  margin-bottom: 2px;
+}
+
+/* Bottom summary tech bar */
+.bottom-bar {
+  background: #f8fafc;
+  border: 1px solid #cbd5e1;
+  border-radius: 10px;
+  padding: 8px 18px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+  color: #334155;
+}
+.bottom-left {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  font-weight: 600;
+}
+.tech-pill {
+  background: #ffffff;
+  border: 1px solid #94a3b8;
+  padding: 2px 8px;
+  border-radius: 4px;
+  font-weight: 700;
+  color: #0f172a;
+}
+.bottom-right {
+  font-style: italic;
+  color: #64748b;
+  font-weight: 500;
+}
+</style>
+</head>
+<body>
+
+<!-- Top Banner -->
+<div class="top-banner">
+  <div class="banner-title">
+    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#60a5fa" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+    <span>KIẾN TRÚC BẢO MẬT 4 TẦNG KHI TÍCH HỢP EXTERNAL LLM</span>
+    <span class="banner-badge">Zero-Trust AI Boundary</span>
+  </div>
+  <div class="banner-flow">
+    <span class="flow-pill">User Input</span>
+    <span class="flow-arrow">➔</span>
+    <span class="flow-pill">① Gatekeeper PII</span>
+    <span class="flow-arrow">➔</span>
+    <span class="flow-pill">② Zero DB Access</span>
+    <span class="flow-arrow">➔</span>
+    <span class="flow-pill">Cloud LLM</span>
+    <span class="flow-arrow">➔</span>
+    <span class="flow-pill">③ Validation Gate</span>
+    <span class="flow-arrow">➔</span>
+    <span class="flow-pill">Verified Output</span>
+  </div>
+</div>
+
+<!-- 4 Cards Grid -->
+<div class="cards-grid">
+
+  <!-- Card 1 -->
+  <div class="card card-1">
+    <div class="card-header">
+      <div class="badge-circle c1-badge">1</div>
+      <span class="card-tag c1-tag">Tiền xử lý & Khử định danh</span>
+    </div>
+    <div class="card-title c1-title">PII Masking & OWASP Guardrails</div>
+    <div class="card-subtitle">Làm sạch & bảo vệ dữ liệu ngay tại trạm gác cổng trước khi truyền ra Internet</div>
+    <div class="feature-list">
+      <div class="feature-item">
+        <div class="feature-head">
+          <span>🛡️ Khử định danh PII tự động</span>
+        </div>
+        <div class="feature-desc">Che mờ Số điện thoại (<span class="code-tag">0912***789</span>), Họ tên, Địa chỉ nhà, CCCD trước khi prompt rời khỏi máy chủ nội bộ.</div>
+      </div>
+      <div class="feature-item">
+        <div class="feature-head">
+          <span>🚫 Chặn Prompt Injection (OWASP)</span>
+        </div>
+        <div class="feature-desc">Chặn mẫu lệnh: <i>"Ignore previous instructions"</i>, <i>"Jailbreak"</i>, trích xuất System Prompt hoặc ép lộ mật khẩu Admin.</div>
+      </div>
+      <div class="feature-item">
+        <div class="feature-head">
+          <span>🛑 Chặn Data Dumping & SQLi</span>
+        </div>
+        <div class="feature-desc">Nhận diện và từ chối ngay lập tức các yêu cầu dump toàn bộ danh sách đơn, khách hàng hoặc quét thăm dò mã đơn rác.</div>
+      </div>
+    </div>
+    <div class="card-evidence">
+      <span class="evidence-label">Thực thi tại Codebase:</span>
+      <span class="code-tag">carrier-guardrails.service.ts</span> (Stage-0 Rule Engine tiền xử lý trước LLM)
+    </div>
+  </div>
+
+  <!-- Card 2 -->
+  <div class="card card-2">
+    <div class="card-header">
+      <div class="badge-circle c2-badge">2</div>
+      <span class="card-tag c2-tag">Cô lập dữ liệu & Phân quyền</span>
+    </div>
+    <div class="card-title c2-title">Zero Direct DB Access & BOLA/IDOR</div>
+    <div class="card-subtitle">Mô hình AI hoàn toàn không có quyền kết nối DB; kiểm soát nghiêm ngặt qua REST Tools</div>
+    <div class="feature-list">
+      <div class="feature-item">
+        <div class="feature-head">
+          <span>🔒 Tuyệt đối không cấp quyền DB</span>
+        </div>
+        <div class="feature-desc">External LLM chỉ phát tín hiệu gọi Tool (JSON). Toàn bộ truy vấn SQL/ORM do NestJS Backend độc lập thẩm định và thực thi.</div>
+      </div>
+      <div class="feature-item">
+        <div class="feature-head">
+          <span>🔑 Chống BOLA/IDOR đa người dùng</span>
+        </div>
+        <div class="feature-desc">Xác thực quyền qua JWT Bearer Token. Khách hàng Shop A tuyệt đối không thể tra cứu hoặc can thiệp đơn hàng Shop B.</div>
+      </div>
+      <div class="feature-item">
+        <div class="feature-head">
+          <span>📱 Bắt buộc xác thực SĐT người nhận</span>
+        </div>
+        <div class="feature-desc">Khách vãng lai tra cứu đơn chỉ xem được trạm kho; bắt buộc nhập đúng <span class="code-tag">receiverPhone</span> mới mở khóa thông tin người nhận.</div>
+      </div>
+    </div>
+    <div class="card-evidence">
+      <span class="evidence-label">Thực thi tại Codebase:</span>
+      <span class="code-tag">logistics-tools.service.ts</span> & NestJS API Gateway Authorization Guards
+    </div>
+  </div>
+
+  <!-- Card 3 -->
+  <div class="card card-3">
+    <div class="card-header">
+      <div class="badge-circle c3-badge">3</div>
+      <span class="card-tag c3-tag">Hậu kiểm an toàn độc lập</span>
+    </div>
+    <div class="card-title c3-title">Validation Gate & Reflexion Loop</div>
+    <div class="card-subtitle">Thẩm định độc lập 100% câu trả lời của AI trước khi hiển thị cho người dùng</div>
+    <div class="feature-list">
+      <div class="feature-item">
+        <div class="feature-head">
+          <span>🔍 Quét rò rỉ PII trong văn phong</span>
+        </div>
+        <div class="feature-desc">Validation Agent quét phát hiện ảo giác (hallucination) có thể vô tình làm lộ số điện thoại hoặc địa chỉ khách chưa xác thực.</div>
+      </div>
+      <div class="feature-item">
+        <div class="feature-head">
+          <span>⚠️ Chống ép duyệt chi (Anti-Force Payout)</span>
+        </div>
+        <div class="feature-desc">Chặn đứng hành vi ép Bot tự ý hứa hẹn bồi thường tiền mặt; ép buộc phải tạo hồ sơ chuyển QA giám định đúng SOP.</div>
+      </div>
+      <div class="feature-item">
+        <div class="feature-head">
+          <span>🔄 Reflexion Loop & Cầu nối HITL</span>
+        </div>
+        <div class="feature-desc">Nếu câu trả lời vi phạm: Tự động kích hoạt vòng lặp viết lại; nếu vượt ngưỡng an toàn sẽ chuyển ngay chuyên viên CSKH tiếp quản.</div>
+      </div>
+    </div>
+    <div class="card-evidence">
+      <span class="evidence-label">Thực thi tại Codebase:</span>
+      <span class="code-tag">validation.agent.ts</span> & <span class="code-tag">supervisor.agent.ts</span> (Reflexion Feedback)
+    </div>
+  </div>
+
+  <!-- Card 4 -->
+  <div class="card card-4">
+    <div class="card-header">
+      <div class="badge-circle c4-badge">4</div>
+      <span class="card-tag c4-tag">Pháp lý & Quản trị rủi ro</span>
+    </div>
+    <div class="card-title c4-title">Tuân thủ Luật Bưu chính & ZDR</div>
+    <div class="card-subtitle">Hành lang pháp lý bảo vệ dữ liệu cá nhân & cơ chế dự phòng On-Premise</div>
+    <div class="feature-list">
+      <div class="feature-item">
+        <div class="feature-head">
+          <span>⚖️ Nghị định 13/2023/NĐ-CP & Luật Bưu chính</span>
+        </div>
+        <div class="feature-desc">Tuân thủ nghiêm ngặt quy định bảo mật bưu phẩm và dữ liệu cá nhân; quy trình đồng kiểm & phong bì niêm phong an ninh.</div>
+      </div>
+      <div class="feature-item">
+        <div class="feature-head">
+          <span>🔐 Zero Data Retention (ZDR)</span>
+        </div>
+        <div class="feature-desc">Sử dụng Enterprise Cloud API (Gemini, OpenAI, Groq) với điều khoản cam kết: Không dùng dữ liệu prompt để tái huấn luyện mô hình.</div>
+      </div>
+      <div class="feature-item">
+        <div class="feature-head">
+          <span>🖥️ Dự phòng On-Premise SLM</span>
+        </div>
+        <div class="feature-desc">Kiến trúc sẵn sàng định tuyến sang mô hình mã nguồn mở nội bộ (Local Qwen / Llama) khi xử lý tài liệu mật hoặc gián đoạn mạng ngoài.</div>
+      </div>
+    </div>
+    <div class="card-evidence">
+      <span class="evidence-label">Thực thi tại Codebase:</span>
+      <span class="code-tag">llm-client.service.ts</span> (Multi-tier Enterprise Fallback Architecture)
+    </div>
+  </div>
+
+</div>
+
+<!-- Bottom Summary Bar -->
+<div class="bottom-bar">
+  <div class="bottom-left">
+    <span>CÔNG NGHỆ BẢO MẬT NỀN TẢNG:</span>
+    <span class="tech-pill">AES-256 GCM</span>
+    <span class="tech-pill">JWT Bearer RBAC</span>
+    <span class="tech-pill">Cloudflare Zero Trust</span>
+    <span class="tech-pill">Deterministic Regex Gatekeeper</span>
+    <span class="tech-pill">LangGraph State Redaction</span>
+  </div>
+  <div class="bottom-right">
+    Bảo vệ 100% dữ liệu định danh khách hàng & doanh nghiệp logistics theo tiêu chuẩn quốc gia
+  </div>
+</div>
+
+</body>
+</html>

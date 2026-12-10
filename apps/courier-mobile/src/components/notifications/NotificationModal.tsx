@@ -16,7 +16,7 @@ import { playScanSuccessSound } from '../../utils/scanSoundFeedback';
 export interface CourierNotificationItem {
   id: string;
   taskId: string;
-  type: 'TRANSFER' | 'NEW_ORDER' | 'SYSTEM';
+  type: 'TRANSFER' | 'NEW_ORDER' | 'RESCHEDULE' | 'SYSTEM';
   title: string;
   shipmentCode: string;
   taskType: 'PICKUP' | 'DELIVERY' | 'RETURN';
@@ -39,7 +39,7 @@ export function NotificationModal({
   tasks,
   onSelectTask,
 }: NotificationModalProps): React.JSX.Element {
-  const [filter, setFilter] = useState<'ALL' | 'NEW_ORDER' | 'TRANSFER'>('ALL');
+  const [filter, setFilter] = useState<'ALL' | 'NEW_ORDER' | 'TRANSFER' | 'RESCHEDULE'>('ALL');
 
   const notifications = useMemo((): CourierNotificationItem[] => {
     const list: CourierNotificationItem[] = [];
@@ -55,9 +55,30 @@ export function NotificationModal({
         noteText.toLowerCase().includes('reassign') ||
         noteText.toLowerCase().includes('điều phối lại');
 
+      const isRescheduled =
+        noteText.toLowerCase().includes('hẹn') ||
+        noteText.toLowerCase().includes('reschedule') ||
+        noteText.toLowerCase().includes('giao lại') ||
+        noteText.toLowerCase().includes('chatbot');
+
       const isRecent = task.status === 'ASSIGNED';
 
-      if (isReassigned || hasTransferNote) {
+      if (isRescheduled) {
+        const date = new Date(task.updatedAt || task.createdAt);
+        list.push({
+          id: `reschedule-${task.id}`,
+          taskId: task.id,
+          type: 'RESCHEDULE',
+          title: 'Khách hẹn giao lại (Chatbot AI)',
+          shipmentCode: task.shipmentCode || task.taskCode,
+          taskType: task.taskType,
+          message:
+            noteText ||
+            'Người nhận đã hẹn lại thời gian phát hàng qua Chatbot AI. Bưu tá không cần đi giao đơn này, mang hàng về bưu cục cuối ca bàn giao OPS.',
+          time: formatNotificationTime(date),
+          timestamp: date.getTime(),
+        });
+      } else if (isReassigned || hasTransferNote) {
         let fromCourierId: string | undefined = undefined;
         if (task.assignments && task.assignments.length > 1) {
           fromCourierId = task.assignments[task.assignments.length - 2]?.courierId;
@@ -115,6 +136,10 @@ export function NotificationModal({
   );
   const transferCount = useMemo(
     () => notifications.filter((n) => n.type === 'TRANSFER').length,
+    [notifications],
+  );
+  const rescheduleCount = useMemo(
+    () => notifications.filter((n) => n.type === 'RESCHEDULE').length,
     [notifications],
   );
 
@@ -185,6 +210,15 @@ export function NotificationModal({
                 Đơn chuyển ({transferCount})
               </Text>
             </Pressable>
+
+            <Pressable
+              onPress={() => setFilter('RESCHEDULE')}
+              style={[styles.tabBtn, filter === 'RESCHEDULE' && styles.tabBtnActive]}
+            >
+              <Text style={[styles.tabText, filter === 'RESCHEDULE' && styles.tabTextActive]}>
+                Hẹn giao lại ({rescheduleCount})
+              </Text>
+            </Pressable>
           </View>
 
           {/* CONTENT LIST */}
@@ -200,16 +234,19 @@ export function NotificationModal({
                 </View>
                 <Text style={styles.emptyTitle}>Chưa có thông báo</Text>
                 <Text style={styles.emptyText}>
-                  {filter === 'TRANSFER'
+                  {filter === 'RESCHEDULE'
+                    ? 'Hiện tại không có đơn nào người nhận hẹn lại lịch giao qua Chatbot.'
+                    : filter === 'TRANSFER'
                     ? 'Hiện tại không có đơn nào được chuyển từ courier khác sang bạn.'
                     : filter === 'NEW_ORDER'
                     ? 'Chưa có đơn mới được phân công thêm.'
-                    : 'Các đơn hàng mới hoặc yêu cầu chuyển đơn sẽ xuất hiện tại đây.'}
+                    : 'Các đơn hàng mới, hẹn giao lại hoặc yêu cầu chuyển đơn sẽ xuất hiện tại đây.'}
                 </Text>
               </View>
             ) : (
               filteredList.map((item) => {
                 const isTransfer = item.type === 'TRANSFER';
+                const isReschedule = item.type === 'RESCHEDULE';
                 return (
                   <Pressable
                     key={item.id}
@@ -221,6 +258,7 @@ export function NotificationModal({
                     style={({ pressed }) => [
                       styles.notificationCard,
                       isTransfer && styles.notificationCardTransfer,
+                      isReschedule && styles.notificationCardReschedule,
                       pressed && styles.cardPressed,
                     ]}
                   >
@@ -231,23 +269,43 @@ export function NotificationModal({
                             styles.badgeType,
                             isTransfer
                               ? styles.badgeTypeTransfer
+                              : isReschedule
+                              ? styles.badgeTypeReschedule
                               : styles.badgeTypeNew,
                           ]}
                         >
                           <Ionicons
-                            name={isTransfer ? 'swap-horizontal' : 'cube-outline'}
+                            name={
+                              isTransfer
+                                ? 'swap-horizontal'
+                                : isReschedule
+                                ? 'calendar'
+                                : 'cube-outline'
+                            }
                             size={12}
-                            color={isTransfer ? '#D97706' : '#2563EB'}
+                            color={
+                              isTransfer
+                                ? '#D97706'
+                                : isReschedule
+                                ? '#7C3AED'
+                                : '#2563EB'
+                            }
                           />
                           <Text
                             style={[
                               styles.badgeTypeText,
                               isTransfer
                                 ? styles.badgeTypeTextTransfer
+                                : isReschedule
+                                ? styles.badgeTypeTextReschedule
                                 : styles.badgeTypeTextNew,
                             ]}
                           >
-                            {isTransfer ? 'ĐƠN CHUYỂN' : 'ĐƠN MỚI'}
+                            {isTransfer
+                              ? 'ĐƠN CHUYỂN'
+                              : isReschedule
+                              ? 'HẸN GIAO LẠI'
+                              : 'ĐƠN MỚI'}
                           </Text>
                         </View>
 
@@ -457,6 +515,12 @@ const styles = StyleSheet.create({
     borderColor: '#FDE68A',
     backgroundColor: '#FFFDF5',
   },
+  notificationCardReschedule: {
+    borderColor: '#DDD6FE',
+    backgroundColor: '#FAF5FF',
+    borderLeftWidth: 4,
+    borderLeftColor: '#7C3AED',
+  },
   cardPressed: {
     opacity: 0.9,
     transform: [{ scale: 0.99 }],
@@ -485,6 +549,9 @@ const styles = StyleSheet.create({
   badgeTypeTransfer: {
     backgroundColor: '#FEF3C7',
   },
+  badgeTypeReschedule: {
+    backgroundColor: '#EDE9FE',
+  },
   badgeTypeText: {
     fontSize: 10.5,
     fontWeight: '800',
@@ -495,6 +562,9 @@ const styles = StyleSheet.create({
   },
   badgeTypeTextTransfer: {
     color: '#B45309',
+  },
+  badgeTypeTextReschedule: {
+    color: '#7C3AED',
   },
   taskTypePill: {
     paddingVertical: 2,

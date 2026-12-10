@@ -1683,6 +1683,61 @@ th {
   background: #dc2626;
 }
 
+/* Floating Notifications Popover (non-blocking, anchored near bell icon) */
+.ops-notif-popover {
+  position: fixed;
+  z-index: 1100;
+  background: #ffffff;
+  border: 1px solid #cbd5e1;
+  border-radius: 14px;
+  box-shadow: 0 20px 44px -10px rgba(15, 23, 42, 0.22), 0 8px 18px -6px rgba(15, 23, 42, 0.1);
+  display: flex;
+  flex-direction: column;
+  max-height: min(560px, calc(100vh - 80px));
+  animation: opsDropdownFadeIn 0.16s ease-out;
+}
+
+.ops-notif-popover-arrow {
+  position: absolute;
+  top: -7px;
+  width: 12px;
+  height: 12px;
+  background: #f8fafc;
+  border-top: 1px solid #cbd5e1;
+  border-left: 1px solid #cbd5e1;
+  transform: translateX(-50%) rotate(45deg);
+  pointer-events: none;
+}
+
+.ops-notif-popover-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 14px;
+  background: #f8fafc;
+  border-bottom: 1px solid #e2e8f0;
+  border-radius: 14px 14px 0 0;
+}
+
+.ops-notif-popover-body {
+  padding: 12px;
+  overflow-y: auto;
+  flex: 1;
+  min-height: 0;
+}
+
+.ops-notif-popover-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 14px;
+  background: #f8fafc;
+  border-top: 1px solid #e2e8f0;
+  border-radius: 0 0 14px 14px;
+}
+
 /* Notifications List */
 .ops-notif-list {
   display: flex;
@@ -1703,6 +1758,31 @@ th {
 .ops-notif-item--unread {
   background: #eff6ff;
   border-color: #bfdbfe;
+}
+
+.ops-notif-item--cskh {
+  background: #fff5f5;
+  border-color: #fecaca;
+}
+
+.ops-notif-item--clickable:hover {
+  filter: brightness(0.98);
+  border-color: #93c5fd;
+}
+
+.ops-notif-item--cskh.ops-notif-item--clickable:hover {
+  background: #fef2f2;
+  border-color: #fca5a5;
+}
+
+.ops-notif-action {
+  margin-top: 6px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  font-weight: 700;
+  color: #dc2626;
 }
 
 .ops-notif-icon-box {
@@ -1742,6 +1822,56 @@ th {
   font-size: 12px;
   color: #475569;
   line-height: 1.4;
+}
+
+.ops-notif-dismiss-btn {
+  width: 26px;
+  height: 26px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: #94a3b8;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.ops-notif-dismiss-btn:hover {
+  background: #fee2e2;
+  border-color: #fecaca;
+  color: #dc2626;
+}
+
+.ops-notif-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: 28px 16px;
+  color: #64748b;
+  font-size: 13px;
+}
+
+.ops-bell-count-badge {
+  position: absolute;
+  top: -4px;
+  right: -4px;
+  min-width: 17px;
+  height: 17px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: #e11d48;
+  color: #ffffff;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 17px;
+  text-align: center;
+  border: 2px solid #ffffff;
+  pointer-events: none;
 }
 
 .ops-func-user-avatar {

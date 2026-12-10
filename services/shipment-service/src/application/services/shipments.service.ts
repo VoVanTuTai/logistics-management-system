@@ -940,6 +940,9 @@ function resolveCoordinateFallback(
     }
   }
 
+  const wardHub = partyRecord ? resolvePartyWardHub(partyRecord as Record<string, JsonValue>) : undefined;
+  if (wardHub) return { latitude: wardHub.latitude, longitude: wardHub.longitude };
+
   const normHub = (hubCode || (partyRecord?.hubCode as string) || '').trim().toUpperCase();
   if (normHub && DEFAULT_HUB_COORDINATES[normHub]) {
     return DEFAULT_HUB_COORDINATES[normHub];
@@ -1342,7 +1345,31 @@ function resolveResponsibleHubByCoords(
   return { hubCode: '003079B001', hubName: 'Bưu cục Hồ Chí Minh', level: 2 };
 }
 
-function enrichShipmentMetadataCoordinates(
+function normalizeRoutingLocation(value: unknown): string {
+  return String(value || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd').replace(/Đ/g, 'd').toLowerCase()
+    .replace(/\s*\([^)]*\)\s*/g, ' ')
+    .replace(/^(?:thanh pho|tp\.?|tinh|phuong|xa|thi tran|quan|huyen)\s*/i, '').trim();
+}
+
+function resolvePartyWardHub(party: Record<string, JsonValue>): SpatialWardHub | undefined {
+  const province = normalizeRoutingLocation(party.province || party.city || party.region);
+  const parentCode = /ha noi|hanoi/.test(province) ? '001001B001'
+    : /ho chi minh|hcm|sai gon/.test(province) ? '003079B001'
+    : /da nang/.test(province) ? '002048B001'
+    : /binh duong/.test(province) ? '003074B001' : undefined;
+  if (!parentCode) return undefined;
+  const rawWard = party.ward || String(party.address || party.addressDetail || '').match(/(?:Phường|Xã|Thị trấn)\s+[^,]+/i)?.[0];
+  const ward = normalizeRoutingLocation(rawWard);
+  if (!ward) return undefined;
+  const candidates = SPATIAL_WARD_HUBS.filter((hub) => hub.parentHubCode === parentCode &&
+    normalizeRoutingLocation(hub.name.replace(/^Bưu cục\s+/i, '').split(' - ')[0]) === ward);
+  const district = normalizeRoutingLocation(party.district || String(rawWard || '').match(/\(([^)]+)\)/)?.[1]);
+  return candidates.find((hub) => !district || !hub.name.includes(' - ') ||
+    normalizeRoutingLocation(hub.name.split(' - ')[1]) === district);
+}
+
+export function enrichShipmentMetadataCoordinates(
   metadata: JsonValue | null | undefined,
   input?: CreateShipmentInput,
 ): Record<string, JsonValue> {
@@ -1357,13 +1384,16 @@ function enrichShipmentMetadataCoordinates(
   const senderProv = readString(sender.province) ?? readString(sender.region);
   const receiverProv = readString(receiver.province) ?? readString(receiver.region);
 
-  const originHub = resolveResponsibleHubByCoords(
+  const pickupType = meta.pickupType || asJsonRecord(meta.service).pickupType;
+  const originWard = pickupType === 'DROP_OFF' ? undefined : resolvePartyWardHub(sender);
+  const destinationWard = resolvePartyWardHub(receiver);
+  const originHub = originWard ? { hubCode: originWard.code, hubName: originWard.name, level: 3 } : resolveResponsibleHubByCoords(
     pickupCoords,
     readString(sender.hubCode) ?? readString(routing.originHubCode) ?? readString(meta.originHubCode),
     senderProv,
   );
 
-  const destHub = resolveResponsibleHubByCoords(
+  const destHub = destinationWard ? { hubCode: destinationWard.code, hubName: destinationWard.name, level: 3 } : resolveResponsibleHubByCoords(
     deliveryCoords,
     readString(receiver.hubCode) ?? readString(routing.destinationHubCode) ?? readString(meta.destinationHubCode),
     receiverProv,
@@ -1372,12 +1402,14 @@ function enrichShipmentMetadataCoordinates(
   sender.latitude = (sender.latitude as number | undefined) ?? pickupCoords.latitude;
   sender.longitude = (sender.longitude as number | undefined) ?? pickupCoords.longitude;
   sender.coordinate = ((sender.coordinate as unknown) ?? pickupCoords) as unknown as JsonValue;
-  sender.hubCode = (sender.hubCode as string | undefined) ?? originHub.hubCode;
+  sender.hubCode = originHub.hubCode;
+  sender.resolvedHubName = originHub.hubName;
 
   receiver.latitude = (receiver.latitude as number | undefined) ?? deliveryCoords.latitude;
   receiver.longitude = (receiver.longitude as number | undefined) ?? deliveryCoords.longitude;
   receiver.coordinate = ((receiver.coordinate as unknown) ?? deliveryCoords) as unknown as JsonValue;
-  receiver.hubCode = (receiver.hubCode as string | undefined) ?? destHub.hubCode;
+  receiver.hubCode = destHub.hubCode;
+  receiver.resolvedHubName = destHub.hubName;
 
   routing.originHubCode = originHub.hubCode;
   routing.destinationHubCode = destHub.hubCode;
@@ -1387,6 +1419,8 @@ function enrichShipmentMetadataCoordinates(
   meta.routing = routing as unknown as JsonValue;
   meta.originHubCode = originHub.hubCode;
   meta.destinationHubCode = destHub.hubCode;
+  meta.originHubName = originHub.hubName;
+  meta.destinationHubName = destHub.hubName;
   meta.senderHubCode = originHub.hubCode;
   meta.receiverHubCode = destHub.hubCode;
   meta.currentHubCode = originHub.hubCode;

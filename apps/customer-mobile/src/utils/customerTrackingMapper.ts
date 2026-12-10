@@ -75,9 +75,7 @@ function extractCourierInfo(ev: TimelineEventResponse): string | null {
                     actorStr.match(/Nhân\s+viên\s+([^\s|-]+(?:\s+[^\s|-]+)*)/i);
 
   if (nameMatch || phoneMatch) {
-    const name = nameMatch ? nameMatch[1].trim() : 'Nguyễn Văn A';
-    const phone = phoneMatch ? phoneMatch[0] : '0987654321';
-    return `${name} - SĐT: ${phone}`;
+    return [nameMatch?.[1].trim(), phoneMatch ? `SĐT: ${phoneMatch[0]}` : null].filter(Boolean).join(' - ');
   }
 
   return null;
@@ -437,5 +435,6 @@ export function mapTrackingToCustomerOrderModel(
     ],
     courierId: meta.assignedCourier || meta.assignedCourierId || meta.courierId || meta.courier?.id || undefined,
     metadata: meta,
+    courierAssignments: shipment?.courierAssignments,
   };
 }

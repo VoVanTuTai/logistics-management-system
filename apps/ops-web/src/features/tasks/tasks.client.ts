@@ -74,6 +74,8 @@ function mapTaskActionResult(payload: TaskApiResponse): TaskActionResultDto {
 }
 
 export const tasksClient = {
+  redeliver: (accessToken: string | null, payload: { ndrCaseId: string; courierId: string; note?: string }): Promise<TaskDetailDto> =>
+    opsApiClient.request<TaskApiResponse>(`${opsEndpoints.tasks.list}/redelivery`, { method: 'POST', accessToken, body: payload }).then(mapTask),
   list: (
     accessToken: string | null,
     filters: TaskListFilters,

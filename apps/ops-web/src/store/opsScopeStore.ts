@@ -66,25 +66,146 @@ export const SCOPE_OPTIONS: ScopeOption[] = [
   },
 ];
 
+export type OpsRegion = 'NORTH' | 'CENTRAL' | 'SOUTH';
+
+export interface OpsHubMetadata {
+  code?: string | null;
+  name?: string | null;
+  level?: number | null;
+  zoneCode?: string | null;
+  province?: string | null;
+  district?: string | null;
+  ward?: string | null;
+  address?: string | null;
+}
+
+function parseEightDigitOpsCode(username: string): number | null {
+  return /^\d{8}$/.test(username) ? Number(username) : null;
+}
+
+function isWardHubCode(code: string): boolean {
+  return /^\d{5,}W\d+$/i.test(code.trim());
+}
+
+function isBranchHubCode(code: string): boolean {
+  return /^\d{6}B\d+$/i.test(code.trim());
+}
+
+function resolveRegionFromZoneCode(zoneCode?: string | null): OpsRegion | null {
+  const norm = (zoneCode ?? '').trim().toUpperCase();
+  if (norm === '001' || norm === 'NORTH' || norm === 'REGION_NORTH') return 'NORTH';
+  if (norm === '002' || norm === 'CENTRAL' || norm === 'REGION_CENTRAL') return 'CENTRAL';
+  if (norm === '003' || norm === 'SOUTH' || norm === 'REGION_SOUTH') return 'SOUTH';
+  return null;
+}
+
+function resolveRegionalHubCode(code: string): OpsRegion | null {
+  const normalized = code.trim().toUpperCase();
+  if (/^(?:001|001N\d+|HUB[_-]?NORTH|REGION[_-]?NORTH)$/.test(normalized)) {
+    return 'NORTH';
+  }
+  if (/^(?:002|002C\d+|HUB[_-]?CENTRAL|REGION[_-]?CENTRAL)$/.test(normalized)) {
+    return 'CENTRAL';
+  }
+  if (/^(?:003|003S\d+|HUB[_-]?SOUTH|REGION[_-]?SOUTH)$/.test(normalized)) {
+    return 'SOUTH';
+  }
+  return null;
+}
+
+function extractHubDisplayProvince(hub?: OpsHubMetadata | null): string | null {
+  if (!hub) return null;
+  if (hub.province?.trim()) return hub.province.trim();
+  if (hub.address) {
+    try {
+      const parsed = JSON.parse(hub.address) as { province?: string };
+      if (parsed?.province?.trim()) return parsed.province.trim();
+    } catch {
+      // address is plain text, ignore
+    }
+  }
+  if (hub.name?.trim()) {
+    return hub.name
+      .trim()
+      .replace(/^(?:bưu cục|kho|chi nhánh|trung tâm khai thác)\s+/i, '')
+      .trim();
+  }
+  return null;
+}
+
+function extractHubDisplayWard(hub?: OpsHubMetadata | null): string | null {
+  if (!hub) return null;
+  if (hub.ward?.trim()) return hub.ward.trim();
+  if (hub.address) {
+    try {
+      const parsed = JSON.parse(hub.address) as { ward?: string };
+      if (parsed?.ward?.trim()) return parsed.ward.trim();
+    } catch {
+      // address is plain text, ignore
+    }
+  }
+  if (hub.name?.trim()) {
+    return hub.name
+      .trim()
+      .replace(/^bưu cục\s+/i, '')
+      .trim();
+  }
+  return null;
+}
+
+function shortAdminLabel(raw: string): string {
+  return raw
+    .replace(/^Thành phố\s+/i, 'TP. ')
+    .replace(/^Tỉnh\s+/i, '')
+    .trim();
+}
+
+export function resolveOpsRegion(
+  username?: string | null,
+  hubCodes: string[] = [],
+  hub?: OpsHubMetadata | null,
+): OpsRegion | null {
+  // 1. Ưu tiên tuyệt đối zoneCode từ Masterdata DB nếu có
+  const fromZone = resolveRegionFromZoneCode(hub?.zoneCode);
+  if (fromZone) return fromZone;
+
+  // 2. Fallback theo tài khoản miền chuẩn 20000001-20000006
+  const normUsername = (username ?? '').trim();
+  if (normUsername === '20000001' || normUsername === '20000004') return 'NORTH';
+  if (normUsername === '20000002' || normUsername === '20000005') return 'CENTRAL';
+  if (normUsername === '20000003' || normUsername === '20000006') return 'SOUTH';
+
+  // 3. Fallback theo mã Hub Miền chuẩn (001N..., 002C..., 003S...)
+  const allCodes = [hub?.code, ...hubCodes].filter((c): c is string => Boolean(c && c.trim()));
+  for (const code of allCodes) {
+    const region = resolveRegionalHubCode(code);
+    if (region) return region;
+  }
+  return null;
+}
+
 export function resolveOpsTier(
   username?: string | null,
   roles: string[] = [],
   hubCodes: string[] = [],
+  hub?: OpsHubMetadata | null,
 ): OpsTierMeta {
   const normUsername = (username ?? '').trim();
+  const numericCode = parseEightDigitOpsCode(normUsername);
 
-  // 1. HQ Level 0
+  // 1. HQ Level 0 (Role HQ/SYSTEM_ADMIN, tài khoản HQ, hoặc hub.level === 0 từ Masterdata DB)
   const isHqMaster =
     normUsername === '20000000' ||
     normUsername === '10000001' ||
     roles.includes('SYSTEM_ADMIN') ||
     roles.includes('HQ_OPS') ||
-    roles.includes('HQ_MANAGER');
+    roles.includes('HQ_MANAGER') ||
+    hub?.level === 0;
 
   if (isHqMaster) {
     return {
       tier: 'HQ',
-      label: 'HQ Toàn Hệ Thống',
+      label: hub?.name?.trim() || 'HQ Toàn Hệ Thống',
       badgeLabel: 'HQ MASTER',
       badgeColor: '#0284c7',
       icon: 'public',
@@ -92,40 +213,77 @@ export function resolveOpsTier(
     };
   }
 
-  // 2. Regional Level 1
-  const isNorth =
-    normUsername === '20000001' ||
-    normUsername === '20000004' ||
-    hubCodes.some((h) => h.includes('001') || h.includes('HN') || h.includes('HAN'));
-  const isCentral =
-    normUsername === '20000002' ||
-    normUsername === '20000005' ||
-    hubCodes.some((h) => h.includes('002') || h.includes('DN') || h.includes('DAN'));
-  const isSouth =
-    normUsername === '20000003' ||
-    normUsername === '20000006' ||
-    hubCodes.some((h) => h.includes('003') || h.includes('HCM'));
+  // 2. Nếu có dữ liệu Hub thật từ Masterdata DB -> dùng trực tiếp hub.level (1: Miền, 2: Tỉnh/TP, 3: Phường/Xã)
+  if (hub && typeof hub.level === 'number') {
+    if (hub.level === 1) {
+      const region = resolveOpsRegion(normUsername, hubCodes, hub) ?? 'SOUTH';
+      const regionName =
+        region === 'NORTH' ? 'Miền Bắc' : region === 'CENTRAL' ? 'Miền Trung' : 'Miền Nam';
+      return {
+        tier: 'REGION',
+        label: hub.name?.trim() || `OPS ${regionName}`,
+        badgeLabel: regionName.toUpperCase(),
+        badgeColor: '#7c3aed',
+        icon: 'map',
+        description: 'Tổng hợp sản lượng, tải trọng miền để trung chuyển liên miền',
+      };
+    }
 
-  const isRegional =
-    normUsername >= '20000001' && normUsername <= '20000006';
+    if (hub.level === 2) {
+      const provinceName = extractHubDisplayProvince(hub);
+      const badgeText = provinceName
+        ? `TỈNH · ${shortAdminLabel(provinceName).toUpperCase()}`
+        : 'KHO TỈNH / TP';
+      return {
+        tier: 'PROVINCE',
+        label: hub.name?.trim() || (provinceName ? `OPS ${provinceName}` : 'OPS Tỉnh / Thành Phố'),
+        badgeLabel: badgeText,
+        badgeColor: '#ea580c',
+        icon: 'location_city',
+        description: 'Thống kê toàn tỉnh, kiêm nhiệm bưu cục phường sở tại và chia tuyến Courier',
+      };
+    }
 
-  if (isRegional || (roles.includes('OPS_ADMIN') && (isNorth || isCentral || isSouth))) {
-    const regionName = isNorth ? 'Miền Bắc' : isCentral ? 'Miền Trung' : 'Miền Nam';
+    if (hub.level >= 3) {
+      const wardName = extractHubDisplayWard(hub);
+      const badgeText = wardName ? wardName.toUpperCase() : 'BƯU CỤC PHƯỜNG';
+      return {
+        tier: 'WARD',
+        label: hub.name?.trim() || (wardName ? `Bưu cục ${wardName}` : 'OPS Xã / Phường (Bưu Cục)'),
+        badgeLabel: badgeText,
+        badgeColor: '#10b981',
+        icon: 'store',
+        description: 'Khai thác bưu cục, tác nghiệp quầy và chia tuyến cho Courier',
+      };
+    }
+  }
+
+  // 3. Fallback khi Masterdata chưa tải xong: phân cấp chuẩn theo cấu trúc mã Hub & dải mã NV
+  const hasWardHub = hubCodes.some((h) => isWardHubCode(h));
+  const hasBranchHub = hubCodes.some((h) => isBranchHubCode(h));
+  const detectedRegion = resolveOpsRegion(normUsername, hubCodes, hub);
+
+  const isRegionalUsername = numericCode !== null && numericCode >= 20000001 && numericCode <= 20000006;
+  const isRegionalByHub = Boolean(detectedRegion) && !hasWardHub && !hasBranchHub;
+
+  if (isRegionalUsername || roles.includes('REGIONAL_OPS') || isRegionalByHub) {
+    const region = detectedRegion ?? 'SOUTH';
+    const regionName =
+      region === 'NORTH' ? 'Miền Bắc' : region === 'CENTRAL' ? 'Miền Trung' : 'Miền Nam';
     return {
       tier: 'REGION',
-      label: `OPS Miền (${regionName})`,
-      badgeLabel: `MIỀN ${regionName.toUpperCase()}`,
+      label: `OPS ${regionName}`,
+      badgeLabel: regionName.toUpperCase(),
       badgeColor: '#7c3aed',
       icon: 'map',
       description: 'Tổng hợp sản lượng, tải trọng miền để trung chuyển liên miền',
     };
   }
 
-  // 3. Provincial Level 2 (Bưu cục Tỉnh - Level 2)
   const isProvincial =
     roles.includes('PROVINCIAL_OPS') ||
-    (normUsername >= '20000007' && normUsername <= '20000069') ||
-    hubCodes.some((h) => h.includes('B'));
+    (numericCode !== null && numericCode >= 20000007 && numericCode <= 20000069) ||
+    (hasBranchHub && !hasWardHub);
 
   if (isProvincial) {
     return {
@@ -138,7 +296,6 @@ export function resolveOpsTier(
     };
   }
 
-  // 4. Ward Level 3 (Bưu cục phường / xã)
   return {
     tier: 'WARD',
     label: 'OPS Xã / Phường (Bưu Cục)',
@@ -153,9 +310,9 @@ export function resolveAllowedScopes(
   username?: string | null,
   roles: string[] = [],
   hubCodes: string[] = [],
+  hub?: OpsHubMetadata | null,
 ): ScopeOption[] {
-  const meta = resolveOpsTier(username, roles, hubCodes);
-  const normUsername = (username ?? '').trim();
+  const meta = resolveOpsTier(username, roles, hubCodes, hub);
 
   // 1. HQ -> Toàn quyền tất cả
   if (meta.tier === 'HQ') {
@@ -164,20 +321,13 @@ export function resolveAllowedScopes(
 
   // 2. Miền -> Chọn miền tương ứng + Tỉnh + Hub trong miền
   if (meta.tier === 'REGION') {
-    const isNorth =
-      normUsername === '20000001' ||
-      normUsername === '20000004' ||
-      hubCodes.some((h) => h.includes('001') || h.includes('HN'));
-    const isCentral =
-      normUsername === '20000002' ||
-      normUsername === '20000005' ||
-      hubCodes.some((h) => h.includes('002') || h.includes('DN'));
-
-    const regionKey: ScopeLevel = isNorth
-      ? 'REGION_NORTH'
-      : isCentral
-        ? 'REGION_CENTRAL'
-        : 'REGION_SOUTH';
+    const region = resolveOpsRegion(username, hubCodes, hub) ?? 'SOUTH';
+    const regionKey: ScopeLevel =
+      region === 'NORTH'
+        ? 'REGION_NORTH'
+        : region === 'CENTRAL'
+          ? 'REGION_CENTRAL'
+          : 'REGION_SOUTH';
 
     return SCOPE_OPTIONS.filter(
       (opt) => opt.key === regionKey || opt.key === 'PROVINCE' || opt.key === 'HUB',

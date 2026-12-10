@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Alert,
   Linking,
@@ -27,8 +27,7 @@ import type { ShipmentStatus, TrackingEvent } from '../../types';
 import { copyToClipboard } from '../../utils/clipboard';
 import { mapTimelineEventsForCustomer } from '../../utils/customerTrackingMapper';
 import {
-  resolveCourierForOrder,
-  resolveCourierContextForOrder,
+  resolveCourierFromShipment,
   formatCourierPhone,
 } from '../../utils/courierResolver';
 
@@ -42,6 +41,10 @@ function formatVnd(val: number): string {
 
 export function OrderDetailScreen({ route, navigation }: Props): React.JSX.Element {
   const { order } = route.params;
+  const [liveMetadata, setLiveMetadata] = useState(order.metadata);
+  const [liveAssignments, setLiveAssignments] = useState(order.courierAssignments);
+  const liveRequestId = useRef(0);
+  const liveInFlight = useRef(0);
   const [liveStatus, setLiveStatus] = useState<ShipmentStatus | string>(order.status);
   const [liveTimeline, setLiveTimeline] = useState<TrackingEvent[]>(order.timeline || []);
   const [refreshing, setRefreshing] = useState(false);
@@ -101,33 +104,40 @@ export function OrderDetailScreen({ route, navigation }: Props): React.JSX.Eleme
     order.receiver.composedAddress || order.receiver.addressDetail || 'Chưa có địa chỉ nhận';
 
   const fetchLiveTracking = async () => {
-    try {
-      const res = await trackingApi.getTracking(order.code);
-      if (res.current?.currentStatusCode) {
-        setLiveStatus(res.current.currentStatusCode);
-      }
+    if (liveInFlight.current !== 0 && liveInFlight.current === liveRequestId.current) return;
+    const requestId = ++liveRequestId.current;
+    liveInFlight.current = requestId;
+    const token = authStore.getAccessToken();
+    const [tracking, shipment] = await Promise.allSettled([
+      trackingApi.getTracking(order.code),
+      token ? shipmentApi.getShipmentByCode(token, order.code) : Promise.reject(new Error('Missing session')),
+    ]);
+    if (requestId !== liveRequestId.current) return;
+    liveInFlight.current = 0;
+    if (tracking.status === 'fulfilled') {
+      const res = tracking.value;
+      if (res.current?.currentStatusCode) setLiveStatus(res.current.currentStatusCode);
       if (res.timeline && res.timeline.length > 0) {
-        const mapped = mapTimelineEventsForCustomer(
-          res.timeline,
-          senderAddressText,
-          receiverAddressText,
-        );
-        setLiveTimeline(mapped);
+        setLiveTimeline(mapTimelineEventsForCustomer(res.timeline, senderAddressText, receiverAddressText));
       }
-    } catch {
-      // Keep existing timeline & status
-    } finally {
-      setRefreshing(false);
     }
+    if (shipment.status === 'fulfilled') {
+      setLiveMetadata(shipment.value.metadata);
+      setLiveAssignments(shipment.value.courierAssignments);
+      setLiveStatus(shipment.value.currentStatus);
+    } else {
+      setLiveAssignments({ status: 'UNAVAILABLE', pickup: null, delivery: null });
+    }
+    setRefreshing(false);
   };
 
   useEffect(() => {
-    fetchLiveTracking();
-    const interval = setInterval(() => {
-      fetchLiveTracking();
-    }, 8000);
-
-    return () => clearInterval(interval);
+    setLiveMetadata(order.metadata);
+    setLiveAssignments(order.courierAssignments);
+    setLiveStatus(order.status);
+    void fetchLiveTracking();
+    const interval = setInterval(() => { void fetchLiveTracking(); }, 8000);
+    return () => { ++liveRequestId.current; clearInterval(interval); };
   }, [order.code]);
 
   useEffect(() => {
@@ -164,30 +174,13 @@ export function OrderDetailScreen({ route, navigation }: Props): React.JSX.Eleme
     }
   };
 
-  const courierResolution = resolveCourierContextForOrder({
-    status: liveStatus,
-    courierId: order.courierId || (order as any).metadata?.assignedCourier || (order as any).metadata?.courierId,
-    courierName: (order as any).metadata?.courierName || (order as any).metadata?.deliveryCourierName,
-    courierPhone: (order as any).metadata?.courierPhone || (order as any).metadata?.deliveryCourierPhone,
-    pickupCourierId: (order as any).metadata?.pickupCourierId,
-    deliveryCourierId: (order as any).metadata?.deliveryCourierId,
-    currentTaskType: (order as any).metadata?.currentTaskType,
-    senderHubCode: order.sender.hubCode,
-    receiverHubCode: order.receiver.hubCode,
-    currentHubCode: (order as any).metadata?.currentHubCode,
-    timelineNotes: liveTimeline.map((t) => [t.noteText, t.title, t.actorText, t.boldPrefix, t.addressSuffix].filter(Boolean).join(' ')),
-  });
-
+  const courierResolution = resolveCourierFromShipment(String(liveStatus), liveMetadata, liveAssignments);
   const courier = courierResolution.courier;
-  const activeOrFallbackCourier = courier || resolveCourierForOrder({
-    courierId: order.courierId || (order as any).metadata?.assignedCourier || (order as any).metadata?.courierId,
-    courierName: (order as any).metadata?.courierName || (order as any).metadata?.deliveryCourierName,
-    courierPhone: (order as any).metadata?.courierPhone || (order as any).metadata?.deliveryCourierPhone,
-    receiverHubCode: order.receiver.hubCode,
-  });
+  const activeOrFallbackCourier = courier || { name: 'Bưu tá phụ trách', phone: '' };
 
   const handleCallCourier = () => {
     const target = courier || activeOrFallbackCourier;
+    if (!target.phone) return;
     Linking.openURL(`tel:${target.phone}`).catch(() => {
       Alert.alert('Thông tin bưu tá', `Bưu tá: ${target.name}\nSố điện thoại: ${target.phone}`);
     });
@@ -195,6 +188,7 @@ export function OrderDetailScreen({ route, navigation }: Props): React.JSX.Eleme
 
   const handleCopyCourierPhone = () => {
     const target = courier || activeOrFallbackCourier;
+    if (!target.phone) return;
     copyToClipboard(target.phone);
     Alert.alert('Đã sao chép', `Đã sao chép số điện thoại ${target.phone} vào bộ nhớ tạm.`);
   };
@@ -239,10 +233,10 @@ export function OrderDetailScreen({ route, navigation }: Props): React.JSX.Eleme
       'Bạn chưa nhận được kiện hàng này từ bưu tá? Bạn muốn gọi ngay cho bưu tá hay gửi yêu cầu kiểm tra tới bưu cục?',
       [
         { text: 'Đóng', style: 'cancel' },
-        {
+        ...(activeOrFallbackCourier.phone ? [{
           text: `Gọi bưu tá (${activeOrFallbackCourier.phone})`,
           onPress: handleCallCourier,
-        },
+        }] : []),
         {
           text: 'Báo chưa nhận',
           style: 'destructive',
@@ -375,7 +369,7 @@ export function OrderDetailScreen({ route, navigation }: Props): React.JSX.Eleme
         ) : null}
 
         {/* COURIER / TRANSIT INFO CARD */}
-        {courierResolution.isInTransit ? (
+        {courierResolution.isInTransit || courierResolution.isUnassigned ? (
           <View style={styles.card}>
             <View style={styles.cardHeader}>
               <Ionicons name="swap-horizontal-outline" size={20} color={colors.primary} />
@@ -384,7 +378,7 @@ export function OrderDetailScreen({ route, navigation }: Props): React.JSX.Eleme
             <View style={styles.inTransitCardContent}>
               <Text style={styles.inTransitDesc}>{courierResolution.statusDescription}</Text>
               <View style={styles.inTransitHubRow}>
-                <Text style={styles.inTransitHubLabel}>Bưu cục kế tiếp: </Text>
+                <Text style={styles.inTransitHubLabel}>{courierResolution.isInTransit ? 'Bưu cục kế tiếp: ' : 'Bưu cục phụ trách: '}</Text>
                 <Text style={styles.inTransitHubVal}>{courierResolution.hubLabel}</Text>
               </View>
             </View>
@@ -426,11 +420,12 @@ export function OrderDetailScreen({ route, navigation }: Props): React.JSX.Eleme
                     </Text>
                   </View>
                 </View>
-                <Text style={styles.courierPhoneText}>SĐT: {formatCourierPhone(courier.phone)}</Text>
+                <Text style={styles.courierPhoneText}>{courier.phone ? 'SĐT: ' + formatCourierPhone(courier.phone) : 'Chưa có số liên hệ'}</Text>
                 <Text style={styles.courierHubText}>{courierResolution.hubLabel}</Text>
+                <Text style={styles.courierHubText}>{courierResolution.statusDescription}</Text>
               </View>
 
-              <View style={styles.courierActionsCol}>
+              {courier.phone ? <View style={styles.courierActionsCol}>
                 <TouchableOpacity
                   style={styles.callBtn}
                   activeOpacity={0.8}
@@ -446,7 +441,7 @@ export function OrderDetailScreen({ route, navigation }: Props): React.JSX.Eleme
                 >
                   <Ionicons name="copy-outline" size={14} color={colors.textSecondary} />
                 </TouchableOpacity>
-              </View>
+              </View> : null}
             </View>
           </View>
         ) : null}
@@ -522,7 +517,7 @@ export function OrderDetailScreen({ route, navigation }: Props): React.JSX.Eleme
                 <Text style={styles.reportedText}>
                   Hệ thống đã ghi nhận phản ánh của bạn. Bưu cục đang kiểm tra lại với bưu tá {activeOrFallbackCourier.name}.
                 </Text>
-                <TouchableOpacity
+                {activeOrFallbackCourier.phone ? <TouchableOpacity
                   style={styles.callShipperLink}
                   activeOpacity={0.8}
                   onPress={handleCallCourier}
@@ -531,7 +526,7 @@ export function OrderDetailScreen({ route, navigation }: Props): React.JSX.Eleme
                   <Text style={styles.callShipperLinkText}>
                     Bấm để gọi trực tiếp cho shipper ({formatCourierPhone(activeOrFallbackCourier.phone)})
                   </Text>
-                </TouchableOpacity>
+                </TouchableOpacity> : null}
 
                 <TouchableOpacity
                   style={[styles.receiptBtn, { backgroundColor: '#DC2626', marginTop: 10, justifyContent: 'center' }]}

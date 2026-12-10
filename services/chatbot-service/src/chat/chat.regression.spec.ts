@@ -1,0 +1,655 @@
+import { strict as assert } from 'node:assert';
+import { test } from 'node:test';
+import { ResponseFormatterService } from './formatting/response-formatter.service';
+import { IntentRouterService } from './router/intent-router.service';
+import { LogisticsOrchestratorService } from './handlers/logistics-orchestrator.service';
+import { LogisticsToolsService, resolveShippingFee } from '../tools/logistics-tools.service';
+import type { ChatSessionContext, StructuredIntentResult } from './chat.types';
+
+const session = (selectedCode?: string): ChatSessionContext => ({ history: [], lastUpdated: Date.now(), selectedCode });
+const router = new IntentRouterService({ hasAnyLlmKey: () => false } as any);
+const intent = (name: StructuredIntentResult['intent'], params = {}): StructuredIntentResult => ({ intent: name, params, confidence: 1, source: 'deterministic-fallback' });
+function orchestrator(tools: Partial<LogisticsToolsService> = {}) {
+  return new LogisticsOrchestratorService({ resolveOrderHubs: async (order: any) => order, ...tools } as any, {} as any, {} as any, {} as any, {} as any);
+}
+const sample = 'Tạo đơn gửi hàng: Người gửi Nguyễn Văn A, 0909123456, 300 Hà Huy Giáp, Phường An Phú Đông, TP.HCM. Người nhận Trần Thị B, 0912345678, 25 Tràng Tiền,Phường Dịch Vọng, Hà Nội. Gửi 2 đôi giày 3kg, thu hộ COD 450000';
+
+test('exact customer message pre-fills the correct parties, addresses, goods, weight and COD', async () => {
+  const dto = { message: sample, userName: 'Tên tài khoản', userPhone: '0988999999' };
+  const routed = await router.route(dto, session());
+  assert.equal(routed.intent, 'CREATE_ORDER');
+  const result = await orchestrator().execute(dto, session(), routed);
+  assert.equal(result.orderFormRequested, true);
+  const form = result.orderFormData!;
+  assert.equal(form.senderName, 'Nguyễn Văn A');
+  assert.equal(form.senderPhone, '0909123456');
+  assert.equal(form.senderAddress, '300 Hà Huy Giáp');
+  assert.equal(form.senderWard, 'Phường An Phú Đông');
+  assert.equal(form.senderCity, 'TP. Hồ Chí Minh');
+  assert.equal(form.receiverName, 'Trần Thị B');
+  assert.equal(form.receiverPhone, '0912345678');
+  assert.equal(form.receiverAddress, '25 Tràng Tiền');
+  assert.equal(form.receiverWard, 'Phường Dịch Vọng');
+  assert.equal(form.receiverCity, 'Hà Nội');
+  assert.equal(form.itemName, '2 đôi giày');
+  assert.equal(form.weightKg, 3);
+  assert.equal(form.codAmount, 450000);
+});
+
+test('unlabeled short create message still extracts goods and recipient', async () => {
+  const result = await orchestrator().execute({ message: 'Tạo đơn gửi sách nặng 2kg cho chị Lan 0912345678 ở Hà Nội, COD 200k' }, session(), intent('CREATE_ORDER'));
+  assert.equal(result.orderFormData?.itemName, 'Sách');
+  assert.equal(result.orderFormData?.receiverName, 'Lan');
+  assert.equal(result.orderFormData?.codAmount, 200000);
+});
+
+for (const selected of [{ selectedCode: 'TEST-FEE' }, { selectedShipmentCode: 'TEST-FEE' }]) {
+  test(`shipping fee follow-up uses current shipment (${Object.keys(selected)[0]})`, async () => {
+    const result = await router.route({ message: 'Phí vận chuyển của đơn hàng là bao nhiêu?', ...selected }, { ...session(), ...selected });
+    assert.equal(result.intent, 'FOLLOW_UP_SHIPMENT');
+    assert.equal(result.params.attribute, 'shippingFee');
+    assert.equal(result.params.trackingCode, 'TEST-FEE');
+  });
+}
+
+test('pricing a new shipment is still a quote', async () => {
+  const result = await router.route({ message: 'Dự toán phí vận chuyển đơn mới 3kg từ TP.HCM đi Hà Nội' }, session('TEST-FEE'));
+  assert.equal(result.intent, 'CALCULATE_PRICING');
+});
+
+test('shipping fee is read from recorded metadata, including zero, without a fabricated default', () => {
+  assert.equal(resolveShippingFee({ estimatedFee: 42000 }), 42000);
+  assert.equal(resolveShippingFee({ payment: { shippingFee: 35000 } }), 35000);
+  assert.equal(resolveShippingFee({ estimatedFee: 0 }, { shippingFee: 35000 }), 0);
+  assert.equal(resolveShippingFee({ shippingFee: 'bad' }, { pricing: { totalFee: '25000' } }), 25000);
+  assert.equal(resolveShippingFee({ codAmount: 450000 }), undefined);
+});
+
+for (const shippingFee of [0, 42000, undefined]) {
+  test(`fee follow-up context includes recorded fee (${shippingFee}) and preserves verification`, async () => {
+    const result = await orchestrator({ trackShipment: async () => ({ found: true, trackingNumber: 'TEST-FEE', status: 'CREATED', statusText: 'Mới tạo', codAmount: 450000, shippingFee, timeline: [] }) }).execute(
+      { message: 'Phí vận chuyển của đơn hàng là bao nhiêu?' }, session('TEST-FEE'), intent('FOLLOW_UP_SHIPMENT', { attribute: 'shippingFee' }),
+    );
+    assert.match(result.toolAugmentedContext, shippingFee === undefined ? /Chưa có dữ liệu cước/ : new RegExp(`${shippingFee.toLocaleString('vi-VN')} VNĐ`));
+    const blocked = await orchestrator({ trackShipment: async () => ({ found: true, trackingNumber: 'TEST-FEE', status: 'REQUIRES_RECEIVER_PHONE', statusText: '', timeline: [], shippingFee }) }).execute(
+      { message: 'Phí vận chuyển của đơn hàng là bao nhiêu?' }, session('TEST-FEE'), intent('FOLLOW_UP_SHIPMENT'),
+    );
+    assert.match(blocked.toolAugmentedContext, /YÊU CẦU XÁC THỰC/);
+  });
+}
+
+test('real shipment API fee reaches the tracking tool only after verification', async (t) => {
+  t.mock.method(globalThis, 'fetch', async (url: any) => {
+    if (String(url).includes('/shipments/')) return Response.json({ code: 'TEST-FEE', metadata: { receiver: { phone: '0912345678' }, payment: { shippingFee: 39000 } } });
+    if (String(url).endsWith('/current')) return Response.json({ currentStatusCode: 'CREATED', viewPayload: {} });
+    return Response.json([]);
+  });
+  const tools = new LogisticsToolsService();
+  const verified = await tools.trackShipment('TEST-FEE', true, '0912345678');
+  assert.equal(verified.shippingFee, 39000);
+  const unverified = await tools.trackShipment('TEST-FEE', true);
+  assert.equal(unverified.status, 'REQUIRES_RECEIVER_PHONE');
+  assert.equal(unverified.shippingFee, undefined);
+});
+
+test('create/open complaint is not mistaken for listing tickets', async () => {
+  for (const message of ['Tạo phiếu khiếu nại', 'Mở form khiếu nại', 'Lập phiếu khiếu nại']) {
+    const routed = await router.route({ message }, session('TEST-CLAIM'));
+    assert.equal(routed.intent, 'TRACK_CLAIM');
+    assert.notEqual(routed.params.isQueryUserTickets, true);
+    const result = await orchestrator({ trackShipment: async () => ({ found: true, trackingNumber: 'TEST-CLAIM', status: 'DELIVERED', statusText: '', timeline: [] }) }).execute({ message }, session('TEST-CLAIM'), routed);
+    assert.equal(result.claimFormRequested, true);
+    assert.equal(result.claimFormData?.trackingCode, 'TEST-CLAIM');
+  }
+});
+
+test('complaint opening without shipment opens blank form with no demo shipment', async () => {
+  const result = await orchestrator().execute({ message: 'Mở form khiếu nại', action: 'OPEN_CLAIM_FORM' }, session(), intent('TRACK_CLAIM'));
+  assert.equal(result.claimFormRequested, true);
+  assert.equal(result.claimFormData?.trackingCode, '');
+  assert.doesNotMatch(result.toolAugmentedContext, /09412832109/);
+  assert.match(result.toolAugmentedContext, /biểu mẫu khiếu nại/i);
+});
+
+test('standalone and natural complaint phrases open claim form while policy/list queries do not', async () => {
+  for (const message of ['khiếu nại', 'tôi muốn khiếu nại', 'tạo khiếu nại', 'khiếu nại đơn 333123456789']) {
+    const routed = await router.route({ message }, session());
+    assert.equal(routed.intent, 'TRACK_CLAIM', `expected TRACK_CLAIM for "${message}"`);
+    const result = await orchestrator({
+      trackShipment: async (code) => ({ found: true, trackingNumber: code, status: 'DELIVERED', statusText: 'Đã giao', timeline: [] }),
+    }).execute({ message }, session(), routed);
+    assert.equal(result.claimFormRequested, true, `expected claimFormRequested=true for "${message}"`);
+  }
+
+  const policyRoute = await router.route({ message: 'Chính sách bồi thường khiếu nại mất bao lâu?' }, session());
+  assert.equal(policyRoute.intent, 'KNOWLEDGE_RAG');
+
+  const listRoute = await router.route({ message: 'kiểm tra phiếu khiếu nại của tôi' }, session());
+  assert.equal(listRoute.intent, 'TRACK_CLAIM');
+  assert.equal(listRoute.params.isQueryUserTickets, true);
+});
+
+test('redelivery requires explicit customer confirmation before mutating schedule', async () => {
+  let scheduledCalls: any[] = [];
+  const handler = orchestrator({
+    trackShipment: async (code) => ({
+      found: true,
+      trackingNumber: code,
+      status: 'OUT_FOR_DELIVERY',
+      statusText: 'Bưu tá đang trên đường giao hàng',
+      itemName: 'Áo khoác gió',
+      receiverName: 'Anh Nam',
+      receiverPhone: '0909000001',
+      receiverAddress: '123 Lê Lợi, Quận 1, TP.HCM',
+      timeline: [],
+    }),
+    scheduleRedelivery: async (input) => {
+      scheduledCalls.push(input);
+      return {
+        success: true,
+        trackingNumber: input.trackingNumber,
+        scheduledTime: input.preferredTime,
+        apiSynced: true,
+        carrierSop: { shipperInstruction: 'Mang về kho', opsInstruction: 'Quét tồn', feePolicy: 'Miễn phí' },
+        message: 'OK',
+      };
+    },
+  });
+
+  const s = session();
+  // Step 1: Request redelivery -> returns confirmation card without executing scheduleRedelivery
+  const routed1 = await router.route({ message: 'Hẹn giao lại đơn 333123456789 vào sáng mai' }, s);
+  assert.equal(routed1.intent, 'SCHEDULE_REDELIVERY');
+  const step1 = await handler.execute({ message: 'Hẹn giao lại đơn 333123456789 vào sáng mai' }, s, routed1);
+  assert.equal(scheduledCalls.length, 0);
+  assert.equal(step1.redeliveryConfirmation?.trackingCode, '333123456789');
+  assert.equal(step1.redeliveryConfirmation?.preferredTime, 'Sáng mai (08:30 - 11:30)');
+  assert.equal(step1.sessionPatch?.pendingIntent, 'REDELIVERY');
+  assert.ok(step1.actionChips?.some((c) => c.label === 'Xác nhận hẹn giao lại'));
+  Object.assign(s, step1.sessionPatch);
+
+  // Step 2a: Cancel does not call scheduleRedelivery
+  const routedCancel = await router.route({ message: 'Hủy yêu cầu hẹn giao lại', action: 'CANCEL_REDELIVERY' }, s);
+  const cancelRes = await handler.execute({ message: 'Hủy yêu cầu hẹn giao lại', action: 'CANCEL_REDELIVERY' }, s, routedCancel);
+  assert.equal(scheduledCalls.length, 0);
+  assert.equal(cancelRes.redeliveryConfirmation, undefined);
+  assert.equal(cancelRes.sessionPatch?.pendingIntent, undefined);
+
+  // Step 2b: Re-request and confirm -> executes scheduleRedelivery
+  Object.assign(s, step1.sessionPatch);
+  const routedConfirm = await router.route({ message: 'Xác nhận' }, s);
+  assert.equal(routedConfirm.intent, 'SCHEDULE_REDELIVERY');
+  assert.equal(routedConfirm.params.confirmed, true);
+  const confirmRes = await handler.execute({ message: 'Xác nhận' }, s, routedConfirm);
+  assert.equal(scheduledCalls.length, 1);
+  assert.equal(scheduledCalls[0].trackingNumber, '333123456789');
+  assert.equal(scheduledCalls[0].preferredTime, 'Sáng mai (08:30 - 11:30)');
+  assert.equal(confirmRes.redeliveryConfirmation, undefined);
+  assert.equal(confirmRes.sessionPatch?.pendingIntent, undefined);
+});
+
+test('logged-in user with UUID userId and phone finds shipments by accountPhone and never gets asked to log in again', async (t) => {
+  const seenUrls: string[] = [];
+  t.mock.method(globalThis, 'fetch', async (url: any) => {
+    const rawUrl = String(url);
+    seenUrls.push(rawUrl);
+    if (rawUrl.includes('/shipments/received') && rawUrl.includes('phone=0909000001')) {
+      return Response.json([
+        {
+          code: '333888999000',
+          currentStatus: 'OUT_FOR_DELIVERY',
+          createdAt: new Date().toISOString(),
+          metadata: {
+            sender: { name: 'Shop A', phone: '0901112222' },
+            receiver: { name: 'Khách Hà Nội', phone: '0909000001', province: 'Hà Nội' },
+            package: { itemName: 'Đơn nhận kiểm thử' },
+          },
+        },
+      ]);
+    }
+    if (rawUrl.includes('/shipments/333888999000')) {
+      return Response.json({
+        code: '333888999000',
+        currentStatus: 'OUT_FOR_DELIVERY',
+        createdByUserId: '0901112222',
+        receiverPhone: '0909000001',
+        metadata: {
+          sender: { name: 'Shop A', phone: '0901112222' },
+          receiver: { name: 'Khách Hà Nội', phone: '0909000001', province: 'Hà Nội' },
+          package: { itemName: 'Đơn nhận kiểm thử' },
+        },
+      });
+    }
+    return Response.json([]);
+  });
+
+  const tools = new LogisticsToolsService();
+  const handler = new LogisticsOrchestratorService(tools, {} as any, {} as any, {} as any, {} as any);
+
+  const listRes = await handler.execute(
+    {
+      message: 'Kiểm tra các đơn hàng của tôi',
+      userId: 'usr-uuid-001',
+      userPhone: '0909000001',
+      userName: 'Khách Hà Nội',
+      senderRole: 'CUSTOMER',
+    },
+    session(),
+    intent('LIST_USER_SHIPMENTS'),
+  );
+  assert.ok(seenUrls.some((u) => u.includes('/shipments/received') && u.includes('phone=0909000001')));
+  assert.equal(listRes.shipmentCards?.length, 1);
+  assert.equal(listRes.shipmentCards?.[0].code, '333888999000');
+
+  // When logged-in user has 0 orders, never suggest logging in again
+  const emptyHandler = orchestrator({
+    getUserShipments: async () => ({ found: false, isUserSpecific: true, total: 0, items: [] }),
+  });
+  const emptyList = await emptyHandler.execute(
+    {
+      message: 'Kiểm tra các đơn hàng của tôi',
+      userId: 'usr-uuid-empty',
+      userPhone: '0909000099',
+      userName: 'Khách Mới',
+      senderRole: 'CUSTOMER',
+    },
+    session(),
+    intent('LIST_USER_SHIPMENTS'),
+  );
+  assert.match(emptyList.toolAugmentedContext, /KHÔNG.*đăng nhập lại/i);
+  assert.equal(emptyList.actionChips?.some((c) => /đăng nhập/i.test(c.label)), false);
+});
+
+test('ticket creation fails truthfully when backend rejects or is unavailable', async (t) => {
+  for (const response of [() => Promise.resolve(Response.json({ error: 'DB unavailable' }, { status: 503 })), () => Promise.reject(new Error('offline'))]) {
+    const mock = t.mock.method(globalThis, 'fetch', response);
+    const result = await new LogisticsToolsService().createClaimTicket({ shipmentCode: 'TEST-CLAIM', description: 'Hàng vỡ', assignedHubCode: 'HUB-TEST', assignedHubName: 'Hub test' });
+    assert.equal(result.success, false);
+    assert.equal('ticketCode' in result, false);
+    mock.mock.restore();
+  }
+});
+
+test('saved complaint returns the actual persisted ticket for OPS', async (t) => {
+  t.mock.method(globalThis, 'fetch', async (_url: any, options: any) => {
+    const body = JSON.parse(options.body);
+    assert.equal(body.source, 'AI_CHATBOT');
+    assert.equal(body.shipmentCode, 'TEST-CLAIM');
+    return Response.json({ ...body, ticketCode: 'TCK-REAL-001', status: 'NEW' });
+  });
+  const result = await new LogisticsToolsService().createClaimTicket({ shipmentCode: 'TEST-CLAIM', description: 'Hàng vỡ', assignedHubCode: 'HUB-TEST', assignedHubName: 'Hub test' });
+  assert.equal(result.success, true);
+  if (result.success) assert.equal(result.ticketCode, 'TCK-REAL-001');
+});
+
+test('failed ticket submission does not claim successful OPS handoff', async () => {
+  const result = await orchestrator({
+    trackShipment: async () => ({ found: true, trackingNumber: 'TEST-CLAIM', status: 'DELIVERED', statusText: '', timeline: [] }),
+    createClaimTicket: async () => ({ success: false as const, message: 'Chưa lưu được phiếu.' }),
+  }).execute({ message: 'Gửi khiếu nại', action: 'SUBMIT_CLAIM_TICKET', claimData: { shipmentCode: 'TEST-CLAIM', description: 'Hàng vỡ' } }, session(), intent('TRACK_CLAIM'));
+  assert.deepEqual(result.toolsUsed, ['createClaimTicket(FAILED)']);
+  assert.match(result.toolAugmentedContext, /Chưa chuyển phiếu tới OPS/);
+});
+
+test('human handoff persists an AI_HANDOVER ticket', async (t) => {
+  const tools = new LogisticsToolsService();
+  let saved = false;
+  t.mock.method(tools, 'createClaimTicket', async (input: any) => {
+    assert.equal(input.category, 'AI_HANDOVER');
+    assert.equal(input.shipmentCode, 'TEST-CLAIM');
+    saved = true;
+    return { success: true, ticketCode: 'TCK-REAL-HANDOFF' };
+  });
+  const result = await tools.escalateToHumanAgent({ trackingNumber: 'TEST-CLAIM', reason: 'Gặp CSKH' });
+  assert.equal(saved, true);
+  assert.equal(result.success, true);
+});
+
+test('explicit labeled create message opens a new form after a previous lookup', async () => {
+  const routed = await router.route({ message: sample }, session('333123456789'));
+  assert.equal(routed.intent, 'CREATE_ORDER');
+});
+
+test('providing a shipment code after the claim prompt resumes the claim form', async () => {
+  const routed = await router.route({ message: '333123456789' }, { ...session(), pendingIntent: 'CLAIM' });
+  assert.equal(routed.intent, 'TRACK_CLAIM');
+  assert.equal(routed.params.action, 'OPEN_CLAIM_FORM');
+});
+
+test('first redelivery request persists a date in NDR', async (t) => {
+  let persisted: any;
+  t.mock.method(globalThis, 'fetch', async (url: any, options: any) => {
+    if (options?.method === 'POST' && String(url).endsWith('/ndr')) {
+      persisted = JSON.parse(options.body);
+      return Response.json({ id: 'ndr-new', ...persisted });
+    }
+    return Response.json([]);
+  });
+  const result = await new LogisticsToolsService().scheduleRedelivery({ trackingNumber: 'TEST-REDELIVERY', preferredTime: 'Ngày mai lúc 09:00' });
+  assert.equal(result.apiSynced, true);
+  assert.equal(persisted.status, 'RESCHEDULED');
+  assert.ok(Number.isFinite(Date.parse(persisted.rescheduleAt)));
+});
+
+test('offline chat answer includes the shipping fee rather than a general tracking summary', async () => {
+  for (const shippingFee of [0, 42000, undefined]) {
+    const result = await orchestrator({ trackShipment: async () => ({ found: true, trackingNumber: 'TEST-FEE', status: 'CREATED', statusText: 'Mới tạo', codAmount: 450000, shippingFee, timeline: [] }) }).execute(
+      { message: 'Phí vận chuyển của đơn hàng là bao nhiêu?' }, session('TEST-FEE'), intent('FOLLOW_UP_SHIPMENT'),
+    );
+    const answer = new ResponseFormatterService().generateOfflineDemoAnswer('Phí vận chuyển của đơn hàng là bao nhiêu?', `=== DỮ LIỆU THỜI GIAN THỰC TỪ HỆ THỐNG LOGISTICS ===\n${result.toolAugmentedContext}`, []);
+    assert.ok(shippingFee === undefined ? answer.includes('chưa có dữ liệu cước') : answer.includes(`${shippingFee.toLocaleString('vi-VN')} VNĐ`));
+    assert.ok(!answer.includes('450.000'));
+  }
+});
+
+test('natural route create message extracts wards, districts and resolves matching ward hubs', async (t) => {
+  t.mock.method(globalThis, 'fetch', async () => { throw new Error('Offline'); });
+  const tools = new LogisticsToolsService();
+  const handler = new LogisticsOrchestratorService(tools, {} as any, {} as any, {} as any, {} as any);
+  const result = await handler.execute(
+    { message: 'Tạo đơn gửi 1 đôi giày từ 300 Hà Huy Giáp, Phường An Phú Đông, Quận 12, TP.HCM đi 25 Cầu Giấy, Phường Dịch Vọng, Quận Cầu Giấy, Hà Nội' },
+    session(),
+    intent('CREATE_ORDER'),
+  );
+  assert.equal(result.orderFormRequested, true);
+  assert.equal(result.orderFormData?.senderAddress, '300 Hà Huy Giáp');
+  assert.equal(result.orderFormData?.senderWard, 'Phường An Phú Đông');
+  assert.equal(result.orderFormData?.senderHubCode, '07912W001');
+  assert.equal(result.orderFormData?.receiverAddress, '25 Cầu Giấy');
+  assert.equal(result.orderFormData?.receiverWard, 'Phường Dịch Vọng');
+  assert.equal(result.orderFormData?.receiverHubCode, '00103W001');
+
+  const reverse = await handler.execute(
+    { message: 'Tạo đơn từ Phường Dịch Vọng đi Phường An Phú Đông' },
+    session(),
+    intent('CREATE_ORDER'),
+  );
+  assert.equal(reverse.orderFormRequested, true);
+  assert.equal(reverse.orderFormData?.senderHubCode, '00103W001');
+  assert.equal(reverse.orderFormData?.receiverHubCode, '07912W001');
+});
+
+test('unlabeled natural delivery message routes to CREATE_ORDER while pricing question stays CALCULATE_PRICING', async () => {
+  const routedOrder = await router.route(
+    {
+      message:
+        'Gửi 2kg quần áo cho anh Minh 18 Cầu Giấy, P. Dịch Vọng, Q. Cầu Giấy, Hà Nội sđt 0912345678 thu hộ 1tr2 freeship hàng dễ vỡ',
+    },
+    session(),
+  );
+  assert.equal(routedOrder.intent, 'CREATE_ORDER');
+  assert.equal(routedOrder.params.stepAction, 'OPEN_FORM');
+
+  const resOrder = await orchestrator().execute(
+    {
+      message:
+        'Gửi 2kg quần áo cho anh Minh 18 Cầu Giấy, P. Dịch Vọng, Q. Cầu Giấy, Hà Nội sđt 0912345678 thu hộ 1tr2 freeship hàng dễ vỡ',
+    },
+    session(),
+    routedOrder,
+  );
+  assert.equal(resOrder.orderFormRequested, true);
+
+  const routedPrice = await router.route(
+    { message: 'Gửi 2kg ra Hà Nội bao nhiêu tiền?' },
+    session(),
+  );
+  assert.equal(routedPrice.intent, 'CALCULATE_PRICING');
+});
+
+test('extracts messy shorthand addresses, urban city hints, 63 provinces, weight-before-item, 1tr2 COD, payer and notes', async (t) => {
+  t.mock.method(globalThis, 'fetch', async () => {
+    throw new Error('Offline');
+  });
+  const tools = new LogisticsToolsService();
+  const handler = new LogisticsOrchestratorService(tools, {} as any, {} as any, {} as any, {} as any);
+
+  const messy = await handler.execute(
+    {
+      message:
+        'Gửi 2kg quần áo từ 300 Bạch Đằng, P.13, Q. Bình Thạnh, Sài Gòn 0901112222 đến 18 Cầu Giấy, P. Dịch Vọng, Q. Cầu Giấy cho anh Minh 0912345678 thu hộ 1tr2 freeship hàng dễ vỡ',
+    },
+    session(),
+    intent('CREATE_ORDER'),
+  );
+  assert.equal(messy.orderFormRequested, true);
+  assert.equal(messy.orderFormData?.senderCity, 'TP. Hồ Chí Minh');
+  assert.equal(messy.orderFormData?.senderWard, 'Phường 13');
+  assert.equal(messy.orderFormData?.senderDistrict, 'Quận Bình Thạnh');
+  assert.equal(messy.orderFormData?.senderPhone, '0901112222');
+  assert.equal(messy.orderFormData?.receiverCity, 'Hà Nội');
+  assert.equal(messy.orderFormData?.receiverWard, 'Phường Dịch Vọng');
+  assert.equal(messy.orderFormData?.receiverDistrict, 'Quận Cầu Giấy');
+  assert.equal(messy.orderFormData?.receiverPhone, '0912345678');
+  assert.equal(messy.orderFormData?.weightKg, 2);
+  assert.match(messy.orderFormData?.itemName || '', /quần áo/i);
+  assert.equal(messy.orderFormData?.codAmount, 1200000);
+  assert.equal(messy.orderFormData?.payer, 'SENDER');
+  assert.match(messy.orderFormData?.notes || '', /dễ vỡ/i);
+
+  const nonTop3 = await handler.execute(
+    {
+      message:
+        'Giao 5kg sách vở từ số 10 Đại lộ Bình Dương, Thủ Dầu Một, Bình Dương 0909888777 ra Huế 45 Lê Lợi cho chị Lan 0987654321',
+    },
+    session(),
+    intent('CREATE_ORDER'),
+  );
+  assert.equal(nonTop3.orderFormRequested, true);
+  assert.equal(nonTop3.orderFormData?.senderCity, 'Bình Dương');
+  assert.equal(nonTop3.orderFormData?.senderAddress, 'số 10 Đại lộ Bình Dương');
+  assert.equal(nonTop3.orderFormData?.receiverCity, 'Thừa Thiên Huế');
+  assert.equal(nonTop3.orderFormData?.receiverAddress, '45 Lê Lợi');
+  assert.equal(nonTop3.orderFormData?.senderPhone, '0909888777');
+  assert.equal(nonTop3.orderFormData?.receiverPhone, '0987654321');
+  assert.equal(nonTop3.orderFormData?.weightKg, 5);
+  assert.match(nonTop3.orderFormData?.itemName || '', /sách/i);
+});
+
+test('multi-turn CREATE_ORDER merges session.pendingOrderData across follow-up messages', async (t) => {
+  t.mock.method(globalThis, 'fetch', async () => {
+    throw new Error('Offline');
+  });
+  const tools = new LogisticsToolsService();
+  const handler = new LogisticsOrchestratorService(tools, {} as any, {} as any, {} as any, {} as any);
+  const s = session();
+
+  const turn1 = await handler.execute(
+    { message: 'Gửi cho chị Hoa 0988777666 ở Hải Phòng 3kg mỹ phẩm' },
+    s,
+    intent('CREATE_ORDER'),
+  );
+  assert.equal(turn1.orderFormRequested, true);
+  assert.equal(turn1.orderFormData?.receiverPhone, '0988777666');
+  assert.equal(turn1.orderFormData?.receiverCity, 'Hải Phòng');
+  assert.equal(turn1.orderFormData?.receiverAddress, '');
+  assert.match(turn1.orderFormData?.itemName || '', /mỹ phẩm/i);
+  assert.equal(turn1.orderFormData?.weightKg, 3);
+  assert.equal(turn1.sessionPatch?.pendingIntent, 'CREATE_ORDER');
+  assert.ok(turn1.sessionPatch?.pendingOrderData);
+  Object.assign(s, turn1.sessionPatch);
+
+  const routedTurn2 = await router.route(
+    { message: 'địa chỉ 22 Lạch Tray, COD 500k, người gửi trả ship' },
+    s,
+  );
+  assert.equal(routedTurn2.intent, 'CREATE_ORDER');
+
+  const turn2 = await handler.execute(
+    { message: 'địa chỉ 22 Lạch Tray, COD 500k, người gửi trả ship' },
+    s,
+    routedTurn2,
+  );
+  assert.equal(turn2.orderFormRequested, true);
+  assert.notEqual(turn2.orderFormData?.senderName, 'trả ship');
+  assert.equal(turn2.orderFormData?.receiverPhone, '0988777666');
+  assert.equal(turn2.orderFormData?.receiverCity, 'Hải Phòng');
+  assert.match(turn2.orderFormData?.itemName || '', /mỹ phẩm/i);
+  assert.equal(turn2.orderFormData?.weightKg, 3);
+  assert.equal(turn2.orderFormData?.codAmount, 500000);
+  assert.equal(turn2.orderFormData?.payer, 'SENDER');
+  assert.match(turn2.orderFormData?.receiverAddress || '', /22 Lạch Tray/i);
+});
+
+test('complaint form preview routes by custody phase: pre-pickup -> origin hub, in-transit -> last custody hub, delivered -> destination hub', async (t) => {
+  t.mock.method(globalThis, 'fetch', async () => { throw new Error('Offline'); });
+  const tools = new LogisticsToolsService();
+  const handler = new LogisticsOrchestratorService(tools, {} as any, {} as any, {} as any, {} as any);
+
+  t.mock.method(tools, 'trackShipment', async () => ({
+    found: true,
+    trackingNumber: '333111222333',
+    status: 'TASK_ASSIGNED',
+    statusText: 'Chờ lấy hàng',
+    currentTaskType: 'PICKUP',
+    originHubCode: '07912W001',
+    originHubName: 'Bưu cục Phường An Phú Đông - Quận 12',
+    currentHubCode: '07912W001',
+    destinationHubCode: '00103W001',
+    destinationHubName: 'Bưu cục Phường Dịch Vọng - Cầu Giấy',
+    timeline: [],
+  }));
+  const prePickupForm = await handler.execute(
+    { message: 'Mở form khiếu nại', action: 'OPEN_CLAIM_FORM' },
+    session('333111222333'),
+    intent('TRACK_CLAIM'),
+  );
+  assert.equal(prePickupForm.claimFormData?.assignedHubCode, '07912W001');
+
+  t.mock.method(tools, 'trackShipment', async () => ({
+    found: true,
+    trackingNumber: '333111222333',
+    status: 'IN_TRANSIT',
+    statusText: 'Đang trung chuyển',
+    originHubCode: '07912W001',
+    currentHubCode: '003079B001',
+    currentHubName: 'Bưu cục Hồ Chí Minh',
+    destinationHubCode: '00103W001',
+    destinationHubName: 'Bưu cục Phường Dịch Vọng - Cầu Giấy',
+    timeline: [],
+  }));
+  const transitForm = await handler.execute(
+    { message: 'Mở form khiếu nại', action: 'OPEN_CLAIM_FORM' },
+    session('333111222333'),
+    intent('TRACK_CLAIM'),
+  );
+  assert.equal(transitForm.claimFormData?.assignedHubCode, '003079B001');
+
+  t.mock.method(tools, 'trackShipment', async () => ({
+    found: true,
+    trackingNumber: '333111222333',
+    status: 'DELIVERED',
+    statusText: 'Đã giao',
+    originHubCode: '07912W001',
+    currentHubCode: '00103W001',
+    destinationHubCode: '00103W001',
+    destinationHubName: 'Bưu cục Phường Dịch Vọng - Cầu Giấy',
+    timeline: [],
+  }));
+  const deliveredForm = await handler.execute(
+    { message: 'Mở form khiếu nại', action: 'OPEN_CLAIM_FORM' },
+    session('333111222333'),
+    intent('TRACK_CLAIM'),
+  );
+  assert.equal(deliveredForm.claimFormData?.assignedHubCode, '00103W001');
+});
+
+test('listUserTickets supports phone-only lookup for chatbot complaint tracking', async (t) => {
+  let requestedUrl = '';
+  t.mock.method(globalThis, 'fetch', async (url: any) => {
+    requestedUrl = String(url);
+    return Response.json([{ ticketCode: 'TCK-202609-008', customerPhone: '0869500573' }]);
+  });
+  const items = await new LogisticsToolsService().listUserTickets('0869500573');
+  assert.equal(items.length, 1);
+  assert.match(requestedUrl, /customerPhone=0869500573/);
+});
+
+test('complaint lookup never falls through to claimIntakeRouter when unauthenticated or empty, and ignores unrelated selectedShipmentCode', async (t) => {
+  t.mock.method(globalThis, 'fetch', async () => { throw new Error('Offline'); });
+  const tools = new LogisticsToolsService();
+  const handler = new LogisticsOrchestratorService(tools, {} as any, {} as any, {} as any, {} as any);
+
+  const unauthRes = await handler.execute(
+    { message: 'kiểm tra phiếu khiếu nại của tôi' },
+    session(),
+    intent('TRACK_CLAIM'),
+  );
+  assert.equal(unauthRes.toolsUsed.some((u) => u.includes('claimIntakeRouter')), false);
+  assert.match(unauthRes.toolAugmentedContext, /YÊU CẦU ĐĂNG NHẬP/i);
+
+  let listedArgs: any[] = [];
+  t.mock.method(tools, 'listUserTickets', async (...args: any[]) => {
+    listedArgs = args;
+    return [];
+  });
+  const emptyRes = await handler.execute(
+    {
+      message: 'kiểm tra phiếu khiếu nại của tôi',
+      userPhone: '0909000001',
+      selectedShipmentCode: '333558357018',
+    },
+    session('333558357018'),
+    intent('TRACK_CLAIM'),
+  );
+  assert.equal(listedArgs[0], '0909000001');
+  assert.equal(listedArgs[1], undefined);
+  assert.deepEqual(emptyRes.toolsUsed, ['listUserTickets(0 tickets found)']);
+  assert.match(emptyRes.toolAugmentedContext, /KHÔNG TÌM THẤY PHIẾU KHIẾU NẠI/i);
+});
+
+test('logged-in customer can track an order they created even when sender/receiver phones differ, while non-owners still require receiverPhone', async (t) => {
+  t.mock.method(globalThis, 'fetch', async (url: any) => {
+    const rawUrl = String(url);
+    if (rawUrl.includes('/shipments/333500436704')) {
+      return Response.json({
+        code: '333500436704',
+        currentStatus: 'TASK_ASSIGNED',
+        createdByUserId: '0773586656',
+        receiverPhone: '0912345678',
+        metadata: {
+          sender: { name: 'Nguyễn Văn A', phone: '0909123456', ward: 'Phường An Phú Đông' },
+          receiver: { name: 'Trần Thị B', phone: '0912345678', province: 'Hà Nội' },
+          originHubCode: '07912W001',
+          destinationHubCode: '00103W001',
+        },
+      });
+    }
+    if (rawUrl.includes('/masterdata') || rawUrl.includes(':3001')) {
+      return Response.json([]);
+    }
+    return new Response('Not found', { status: 404 });
+  });
+
+  const tools = new LogisticsToolsService();
+  const handler = new LogisticsOrchestratorService(tools, {} as any, {} as any, {} as any, {} as any);
+
+  // Logged-in creator tracking their own order without repeating receiverPhone
+  const ownerTrack = await handler.execute(
+    {
+      message: 'Tra cứu hành trình đơn 333500436704',
+      userId: '0773586656',
+      userPhone: '0773586656',
+      senderRole: 'CUSTOMER',
+    },
+    session(),
+    intent('TRACK_SHIPMENT', { trackingCode: '333500436704' }),
+  );
+  assert.equal(ownerTrack.shipmentCards?.length, 1);
+  assert.equal(ownerTrack.shipmentCards?.[0].code, '333500436704');
+  assert.doesNotMatch(ownerTrack.toolAugmentedContext, /YÊU CẦU BẮT BUỘC CUNG CẤP SỐ ĐIỆN THOẠI NGƯỜI NHẬN/);
+
+  // Another logged-in user who is neither creator nor sender/receiver still triggers receiverPhone gate
+  const strangerTrack = await handler.execute(
+    {
+      message: 'Tra cứu hành trình đơn 333500436704',
+      userId: '0999888777',
+      userPhone: '0999888777',
+      senderRole: 'CUSTOMER',
+    },
+    session(),
+    intent('TRACK_SHIPMENT', { trackingCode: '333500436704' }),
+  );
+  assert.equal(strangerTrack.shipmentCards?.length, 0);
+  assert.match(strangerTrack.toolAugmentedContext, /YÊU CẦU BẮT BUỘC CUNG CẤP SỐ ĐIỆN THOẠI NGƯỜI NHẬN/);
+});

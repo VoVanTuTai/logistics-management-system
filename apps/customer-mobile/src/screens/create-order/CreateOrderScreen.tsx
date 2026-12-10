@@ -1,3 +1,5 @@
+import { findHubForAddress } from '../../utils/hubMatching';
+import { resolveHubForAddress } from '../../utils/vietnamProvincesData';
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   KeyboardAvoidingView,
@@ -142,8 +144,10 @@ export function CreateOrderScreen({ navigation, route }: Props): React.JSX.Eleme
       if (def) {
         setSenderName(def.name);
         setSenderPhone(def.phone);
-        const resolvedHubCode = def.hubCode || (def.province?.includes('Hồ Chí Minh') ? '07904W001' : 'HUB-DEFAULT');
-        const resolvedHubName = def.hubName || (def.province?.includes('Hồ Chí Minh') ? 'Bưu cục Phường An Nhơn - Gò Vấp' : 'Bưu cục tiếp nhận');
+        const matchedHub = findHubForAddress(allHubs, def.province || '', def.ward || '', def.district || '');
+        const fallbackHub = resolveHubForAddress(def.province || '', def.ward || '', def.district || '');
+        const resolvedHubCode = matchedHub?.code || fallbackHub.hubCode;
+        const resolvedHubName = matchedHub?.name || fallbackHub.hubName;
 
         setSenderAddress({
           province: def.province || '',
@@ -407,8 +411,10 @@ export function CreateOrderScreen({ navigation, route }: Props): React.JSX.Eleme
       if (def && isMounted && !route.params?.prefilledSenderAddress) {
         setSenderName(def.name);
         setSenderPhone(def.phone);
-        const resolvedHubCode = def.hubCode || (def.province?.includes('Hồ Chí Minh') ? '07904W001' : 'HUB-DEFAULT');
-        const resolvedHubName = def.hubName || (def.province?.includes('Hồ Chí Minh') ? 'Bưu cục Phường An Nhơn - Gò Vấp' : 'Bưu cục tiếp nhận');
+        const matchedHub = findHubForAddress(allHubs, def.province || '', def.ward || '', def.district || '');
+        const fallbackHub = resolveHubForAddress(def.province || '', def.ward || '', def.district || '');
+        const resolvedHubCode = matchedHub?.code || fallbackHub.hubCode;
+        const resolvedHubName = matchedHub?.name || fallbackHub.hubName;
 
         setSenderAddress({
           province: def.province || '',
@@ -1544,8 +1550,10 @@ export function CreateOrderScreen({ navigation, route }: Props): React.JSX.Eleme
         onSelectAddress={(picked) => {
           setSenderName(picked.name);
           setSenderPhone(picked.phone);
-          const resolvedHubCode = picked.hubCode || (picked.province?.includes('Hồ Chí Minh') ? '07904W001' : 'HUB-DEFAULT');
-          const resolvedHubName = picked.hubName || (picked.province?.includes('Hồ Chí Minh') ? 'Bưu cục Phường An Nhơn - Gò Vấp' : 'Bưu cục tiếp nhận');
+          const matchedHub = findHubForAddress(allHubs, picked.province || '', picked.ward || '', picked.district || '');
+          const fallbackHub = resolveHubForAddress(picked.province || '', picked.ward || '', picked.district || '');
+          const resolvedHubCode = matchedHub?.code || picked.hubCode || fallbackHub.hubCode;
+          const resolvedHubName = matchedHub?.name || picked.hubName || fallbackHub.hubName;
 
           setSenderAddress({
             province: picked.province || '',

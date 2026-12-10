@@ -2,6 +2,7 @@ export type CskhTicketCategory =
   | 'DELIVERY_EXPEDITE'    // Giục giao hàng gấp trong ca
   | 'ADDRESS_CHANGE'       // Yêu cầu đổi địa chỉ / SĐT người nhận
   | 'DAMAGE_COMPLAINT'     // Báo hàng bể vỡ / hư hỏng
+  | 'LOST_IN_TRANSIT'      // Thất lạc / mất hàng
   | 'COURIER_ATTITUDE'     // Phản ánh thái độ bưu tá
   | 'AI_HANDOVER'          // Khách yêu cầu gặp người thật từ Chatbot AI
   | 'COD_DISCREPANCY'      // Thắc mắc / Khiếu nại tiền thu hộ COD
@@ -24,7 +25,8 @@ export type CskhTicketSource =
   | 'AI_CHATBOT'           // Chuyển từ Chatbot AI
   | 'HOTLINE_1900'         // Cuộc gọi tổng đài 1900
   | 'MERCHANT_PORTAL'      // Gửi từ giao diện Shop
-  | 'CUSTOMER_MOBILE';     // Khách gửi từ app mobile
+  | 'CUSTOMER_MOBILE'
+  | 'CUSTOMER_TRACKING';     // Khách gửi từ trang tracking
 
 export interface CskhInternalNote {
   id: string;
@@ -64,6 +66,9 @@ export interface CskhTicket {
   description: string;
   assignedHubCode: string;
   assignedHubName: string;
+  routingStage?: string | null;
+  routingBasis?: string | null;
+  routingReason?: string | null;
   assignedAgent?: string;
   
   // SLA Tracking (24h / 48h limit)

@@ -36,6 +36,7 @@ export class TasksController {
     @Query('status') status?: string,
     @Query('shipmentCode') shipmentCode?: string,
     @Query('pickupRequestId') pickupRequestId?: string,
+    @Query('shipmentCodes') shipmentCodes?: string,
     @Req() request?: AuditRequest,
   ): Promise<Task[]> {
     return this.tasksService.list(
@@ -45,6 +46,7 @@ export class TasksController {
         status,
         shipmentCode,
         pickupRequestId,
+        shipmentCodes,
       },
       getOpsTaskScopeContext(request),
     );
@@ -63,6 +65,14 @@ export class TasksController {
   @Post()
   create(@Body() body: CreateTaskInput): Promise<Task> {
     return this.tasksService.create(body);
+  }
+
+  @Post('redelivery')
+  redeliver(
+    @Body() body: { ndrCaseId: string; courierId: string; note?: string },
+    @Req() request: AuditRequest,
+  ): Promise<Task> {
+    return this.tasksService.dispatchRedelivery(body, getOpsTaskScopeContext(request), getOpsAuditContext(request));
   }
 
   @Post(':id/assign')

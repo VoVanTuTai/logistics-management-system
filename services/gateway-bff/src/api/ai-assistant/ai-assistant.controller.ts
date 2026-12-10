@@ -11,12 +11,51 @@ import {
 } from '@nestjs/common';
 import type { Request, Response } from 'express';
 import { ServiceRegistryClient } from '../../infrastructure/clients/service-registry.client';
+import { AuthServiceClient } from '../../infrastructure/clients/auth-service.client';
 
 @Controller('api/v1/ai-assistant')
 export class AiAssistantController {
   private readonly logger = new Logger(AiAssistantController.name);
 
-  constructor(private readonly serviceRegistryClient: ServiceRegistryClient) {}
+  constructor(
+    private readonly serviceRegistryClient: ServiceRegistryClient,
+    private readonly authServiceClient: AuthServiceClient,
+  ) {}
+
+  private async canonicalBody(request: Request, body: any): Promise<Record<string, unknown>> {
+    const next = { ...(body || {}) } as Record<string, unknown>;
+    const token = /^Bearer\s+(\S+)$/i.exec(request.headers.authorization ?? '')?.[1];
+    if (!token) {
+      delete next.userId;
+      delete next.userPhone;
+      delete next.userName;
+      next.senderRole = 'GUEST';
+      return next;
+    }
+    try {
+      const session = await this.authServiceClient.introspect(token);
+      if (session.active && session.user?.id) {
+        const roles = Array.isArray(session.user.roles) ? session.user.roles.map((r) => String(r).toUpperCase()) : [];
+        next.userId = session.user.id;
+        next.userPhone = session.user.phone || session.user.username;
+        next.userName = session.user.displayName || session.user.username;
+        next.senderRole = roles.includes('MERCHANT') ? 'MERCHANT' : 'CUSTOMER';
+      } else {
+        this.logger.warn('AI assistant auth introspect returned inactive session; falling back to GUEST');
+        delete next.userId;
+        delete next.userPhone;
+        delete next.userName;
+        next.senderRole = 'GUEST';
+      }
+    } catch (err: any) {
+      this.logger.warn(`AI assistant auth introspect failed (${err?.message || 'unknown'}); falling back to GUEST`);
+      delete next.userId;
+      delete next.userPhone;
+      delete next.userName;
+      next.senderRole = 'GUEST';
+    }
+    return next;
+  }
 
   private getChatbotBaseUrl(): string {
     try {
@@ -47,7 +86,7 @@ export class AiAssistantController {
   }
 
   @Post('message')
-  async sendMessage(@Body() body: any): Promise<any> {
+  async sendMessage(@Req() request: Request, @Body() body: any): Promise<any> {
     const baseUrl = this.getChatbotBaseUrl();
     this.logger.log(`Proxying chat message to ${baseUrl}/api/v1/chat/message`);
 
@@ -55,7 +94,7 @@ export class AiAssistantController {
       const resp = await fetch(`${baseUrl}/api/v1/chat/message`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
+        body: JSON.stringify(await this.canonicalBody(request, body)),
         signal: AbortSignal.timeout(45000),
       });
 
@@ -79,7 +118,7 @@ export class AiAssistantController {
   }
 
   @Post('stream')
-  async streamMessage(@Body() body: any, @Res() res: Response): Promise<void> {
+  async streamMessage(@Req() request: Request, @Body() body: any, @Res() res: Response): Promise<void> {
     const baseUrl = this.getChatbotBaseUrl();
     this.logger.log(`Proxying SSE chat stream to ${baseUrl}/api/v1/chat/stream`);
 
@@ -87,7 +126,7 @@ export class AiAssistantController {
       const upstream = await fetch(`${baseUrl}/api/v1/chat/stream`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
+        body: JSON.stringify(await this.canonicalBody(request, body)),
       });
 
       if (!upstream.ok) {

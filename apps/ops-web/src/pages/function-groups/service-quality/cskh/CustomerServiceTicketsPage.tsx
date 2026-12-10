@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   AlertTriangle,
@@ -29,7 +29,7 @@ import {
   X,
   Zap,
 } from 'lucide-react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 
 import {
   CSKH_CATEGORY_LABELS,
@@ -37,6 +37,7 @@ import {
   CSKH_SOURCE_LABELS,
   CSKH_STATUS_LABELS,
   addCskhInternalNoteApi,
+  assignCskhTicketHubApi,
   computeCskhStats,
   escalateCskhTicketToClaimApi,
   fetchCskhTicketsApi,
@@ -47,7 +48,12 @@ import type {
   CskhTicketStatus,
   TicketAttachment,
 } from '../../../../features/cskh/cskh.types';
+import { masterdataClient } from '../../../../features/masterdata/masterdata.client';
+import type { HubDto } from '../../../../features/masterdata/masterdata.types';
+import { resolveOpsActor } from '../../../../features/permissions/opsPermissions';
 import { routePaths } from '../../../../navigation/routes';
+import { useAuthStore } from '../../../../store/authStore';
+import { resolveHubScope } from '../../../../utils/hubScopeResolver';
 import { normalizeMinioMediaUrl } from '../../../../utils/minioUtils';
 import { CopyableShipmentCode } from '../../../shared/CopyableShipmentCode';
 import { CustomerServiceTicketsTable } from './CustomerServiceTicketsTable';
@@ -82,12 +88,41 @@ const QUICK_RESOLUTIONS = [
   'Đã rà soát kho bưu cục, tìm thấy hàng và xuất chuyến phát bổ sung.',
 ];
 
+const ROUTING_BASIS_LABELS: Record<string, string> = {
+  ORIGIN_PICKUP_UNIT: 'Bưu cục lấy hàng (Chưa lấy)',
+  LAST_CUSTODY_HUB: 'Hub giữ / xuất quét gần nhất (Chain of Custody)',
+  DESTINATION_DELIVERY_UNIT: 'Bưu cục phát đích',
+  ORIGIN_RETURN_UNIT: 'Bưu cục gốc (Hoàn trả)',
+  HQ_CSKH_TRIAGE: 'Trung tâm CSKH Toàn quốc (HQ)',
+  MANUAL_OPS_ASSIGNMENT: 'Điều phối chuyển tuyến thủ công',
+};
+
+const CUSTODY_STAGE_LABELS: Record<string, string> = {
+  PRE_PICKUP: 'Chưa lấy hàng / Chờ bưu tá lấy',
+  AT_ORIGIN_HUB: 'Đã lấy hàng — Lưu kho đầu gửi',
+  IN_TRANSIT_LINEHAUL: 'Đang trung chuyển đường trục',
+  AT_TRANSIT_HUB: 'Đang lưu kho Hub trung chuyển',
+  AT_DESTINATION_HUB: 'Đã nhập kho Bưu cục phát',
+  OUT_FOR_DELIVERY: 'Đang giao hàng / Xử lý NDR chặng cuối',
+  DELIVERED: 'Đã giao hàng thành công',
+  RETURN_IN_PROGRESS: 'Đang chuyển hoàn về người gửi',
+  RETURNED: 'Đã hoàn trả về Bưu cục gốc',
+  CANCELLED: 'Đơn hàng đã hủy',
+  UNKNOWN_SHIPMENT: 'Vận đơn chưa có dữ liệu kho',
+};
+
 export function CustomerServiceTicketsPage(): React.JSX.Element {
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const refetchedTicketParamRef = useRef<string | null>(null);
+  const session = useAuthStore((state) => state.session);
+  const accessToken = session?.tokens.accessToken ?? null;
 
   // State
   const [tickets, setTickets] = useState<CskhTicket[]>([]);
+  const [masterHubs, setMasterHubs] = useState<HubDto[]>([]);
   const [isLoading, setIsLoading] = useState<boolean>(true);
+  const [loadError, setLoadError] = useState('');
   const [selectedTicket, setSelectedTicket] = useState<CskhTicket | null>(null);
   const [previewMedia, setPreviewMedia] = useState<TicketAttachment | null>(null);
 
@@ -103,14 +138,49 @@ export function CustomerServiceTicketsPage(): React.JSX.Element {
   const [quickNoteText, setQuickNoteText] = useState<string>('');
   const [isSubmittingQuickNote, setIsSubmittingQuickNote] = useState<boolean>(false);
 
-  // Drawer / Note input
+  // Drawer / Note / Transfer inputs
   const [newNoteText, setNewNoteText] = useState<string>('');
   const [isSubmittingNote, setIsSubmittingNote] = useState<boolean>(false);
   const [resolutionInput, setResolutionInput] = useState<string>('');
   const [isResolving, setIsResolving] = useState<boolean>(false);
+  const [isTransferOpen, setIsTransferOpen] = useState<boolean>(false);
+  const [transferHubCode, setTransferHubCode] = useState<string>('');
+  const [transferReason, setTransferReason] = useState<string>('');
+  const [isTransferring, setIsTransferring] = useState<boolean>(false);
+
+  useEffect(() => {
+    if (!accessToken) return;
+    let active = true;
+    masterdataClient
+      .listHubs(accessToken, { isActive: 'true' })
+      .then((rows) => {
+        if (active && Array.isArray(rows)) setMasterHubs(rows);
+      })
+      .catch(() => {
+        // Keep graceful fallback without blocking CSKH inbox
+      });
+    return () => {
+      active = false;
+    };
+  }, [accessToken]);
+
+  const operatorScopeLabel = useMemo(() => {
+    if (!session?.user) return null;
+    const roles = session.user.roles ?? [];
+    const hubCodes = session.user.hubCodes ?? [];
+    const actor = resolveOpsActor(session.user.username, roles, hubCodes);
+    const scope = resolveHubScope(masterHubs, hubCodes, actor, roles);
+    if (roles.includes('HUB_OPS') && !roles.includes('PROVINCIAL_OPS') && !roles.includes('REGIONAL_OPS')) {
+      const wardCode = hubCodes.find((c) => /^\d{5,}W\d+$/i.test(c)) || hubCodes[0];
+      const wardHub = masterHubs.find((h) => h.code.toUpperCase() === (wardCode || '').toUpperCase());
+      return wardHub ? `${wardHub.name} (${wardHub.code})` : wardCode || scope.scopeLabel;
+    }
+    return scope.scopeLabel;
+  }, [session, masterHubs]);
 
   const loadTickets = async () => {
     setIsLoading(true);
+    setLoadError('');
     try {
       const data = await fetchCskhTicketsApi();
       setTickets(data);
@@ -119,7 +189,7 @@ export function CustomerServiceTicketsPage(): React.JSX.Element {
         if (refreshed) setSelectedTicket(refreshed);
       }
     } catch (err) {
-      console.error('Failed to load tickets', err);
+      setLoadError(err instanceof Error ? err.message : 'Không tải được phiếu khiếu nại từ máy chủ.');
     } finally {
       setIsLoading(false);
     }
@@ -127,7 +197,61 @@ export function CustomerServiceTicketsPage(): React.JSX.Element {
 
   useEffect(() => {
     loadTickets();
+    const interval = setInterval(() => {
+      loadTickets();
+    }, 15000);
+    const handleFocus = () => {
+      loadTickets();
+    };
+    window.addEventListener('focus', handleFocus);
+    return () => {
+      clearInterval(interval);
+      window.removeEventListener('focus', handleFocus);
+    };
   }, []);
+
+  const requestedTicketParam = (
+    searchParams.get('ticket') ||
+    searchParams.get('ticketCode') ||
+    ''
+  ).trim();
+
+  useEffect(() => {
+    if (!requestedTicketParam) {
+      refetchedTicketParamRef.current = null;
+      return;
+    }
+    if (isLoading) return;
+
+    const normalized = requestedTicketParam.toLowerCase();
+    const matched = tickets.find(
+      (t) =>
+        t.ticketCode.toLowerCase() === normalized ||
+        t.id.toLowerCase() === normalized ||
+        t.shipmentCode.toLowerCase() === normalized,
+    );
+
+    if (matched) {
+      setActiveCategoryTab('ALL');
+      setSelectedStatus('ALL');
+      setSelectedPriority('ALL');
+      setSelectedHub('ALL');
+      setSearchQuery('');
+      setSelectedTicket(matched);
+      refetchedTicketParamRef.current = null;
+
+      const nextParams = new URLSearchParams(searchParams);
+      nextParams.delete('ticket');
+      nextParams.delete('ticketCode');
+      setSearchParams(nextParams, { replace: true });
+      return;
+    }
+
+    if (refetchedTicketParamRef.current !== normalized) {
+      refetchedTicketParamRef.current = normalized;
+      void loadTickets();
+    }
+  }, [requestedTicketParam, isLoading, tickets, searchParams, setSearchParams]);
 
   // Compute stats
   const stats = useMemo(() => computeCskhStats(tickets), [tickets]);
@@ -358,6 +482,28 @@ export function CustomerServiceTicketsPage(): React.JSX.Element {
     }
   };
 
+  const handleAssignHubSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedTicket || !transferHubCode.trim() || isTransferring) return;
+    setIsTransferring(true);
+    try {
+      const updated = await assignCskhTicketHubApi(
+        selectedTicket.id,
+        transferHubCode.trim(),
+        transferReason.trim() || undefined,
+        session?.user?.displayName || session?.user?.username,
+      );
+      setSelectedTicket(updated);
+      setTickets((prev) => prev.map((t) => (t.id === updated.id ? updated : t)));
+      setIsTransferOpen(false);
+      setTransferReason('');
+    } catch (err) {
+      alert(err instanceof Error ? err.message : 'Không thể chuyển tuyến bưu cục. Vui lòng thử lại!');
+    } finally {
+      setIsTransferring(false);
+    }
+  };
+
   const isSelectedClosed = selectedTicket
     ? selectedTicket.status === 'RESOLVED' || selectedTicket.status === 'CLOSED'
     : false;
@@ -377,6 +523,17 @@ export function CustomerServiceTicketsPage(): React.JSX.Element {
         </div>
 
         <div className="cskh-header-actions">
+          {operatorScopeLabel && (
+            <div
+              className="cskh-inbound-live-badge"
+              style={{ background: '#eff6ff', borderColor: '#bfdbfe', color: '#1d4ed8' }}
+              title="Phạm vi bưu cục được phân quyền xử lý khiếu nại"
+            >
+              <Building2 size={13} />
+              <span>Phạm vi: {operatorScopeLabel}</span>
+            </div>
+          )}
+
           <div className="cskh-inbound-live-badge" title="Cổng tiếp nhận khiếu nại tự động đa kênh">
             <span className="cskh-live-dot" />
             <span>Tiếp nhận tự động đa kênh</span>
@@ -590,10 +747,16 @@ export function CustomerServiceTicketsPage(): React.JSX.Element {
       </div>
 
       {/* Modernized Space-Optimized CSKH Tickets Table */}
+      {loadError && <p role="alert" style={{ color: '#B91C1C', padding: 12 }}>{loadError}</p>}
       <CustomerServiceTicketsTable
         tickets={filteredTickets}
         selectedTicket={selectedTicket}
-        onSelectTicket={(ticket) => setSelectedTicket(ticket)}
+        onSelectTicket={(ticket) => {
+          setSelectedTicket(ticket);
+          setIsTransferOpen(false);
+          setTransferHubCode(ticket.assignedHubCode || '');
+          setTransferReason('');
+        }}
         onQuickAddNote={(ticket) => {
           setQuickNoteTicket(ticket);
           setQuickNoteText('');
@@ -814,16 +977,152 @@ export function CustomerServiceTicketsPage(): React.JSX.Element {
                   </div>
 
                   <div>
-                    <span style={{ color: '#64748b', display: 'block', fontSize: '11px' }}>Bưu cục điều phối</span>
+                    <span style={{ color: '#64748b', display: 'block', fontSize: '11px' }}>Bưu cục / Đơn vị tiếp nhận</span>
                     <strong style={{ color: '#0f172a', display: 'block', marginTop: '2px' }}>
                       {selectedTicket.assignedHubName}
+                      {selectedTicket.assignedHubCode ? (
+                        <span style={{ marginLeft: 6, fontSize: 11, fontFamily: 'monospace', color: '#1d4ed8' }}>
+                          ({selectedTicket.assignedHubCode})
+                        </span>
+                      ) : null}
                     </strong>
                     <div style={{ color: '#64748b', fontSize: '11px', marginTop: '2px' }}>
                       Phân loại: <span className="font-semibold">{CSKH_CATEGORY_LABELS[selectedTicket.category]?.label || selectedTicket.category}</span>
                     </div>
+                    {!isSelectedClosed && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setIsTransferOpen((v) => !v);
+                          setTransferHubCode(selectedTicket.assignedHubCode || '');
+                        }}
+                        className="cskh-btn-secondary"
+                        style={{ marginTop: 6, padding: '3px 8px', fontSize: '11px', height: '24px' }}
+                      >
+                        <Building2 size={11} />
+                        {isTransferOpen ? 'Đóng chuyển tuyến' : 'Chuyển tuyến Hub'}
+                      </button>
+                    )}
                   </div>
                 </div>
               </div>
+
+              {/* Chain-of-Custody Routing Rationale Audit Box */}
+              {(selectedTicket.routingReason || selectedTicket.routingBasis || selectedTicket.routingStage) && (
+                <div
+                  style={{
+                    backgroundColor: '#f8fafc',
+                    border: '1px solid #cbd5e1',
+                    borderRadius: '8px',
+                    padding: '10px 12px',
+                    fontSize: '11.5px',
+                    color: '#334155',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: '4px',
+                  }}
+                >
+                  <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+                    <strong style={{ color: '#0f172a', display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                      <Building2 size={13} className="text-blue-600" />
+                      Nguyên lý định tuyến trách nhiệm
+                    </strong>
+                    {selectedTicket.routingBasis && (
+                      <span
+                        style={{
+                          fontSize: '10.5px',
+                          fontWeight: 700,
+                          padding: '2px 7px',
+                          borderRadius: '9999px',
+                          backgroundColor: '#e0f2fe',
+                          color: '#0369a1',
+                          border: '1px solid #bae6fd',
+                        }}
+                      >
+                        {ROUTING_BASIS_LABELS[selectedTicket.routingBasis] || selectedTicket.routingBasis}
+                      </span>
+                    )}
+                  </div>
+                  {selectedTicket.routingStage && (
+                    <div style={{ fontSize: '11px', color: '#475569' }}>
+                      Chặng vận đơn lúc tiếp nhận:{' '}
+                      <strong>{CUSTODY_STAGE_LABELS[selectedTicket.routingStage] || selectedTicket.routingStage}</strong>
+                    </div>
+                  )}
+                  {selectedTicket.routingReason && (
+                    <p style={{ margin: 0, lineHeight: 1.45, color: '#1e293b' }}>
+                      {selectedTicket.routingReason}
+                    </p>
+                  )}
+                </div>
+              )}
+
+              {/* Hub Transfer Form */}
+              {isTransferOpen && !isSelectedClosed && (
+                <form
+                  onSubmit={handleAssignHubSubmit}
+                  style={{
+                    backgroundColor: '#eff6ff',
+                    border: '1px solid #bfdbfe',
+                    borderRadius: '8px',
+                    padding: '12px',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: '8px',
+                  }}
+                >
+                  <div style={{ fontSize: '12px', fontWeight: 700, color: '#1e3a8a' }}>
+                    Chuyển tuyến Bưu cục phụ trách (Ghi nhận Audit Trail)
+                  </div>
+                  {masterHubs.length > 0 ? (
+                    <select
+                      className="cskh-select"
+                      value={transferHubCode}
+                      onChange={(e) => setTransferHubCode(e.target.value)}
+                      required
+                    >
+                      <option value="">-- Chọn Bưu cục / Hub tiếp nhận mới --</option>
+                      {masterHubs.map((hub) => (
+                        <option key={hub.code} value={hub.code}>
+                          [{hub.code}] {hub.name}
+                        </option>
+                      ))}
+                    </select>
+                  ) : (
+                    <input
+                      type="text"
+                      className="cskh-search-input"
+                      placeholder="Nhập mã bưu cục Masterdata (VD: 00103W001)..."
+                      value={transferHubCode}
+                      onChange={(e) => setTransferHubCode(e.target.value.toUpperCase())}
+                      required
+                    />
+                  )}
+                  <input
+                    type="text"
+                    className="cskh-search-input"
+                    placeholder="Lý do chuyển tuyến (VD: Hàng đã nhập kho bưu cục phát 00103W001)..."
+                    value={transferReason}
+                    onChange={(e) => setTransferReason(e.target.value)}
+                  />
+                  <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+                    <button
+                      type="button"
+                      className="cskh-btn-secondary"
+                      onClick={() => setIsTransferOpen(false)}
+                    >
+                      Hủy
+                    </button>
+                    <button
+                      type="submit"
+                      className="cskh-btn-primary"
+                      disabled={isTransferring || !transferHubCode.trim()}
+                    >
+                      {isTransferring ? 'Đang chuyển...' : 'Xác nhận chuyển Hub'}
+                    </button>
+                  </div>
+                </form>
+              )}
 
               {/* Title & Issue Description */}
               <div>

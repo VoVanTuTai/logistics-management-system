@@ -65,6 +65,7 @@ export interface CreateShipmentMetadata {
 }
 
 export interface ShipmentResponse {
+  courierAssignments?: unknown;
   id: string;
   code: string;
   currentStatus: string;

@@ -11,6 +11,7 @@ import {
   Platform,
   ActivityIndicator,
   Keyboard,
+  Linking,
 } from 'react-native';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import Constants from 'expo-constants';
@@ -22,9 +23,13 @@ import {
   parseWardAndDistrict,
   type ResolvedWard,
 } from '../utils/vietnamProvincesData';
+import { normalizeLocation } from '../utils/hubMatching';
 import { customerApiClient } from '../services/api/client';
-import { authStore } from '../store/authStore';
+import { authStore, useAuthSession } from '../store/authStore';
 import { appEnv } from '../utils/env';
+import { ClaimTicketForm, type ClaimTicketData, type ClaimFormDefaults } from './ClaimTicketForm';
+import { CustomerComplaintsModal } from './CustomerComplaintsModal';
+import { cskhApi } from '../services/api/cskh.api';
 import { colors, spacing, shadows, borderRadius } from '../theme';
 
 export interface ShipmentCard {
@@ -44,6 +49,18 @@ export interface ActionChip {
   icon?: string;
 }
 
+export interface RedeliveryConfirmationMobile {
+  trackingCode: string;
+  preferredTime: string;
+  itemName?: string;
+  receiverName?: string;
+  receiverPhone?: string;
+  receiverAddress?: string;
+  destinationHubName?: string;
+  currentStatusText?: string;
+  feePolicy: string;
+}
+
 interface ChatMessage {
   id: string;
   sender: 'user' | 'bot';
@@ -54,7 +71,12 @@ interface ChatMessage {
   shipmentCards?: ShipmentCard[];
   actionChips?: ActionChip[];
   orderFormRequested?: boolean;
+  orderFormData?: any;
   orderConfirmation?: any;
+  claimFormRequested?: boolean;
+  claimFormData?: ClaimFormDefaults;
+  redeliveryConfirmation?: RedeliveryConfirmationMobile;
+  redeliveryConfirmationResolved?: 'CONFIRMED' | 'CANCELLED';
 }
 
 const QUICK_SUGGESTIONS = [
@@ -82,6 +104,11 @@ const QUICK_SUGGESTIONS = [
     icon: 'calculator-outline' as const,
     label: 'Dự toán cước IATA',
     query: 'Dự toán cước bưu kiện tiêu chuẩn 2kg từ TP.HCM đi Hà Nội',
+  },
+  {
+    icon: 'warning-outline' as const,
+    label: 'Khiếu nại đơn hàng',
+    query: 'Mở form khiếu nại',
   },
   {
     icon: 'shield-checkmark-outline' as const,
@@ -115,7 +142,7 @@ const RenderFormattedMessage: React.FC<FormattedMessageProps> = ({ text, isUser 
     return <Text style={[styles.messageText, styles.messageTextUser]}>{text}</Text>;
   }
 
-  // 1. Tiền xử lý: chuẩn hóa công thức toán LaTeX sang văn bản thuần túy, dọn sạch backticks và dấu sao thô
+  // 1. Tiền xử lý: chuẩn hóa công thức toán LaTeX sang văn bản thuần túy, dọn sạch backticks, dấu sao thô, bảng và phân cách
   const cleanText = text
     .replace(/\\frac\{([^}]+)\}\{([^}]+)\}/g, '($1) / $2')
     .replace(/\\(?:text|mathrm|mathbf|textit)\{([^}]*)\}/g, '$1')
@@ -135,6 +162,13 @@ const RenderFormattedMessage: React.FC<FormattedMessageProps> = ({ text, isUser 
     .replace(/`([^`]+)`/g, '$1')
     .replace(/`/g, '')
     .replace(/\*{3,}/g, '**')
+    // Sửa lỗi lệch sao (*tiêu đề** -> **tiêu đề**, **tiêu đề* -> **tiêu đề**)
+    .replace(/(^|[^\*])\*([^*\n]+)\*\*/g, '$1**$2**')
+    .replace(/\*\*([^*\n]+)\*([^\*]|$)/g, '**$1**$2')
+    // Chuẩn hóa đường kẻ ngang (-- hoặc ---)
+    .replace(/^\s*--+\s*$/gm, '---')
+    // Loại bỏ dòng trống xen giữa các hàng của bảng markdown
+    .replace(/(\|.*?\|)\s*\n\s*\n\s*(\|)/g, '$1\n$2')
     .replace(/(^|\n)\s*([•\-\*])\s*\n+(\s*)/g, '$1• ');
 
   const rawLines = cleanText.split('\n');
@@ -165,43 +199,129 @@ const RenderFormattedMessage: React.FC<FormattedMessageProps> = ({ text, isUser 
     });
   };
 
+  // Gom các dòng bảng markdown (| cột 1 | cột 2 |) thành khối bảng
+  type MobileRenderBlock =
+    | { type: 'table'; headers: string[]; rows: string[][] }
+    | { type: 'line'; line: string };
+
+  const blocks: MobileRenderBlock[] = [];
+  let currentTableLines: string[] = [];
+
+  const flushTable = () => {
+    if (currentTableLines.length >= 2) {
+      const parsedRows = currentTableLines.map((l) =>
+        l
+          .replace(/^\|/, '')
+          .replace(/\|$/, '')
+          .split('|')
+          .map((c) => c.trim())
+      );
+      const headers = parsedRows[0];
+      const dataRows = parsedRows.slice(1).filter((row) => !row.every((c) => /^[-:\s]+$/.test(c)));
+      blocks.push({ type: 'table', headers, rows: dataRows });
+    } else {
+      currentTableLines.forEach((l) => blocks.push({ type: 'line', line: l }));
+    }
+    currentTableLines = [];
+  };
+
+  for (let i = 0; i < lines.length; i++) {
+    const trimmed = lines[i].trim();
+    if (trimmed.startsWith('|') && trimmed.endsWith('|') && trimmed.length > 2) {
+      currentTableLines.push(trimmed);
+    } else {
+      if (currentTableLines.length > 0) {
+        flushTable();
+      }
+      blocks.push({ type: 'line', line: lines[i] });
+    }
+  }
+  if (currentTableLines.length > 0) {
+    flushTable();
+  }
+
   return (
     <View style={styles.formattedContainer}>
-      {lines.map((line, idx) => {
-        const trimmed = line.trim();
-        if (!trimmed) {
-          return <View key={idx} style={styles.emptyLineSpacer} />;
+      {blocks.map((block, bIdx) => {
+        if (block.type === 'table') {
+          return (
+            <View key={`table-${bIdx}`} style={styles.tableContainer}>
+              <View style={styles.tableHeaderRow}>
+                {block.headers.map((h, hIdx) => (
+                  <Text key={hIdx} style={styles.tableHeaderCell}>
+                    {renderInlineBold(h, `th-${bIdx}-${hIdx}`)}
+                  </Text>
+                ))}
+              </View>
+              {block.rows.map((row, rIdx) => (
+                <View key={rIdx} style={styles.tableDataRow}>
+                  {row.map((cell, cIdx) => (
+                    <Text key={cIdx} style={styles.tableCell}>
+                      {renderInlineBold(cell, `td-${bIdx}-${rIdx}-${cIdx}`)}
+                    </Text>
+                  ))}
+                </View>
+              ))}
+            </View>
+          );
         }
 
-        // 1. Dòng gạch đầu dòng (• hoặc - hoặc *)
-        if (trimmed.startsWith('•') || trimmed.startsWith('-') || trimmed.startsWith('*')) {
-          const itemContent = trimmed.replace(/^[•\-\*]\s*/, '');
+        const trimmed = block.line.trim();
+        if (!trimmed) {
+          return <View key={`sp-${bIdx}`} style={styles.emptyLineSpacer} />;
+        }
+
+        // Đường kẻ ngang (--- hoặc --)
+        if (trimmed === '---' || /^[-*_]{2,}$/.test(trimmed)) {
+          return <View key={`hr-${bIdx}`} style={styles.horizontalDivider} />;
+        }
+
+        // Tiêu đề Section (# hoặc **Tiêu đề** hoặc ngắn kết thúc bằng ':')
+        const isMarkdownHeader = /^#{1,4}\s+/.test(trimmed);
+        const isBoldOnlyHeader = /^\*\*[^*]+\*\*:?$/.test(trimmed);
+        const isShortColonHeader = trimmed.length < 80 && trimmed.endsWith(':') && !trimmed.startsWith('•') && !trimmed.startsWith('-');
+        if (isMarkdownHeader || isBoldOnlyHeader || isShortColonHeader) {
+          const cleanHdr = trimmed.replace(/^#+\s*/, '');
           return (
-            <View key={idx} style={styles.bulletRow}>
+            <View key={`hdr-${bIdx}`} style={styles.sectionHeaderRow}>
+              <Text style={styles.sectionHeaderText}>
+                {renderInlineBold(cleanHdr, `hdr-${bIdx}`)}
+              </Text>
+            </View>
+          );
+        }
+
+        // Dòng danh sách có đánh số (1. hoặc 2. ...)
+        const numMatch = trimmed.match(/^(\d+)\.\s+(.*)/);
+        if (numMatch) {
+          return (
+            <View key={`num-${bIdx}`} style={styles.numberedRow}>
+              <Text style={styles.numberedPrefix}>{numMatch[1]}.</Text>
+              <Text style={styles.bulletTextWrapper}>
+                {renderInlineBold(numMatch[2], `num-${bIdx}`)}
+              </Text>
+            </View>
+          );
+        }
+
+        // Dòng gạch đầu dòng (• hoặc - hoặc * nhưng KHÔNG PHẢI **)
+        const isBullet = /^(?:[•\-]|(?:\*(?!\*)))\s+/.test(trimmed);
+        if (isBullet) {
+          const itemContent = trimmed.replace(/^(?:[•\-]|(?:\*(?!\*)))\s+/, '');
+          return (
+            <View key={`bullet-${bIdx}`} style={styles.bulletRow}>
               <View style={styles.bulletDot} />
               <Text style={styles.bulletTextWrapper}>
-                {renderInlineBold(itemContent, `bullet-${idx}`)}
+                {renderInlineBold(itemContent, `bullet-${bIdx}`)}
               </Text>
             </View>
           );
         }
 
-        // 2. Dòng tiêu đề mục / Section có emoji hoặc viết hoa ngắn
-        const isHeader = /^[📦📍🏷️👤💰🏢⏰🚚📋💡✅❌⚠️]/.test(trimmed) && trimmed.length < 80;
-        if (isHeader) {
-          return (
-            <View key={idx} style={styles.sectionHeaderRow}>
-              <Text style={styles.sectionHeaderText}>
-                {renderInlineBold(trimmed, `hdr-${idx}`)}
-              </Text>
-            </View>
-          );
-        }
-
-        // 3. Dòng thông thường
+        // Dòng thông thường
         return (
-          <Text key={idx} style={[styles.messageText, styles.messageTextBot, styles.paragraphText]}>
-            {renderInlineBold(trimmed, `p-${idx}`)}
+          <Text key={`p-${bIdx}`} style={[styles.messageText, styles.messageTextBot, styles.paragraphText]}>
+            {renderInlineBold(trimmed, `p-${bIdx}`)}
           </Text>
         );
       })}
@@ -247,33 +367,156 @@ export interface OrderFormDataMobile {
   notes?: string;
 }
 
+const normalizeAdminTextMobile = (value?: string | null): string =>
+  (value || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd')
+    .replace(/Đ/g, 'd')
+    .toLowerCase()
+    .replace(/[^\w\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+const stripWardPrefixMobile = (value?: string | null): string =>
+  normalizeAdminTextMobile(value).replace(/^(?:phuong|xa|thi tran|p|x|tt)\s+/i, '').trim();
+
+const stripDistrictPrefixMobile = (value?: string | null): string =>
+  normalizeAdminTextMobile(value).replace(/^(?:thanh pho|tp|quan|q|huyen|h|thi xa|tx)\s+/i, '').trim();
+
+const resolveProvinceOptionMobile = (rawCity?: string, fallback = 'TP. Hồ Chí Minh'): string => {
+  if (!rawCity?.trim()) return fallback;
+  const norm = normalizeLocation(rawCity);
+  const compact = normalizeAdminTextMobile(rawCity);
+  if (/^(?:hcm|tphcm|tp hcm|ho chi minh|sai gon|saigon)$/.test(norm) || /\b(?:tphcm|tp hcm|ho chi minh|sai gon)\b/.test(compact)) {
+    return 'TP. Hồ Chí Minh';
+  }
+  if (compact === 'hue' || compact === 'tp hue' || compact === 'thanh pho hue' || norm === 'hue') {
+    return 'Thừa Thiên Huế';
+  }
+  if (compact === 'vung tau' || compact === 'tp vung tau' || compact === 'ba ria') {
+    return 'Bà Rịa - Vũng Tàu';
+  }
+  const exact = ALL_VIETNAMESE_PROVINCES.find(
+    (p) => normalizeLocation(p) === norm || normalizeAdminTextMobile(p) === compact,
+  );
+  if (exact) return exact;
+  const partial = ALL_VIETNAMESE_PROVINCES.find((p) => {
+    const np = normalizeLocation(p);
+    return Boolean(np && norm && (np.includes(norm) || norm.includes(np)));
+  });
+  return partial || fallback;
+};
+
+const findMatchingWardOptionMobile = (
+  wards: ResolvedWard[],
+  rawWard?: string,
+  rawDistrict?: string,
+): ResolvedWard | undefined => {
+  if (!wards.length) return undefined;
+  const parsed = parseWardAndDistrict(rawWard || '');
+  const cleanWard = parsed.wardName || rawWard?.trim() || '';
+  const targetWard = stripWardPrefixMobile(cleanWard);
+  const targetDistrict = stripDistrictPrefixMobile(rawDistrict || parsed.district || '');
+
+  if (rawWard?.trim()) {
+    const targetDisplay = normalizeAdminTextMobile(rawWard);
+    const wardMatches = wards.filter((w) => {
+      const candidateWard = stripWardPrefixMobile(w.wardName || parseWardAndDistrict(w.name).wardName);
+      return Boolean(targetWard && candidateWard === targetWard) || normalizeLocation(w.wardName || w.name) === normalizeLocation(cleanWard);
+    });
+    if (wardMatches.length > 0) {
+      if (targetDistrict) {
+        const distMatch = wardMatches.find((w) => {
+          const d = stripDistrictPrefixMobile(w.district);
+          return d === targetDistrict || (Boolean(d) && (d.includes(targetDistrict) || targetDistrict.includes(d)));
+        });
+        if (distMatch) return distMatch;
+      }
+      return wardMatches[0];
+    }
+    const displayMatch = wards.find((w) => normalizeAdminTextMobile(w.name) === targetDisplay);
+    if (displayMatch) return displayMatch;
+  }
+
+  if (targetDistrict) {
+    return wards.find((w) => {
+      const d = stripDistrictPrefixMobile(w.district);
+      return d === targetDistrict || (Boolean(d) && (d.includes(targetDistrict) || targetDistrict.includes(d)));
+    });
+  }
+  return undefined;
+};
+
+const resolveInitialWardValueMobile = (
+  city: string,
+  rawWard: string | undefined,
+  rawDistrict: string | undefined,
+  hasLocationContext: boolean,
+  defaultWard: string,
+): string => {
+  if (!hasLocationContext && !rawWard?.trim() && !rawDistrict?.trim()) {
+    return defaultWard;
+  }
+  const wards = getWardsForProvinceName(city);
+  const match = findMatchingWardOptionMobile(wards, rawWard, rawDistrict);
+  if (match) return match.name;
+  if (rawWard?.trim()) {
+    return rawDistrict?.trim() && !rawWard.includes('(')
+      ? `${rawWard.trim()} (${rawDistrict.trim()})`
+      : rawWard.trim();
+  }
+  return '';
+};
+
 const OrderCreationFormMobile: React.FC<{
   defaultSenderName?: string;
   defaultSenderPhone?: string;
+  initialData?: Partial<OrderFormDataMobile>;
   onSubmit: (data: OrderFormDataMobile) => void;
   onCancel: () => void;
   disabled?: boolean;
-}> = ({ defaultSenderName = '', defaultSenderPhone = '', onSubmit, onCancel, disabled = false }) => {
-  const [senderName, setSenderName] = useState(defaultSenderName);
-  const [senderPhone, setSenderPhone] = useState(defaultSenderPhone);
-  const [senderCity, setSenderCity] = useState('TP. Hồ Chí Minh');
-  const [senderWard, setSenderWard] = useState('Phường An Nhơn (Quận Gò Vấp)');
-  const [senderAddress, setSenderAddress] = useState('');
+}> = ({ defaultSenderName = '', defaultSenderPhone = '', initialData, onSubmit, onCancel, disabled = false }) => {
+  const initialSenderCity = resolveProvinceOptionMobile(initialData?.senderCity, 'TP. Hồ Chí Minh');
+  const hasSenderLocContext = Boolean(initialData?.senderCity || initialData?.senderWard || initialData?.senderDistrict);
+  const initialSenderWard = resolveInitialWardValueMobile(
+    initialSenderCity,
+    initialData?.senderWard,
+    initialData?.senderDistrict,
+    hasSenderLocContext,
+    'Phường An Nhơn (Quận Gò Vấp)',
+  );
 
-  const [receiverName, setReceiverName] = useState('');
-  const [receiverPhone, setReceiverPhone] = useState('');
-  const [receiverCity, setReceiverCity] = useState('Hà Nội');
-  const [receiverWard, setReceiverWard] = useState('Phường Tràng Tiền (Quận Hoàn Kiếm)');
-  const [receiverAddress, setReceiverAddress] = useState('');
+  const initialReceiverCity = resolveProvinceOptionMobile(initialData?.receiverCity, 'Hà Nội');
+  const hasReceiverLocContext = Boolean(initialData?.receiverCity || initialData?.receiverWard || initialData?.receiverDistrict);
+  const initialReceiverWard = resolveInitialWardValueMobile(
+    initialReceiverCity,
+    initialData?.receiverWard,
+    initialData?.receiverDistrict,
+    hasReceiverLocContext,
+    'Phường Tràng Tiền (Quận Hoàn Kiếm)',
+  );
 
-  const [itemName, setItemName] = useState('');
-  const [weightKg, setWeightKg] = useState('1');
-  const [lengthCm, setLengthCm] = useState('10');
-  const [widthCm, setWidthCm] = useState('10');
-  const [heightCm, setHeightCm] = useState('10');
-  const [codAmount, setCodAmount] = useState('0');
-  const [notes, setNotes] = useState('');
-  const [payer, setPayer] = useState<'SENDER' | 'RECEIVER'>('RECEIVER');
+  const [senderName, setSenderName] = useState(initialData?.senderName || defaultSenderName);
+  const [senderPhone, setSenderPhone] = useState(initialData?.senderPhone || defaultSenderPhone);
+  const [senderCity, setSenderCity] = useState(initialSenderCity);
+  const [senderWard, setSenderWard] = useState(initialSenderWard);
+  const [senderAddress, setSenderAddress] = useState(initialData?.senderAddress || '');
+
+  const [receiverName, setReceiverName] = useState(initialData?.receiverName || '');
+  const [receiverPhone, setReceiverPhone] = useState(initialData?.receiverPhone || '');
+  const [receiverCity, setReceiverCity] = useState(initialReceiverCity);
+  const [receiverWard, setReceiverWard] = useState(initialReceiverWard);
+  const [receiverAddress, setReceiverAddress] = useState(initialData?.receiverAddress || '');
+
+  const [itemName, setItemName] = useState(initialData?.itemName || '');
+  const [weightKg, setWeightKg] = useState(initialData?.weightKg !== undefined ? String(initialData.weightKg) : '1');
+  const [lengthCm, setLengthCm] = useState(initialData?.lengthCm !== undefined ? String(initialData.lengthCm) : '10');
+  const [widthCm, setWidthCm] = useState(initialData?.widthCm !== undefined ? String(initialData.widthCm) : '10');
+  const [heightCm, setHeightCm] = useState(initialData?.heightCm !== undefined ? String(initialData.heightCm) : '10');
+  const [codAmount, setCodAmount] = useState(initialData?.codAmount !== undefined ? String(initialData.codAmount) : '0');
+  const [notes, setNotes] = useState(initialData?.notes || '');
+  const [payer, setPayer] = useState<'SENDER' | 'RECEIVER'>(initialData?.payer === 'SENDER' ? 'SENDER' : 'RECEIVER');
 
   // Tính toán thể tích IATA và trần vận hành Carrier
   const numWeight = Math.max(0.1, parseFloat(weightKg) || 1);
@@ -298,8 +541,10 @@ const OrderCreationFormMobile: React.FC<{
   const [submitted, setSubmitted] = useState(false);
 
   // Xác định Bưu cục điều phối lấy hàng và bưu cục phát
-  const senderHub = resolveHubForAddress(senderCity, senderWard);
-  const receiverHub = resolveHubForAddress(receiverCity, receiverWard);
+  const senderParsedPreview = parseWardAndDistrict(senderWard);
+  const receiverParsedPreview = parseWardAndDistrict(receiverWard);
+  const senderHub = resolveHubForAddress(senderCity, senderParsedPreview.wardName || senderWard, senderParsedPreview.district || initialData?.senderDistrict);
+  const receiverHub = resolveHubForAddress(receiverCity, receiverParsedPreview.wardName || receiverWard, receiverParsedPreview.district || initialData?.receiverDistrict);
 
   const handleSubmit = () => {
     if (!senderName.trim() || !senderPhone.trim()) {
@@ -346,7 +591,7 @@ const OrderCreationFormMobile: React.FC<{
       senderAddress: senderAddress.trim(),
       senderCity,
       senderWard,
-      senderDistrict: senderParsed.district,
+      senderDistrict: senderParsed.district || initialData?.senderDistrict || '',
       senderHubCode: senderHub.hubCode,
       senderHubName: senderHub.hubName,
       receiverName: receiverName.trim(),
@@ -354,7 +599,7 @@ const OrderCreationFormMobile: React.FC<{
       receiverAddress: receiverAddress.trim(),
       receiverCity,
       receiverWard,
-      receiverDistrict: receiverParsed.district,
+      receiverDistrict: receiverParsed.district || initialData?.receiverDistrict || '',
       receiverHubCode: receiverHub.hubCode,
       receiverHubName: receiverHub.hubName,
       itemName: itemName.trim(),
@@ -550,7 +795,13 @@ const OrderCreationFormMobile: React.FC<{
 
         <ScrollView style={formStyles.pickerList} keyboardShouldPersistTaps="handled">
           {filteredWards.map((w) => {
-            const isSelected = currentSelected === w.name;
+            const parsedCur = parseWardAndDistrict(currentSelected);
+            const curDistrict = stripDistrictPrefixMobile(parsedCur.district);
+            const wDistrict = stripDistrictPrefixMobile(w.district);
+            const sameWard =
+              stripWardPrefixMobile(parsedCur.wardName || currentSelected) === stripWardPrefixMobile(w.wardName || w.name) ||
+              normalizeLocation(currentSelected) === normalizeLocation(w.wardName || w.name);
+            const isSelected = Boolean(sameWard && (!curDistrict || !wDistrict || curDistrict === wDistrict));
             return (
               <TouchableOpacity
                 key={w.name}
@@ -596,6 +847,33 @@ const OrderCreationFormMobile: React.FC<{
           <Text style={formStyles.stdBadgeText}>Chuẩn Carrier</Text>
         </View>
       </View>
+
+      {/* AI Pre-fill Banner */}
+      {Boolean(
+        initialData?.senderName ||
+        initialData?.senderPhone ||
+        initialData?.senderCity ||
+        initialData?.senderWard ||
+        initialData?.senderAddress ||
+        initialData?.receiverName ||
+        initialData?.receiverPhone ||
+        initialData?.receiverCity ||
+        initialData?.receiverWard ||
+        initialData?.receiverDistrict ||
+        initialData?.receiverAddress ||
+        initialData?.itemName ||
+        initialData?.notes ||
+        initialData?.payer ||
+        initialData?.weightKg ||
+        (initialData?.codAmount && initialData.codAmount > 0),
+      ) && (
+        <View style={{ flexDirection: 'row', alignItems: 'center', backgroundColor: '#EFF6FF', borderWidth: 1, borderColor: '#BFDBFE', paddingHorizontal: 10, paddingVertical: 8, borderRadius: 8, marginTop: 4, marginBottom: 8, gap: 6 }}>
+          <Ionicons name="sparkles" size={14} color="#2563EB" />
+          <Text style={{ fontSize: 11, color: '#1E40AF', flex: 1, fontWeight: '500' }}>
+            AI đã tự động điền sẵn thông tin từ tin nhắn của bạn. Vui lòng kiểm tra lại.
+          </Text>
+        </View>
+      )}
 
       {/* 1. NGƯỜI GỬI */}
       <Text style={formStyles.sectionTitle}>1. THÔNG TIN NGƯỜI GỬI (ĐỊA CHỈ LẤY HÀNG)</Text>
@@ -1423,11 +1701,15 @@ const formStyles = StyleSheet.create({
 });
 
 export function FloatingAiChatModal({ visible, onClose }: FloatingAiChatModalProps): React.JSX.Element {
-  const currentUser = authStore.getUser();
+  const authSession = useAuthSession();
+  const currentUser = authSession?.user || authStore.getUser();
   const currentUserId = currentUser?.id || currentUser?.phone || null;
 
   const [inputMessage, setInputMessage] = useState('');
   const [isLoading, setIsLoading] = useState(false);
+  const [complaintsVisible, setComplaintsVisible] = useState(false);
+  const [complaintCount, setComplaintCount] = useState(0);
+  const [headerTab, setHeaderTab] = useState<'chat' | 'tickets'>('chat');
   const [messages, setMessages] = useState<ChatMessage[]>([
     {
       id: 'welcome',
@@ -1437,8 +1719,13 @@ export function FloatingAiChatModal({ visible, onClose }: FloatingAiChatModalPro
     },
   ]);
 
-  // Reset và phân lập đoạn chat khi đổi tài khoản
+  const scrollViewRef = useRef<any>(null);
+  const [conversationId, setConversationId] = useState<string | null>(null);
+  const [keyboardHeight, setKeyboardHeight] = useState(0);
+
+  // Reset và phân lập đoạn chat + conversationId khi đổi tài khoản hoặc mới đăng nhập
   useEffect(() => {
+    setConversationId(null);
     setMessages([
       {
         id: 'welcome_' + (currentUserId || 'guest'),
@@ -1451,9 +1738,19 @@ export function FloatingAiChatModal({ visible, onClose }: FloatingAiChatModalPro
     ]);
   }, [currentUserId]);
 
-  const scrollViewRef = useRef<any>(null);
-  const [conversationId, setConversationId] = useState<string | null>(null);
-  const [keyboardHeight, setKeyboardHeight] = useState(0);
+  useEffect(() => {
+    let active = true;
+    if (!visible || !currentUserId) {
+      setComplaintCount(0);
+      return () => { active = false; };
+    }
+    void cskhApi.getTickets().then((tickets) => {
+      if (active) setComplaintCount(tickets.length);
+    }).catch(() => {
+      if (active) setComplaintCount(0);
+    });
+    return () => { active = false; };
+  }, [visible, currentUserId, complaintsVisible]);
 
   useEffect(() => {
     const showEvent = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
@@ -1504,9 +1801,9 @@ export function FloatingAiChatModal({ visible, onClose }: FloatingAiChatModalPro
     }
   }, [visible, messages]);
 
-  const handleSendMessage = async (textToSend?: string, options?: { action?: string; orderData?: any }) => {
+  const handleSendMessage = async (textToSend?: string, options?: { action?: string; orderData?: any; claimData?: ClaimTicketData }): Promise<boolean> => {
     const query = (textToSend || inputMessage).trim();
-    if (!query || isLoading) return;
+    if (!query || isLoading) return false;
 
     const userMsgId = 'usr_' + Date.now();
     const userMsg: ChatMessage = {
@@ -1522,50 +1819,82 @@ export function FloatingAiChatModal({ visible, onClose }: FloatingAiChatModalPro
     scrollToBottom();
 
     try {
-      // 1. Thử gọi trực tiếp Gateway BFF qua customerApiClient, nếu lỗi tự động gọi thẳng Chatbot Service (:3013)
-      const currentUser = authStore.getUser();
+      const activeSession = authStore.getSession();
+      const currentUser = activeSession?.user || authSession?.user || null;
+      const accessToken = activeSession?.accessToken || authSession?.accessToken || null;
       const lastShipmentCode = getLastTrackedShipmentCode();
+      const recentHistory = messages
+        .filter((m) => (m.sender === 'user' || m.sender === 'bot') && typeof m.text === 'string' && m.text.trim().length > 0)
+        .slice(-12)
+        .map((m) => ({
+          role: m.sender === 'user' ? ('user' as const) : ('assistant' as const),
+          content: m.text.trim(),
+        }));
       const requestPayload = {
         conversationId: conversationId || undefined,
         selectedShipmentCode: lastShipmentCode,
         message: query,
+        history: recentHistory,
         action: options?.action,
         orderData: options?.orderData,
+        claimData: options?.claimData,
         userId: currentUser?.id || currentUser?.phone || undefined,
-        userPhone: currentUser?.phone || undefined,
+        userPhone: currentUser?.phone || currentUser?.username || undefined,
         userName: currentUser?.displayName || currentUser?.username || undefined,
         senderRole: currentUser ? 'CUSTOMER' : 'GUEST',
       };
 
       let answerData: any = null;
       try {
-        answerData = await customerApiClient.request<any>('/api/v1/ai-assistant/message', {
-          method: 'POST',
-          body: requestPayload,
-        });
-      } catch {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 35000);
+        try {
+          answerData = await customerApiClient.request<any>('/api/v1/ai-assistant/message', {
+            method: 'POST',
+            accessToken,
+            body: requestPayload,
+            signal: controller.signal,
+          });
+        } finally {
+          clearTimeout(timer);
+        }
+      } catch (error) {
+        if (options?.action === 'SUBMIT_CLAIM_TICKET') throw error;
         // Fallback gọi thẳng sang Chatbot Service hoặc Gateway candidates
         const devHost = Constants.expoConfig?.hostUri?.split(':')[0] || 'localhost';
-        const candidateUrls = [
-          `${appEnv.gatewayBaseUrl}/api/v1/ai-assistant/message`,
-          `http://${devHost}:3000/api/v1/ai-assistant/message`,
-          `http://${devHost}:3013/api/v1/chat/message`,
-          `http://localhost:3000/api/v1/ai-assistant/message`,
-          `http://localhost:3013/api/v1/chat/message`,
-          `http://10.0.2.2:3000/api/v1/ai-assistant/message`,
-          `http://10.0.2.2:3013/api/v1/chat/message`,
-        ];
+        const candidateUrls = Array.from(
+          new Set([
+            `${appEnv.gatewayBaseUrl}/api/v1/ai-assistant/message`,
+            ...appEnv.gatewayFallbackBaseUrls.map((base) => `${base}/api/v1/ai-assistant/message`),
+            `http://${devHost}:3000/api/v1/ai-assistant/message`,
+            `http://${devHost}:3013/api/v1/chat/message`,
+            `http://localhost:3000/api/v1/ai-assistant/message`,
+            `http://localhost:3013/api/v1/chat/message`,
+            `http://10.0.2.2:3000/api/v1/ai-assistant/message`,
+            `http://10.0.2.2:3013/api/v1/chat/message`,
+          ]),
+        );
 
         for (const url of candidateUrls) {
           try {
-            const fallbackResp = await fetch(url, {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify(requestPayload),
-            });
-            if (fallbackResp.ok) {
-              answerData = await fallbackResp.json();
-              if (answerData && answerData.answer) break;
+            const fallbackController = new AbortController();
+            const fallbackTimer = setTimeout(() => fallbackController.abort(), 20000);
+            try {
+              const fallbackResp = await fetch(url, {
+                method: 'POST',
+                headers: {
+                  'Content-Type': 'application/json',
+                  ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
+                },
+                body: JSON.stringify(requestPayload),
+                signal: fallbackController.signal,
+              });
+              if (fallbackResp.ok) {
+                answerData = await fallbackResp.json();
+                if (answerData && answerData.answer) break;
+              }
+            } finally {
+              clearTimeout(fallbackTimer);
             }
           } catch {
             // Thử candidate tiếp theo
@@ -1587,13 +1916,32 @@ export function FloatingAiChatModal({ visible, onClose }: FloatingAiChatModalPro
           shipmentCards: answerData.shipmentCards,
           actionChips: answerData.actionChips,
           orderFormRequested: answerData.orderFormRequested,
+          orderFormData: answerData.orderFormData,
           orderConfirmation: answerData.orderConfirmation,
+          claimFormRequested: answerData.claimFormRequested,
+          claimFormData: answerData.claimFormData,
+          redeliveryConfirmation: answerData.redeliveryConfirmation,
         };
         setMessages((prev) => [...prev, botMsg]);
+        const claimSaved =
+          options?.action === 'SUBMIT_CLAIM_TICKET' &&
+          Boolean(answerData.toolsUsed?.some((tool: string) => tool.startsWith('createClaimTicket(POST')));
+        if (claimSaved && currentUser) {
+          void cskhApi.getTickets().then((tickets) => setComplaintCount(tickets.length)).catch(() => {});
+        }
+        return options?.action !== 'SUBMIT_CLAIM_TICKET' || claimSaved;
       } else {
         throw new Error('No answer received from server');
       }
     } catch {
+      if (options?.action === 'SUBMIT_CLAIM_TICKET') {
+        setMessages((prev) => [...prev, {
+          id: 'error_' + Date.now(), sender: 'bot',
+          text: 'Chưa gửi được phiếu khiếu nại tới OPS. Vui lòng thử lại.',
+          time: new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' }),
+        }]);
+        return false;
+      }
       // 2. Fallback thông minh giống 100% Guest Web khi không có kết nối
       const isOrderConfirmation =
         /xác nhận tạo đơn|xac nhan tao don|thanh toán cước|thanh toan cuoc|thanh toán ngay|thanh toan ngay|đồng ý tạo đơn|dong y tao don|ok tạo đơn|ok tao don|tạo đơn luôn|tao don luon|chấp nhận tạo đơn/i.test(query) ||
@@ -1618,7 +1966,7 @@ export function FloatingAiChatModal({ visible, onClose }: FloatingAiChatModalPro
           `Quy trình xử lý sự cố hàng hư hỏng / bể vỡ theo Quy chuẩn Vận hành Nexus Logistics:\n\n` +
           `1. Khi nhận hàng: Quý khách đồng kiểm với bưu tá, yêu cầu lập Biên bản bất thường tại chỗ (chụp ảnh 4 góc và quay video bưu phẩm nứt vỡ) và từ chối nhận hàng (không thanh toán bất kỳ chi phí nào).\n` +
           `2. Hạn mức bồi thường:\n` +
-          `• Gói Tiêu chuẩn: Bồi thường 04 lần cước vận chuyển (theo Điều 25 Nghị định 47 & Điều 40 Luật Bưu chính; trần tối đa 1.000.000 VNĐ/đơn theo Chính sách công ty).\n` +
+          `• Gói Tiêu chuẩn: Bồi thường 04 lần cước vận chuyển (trần tối đa 1.000.000 VNĐ/đơn theo Chính sách bồi thường tiêu chuẩn của công ty).\n` +
           `• Gói Bảo hiểm khai giá: Đền bù 100% giá trị tổn thất thực tế theo hóa đơn (trần tối đa 30.000.000 VNĐ/đơn theo Chính sách bảo hiểm công ty).\n` +
           `3. Thời hạn giải quyết (theo cam kết dịch vụ công ty): Thẩm định trong 24h - 48h, hoàn tất chi trả bồi thường trong 03 - 05 ngày làm việc.\n\n` +
           `Quý khách có thể xem chi tiết tại Chính sách & Quy định dịch vụ của chúng tôi.`;
@@ -1656,11 +2004,13 @@ export function FloatingAiChatModal({ visible, onClose }: FloatingAiChatModalPro
       setIsLoading(false);
       scrollToBottom();
     }
+    return false;
   };
 
   return (
+    <>
     <Modal
-      visible={visible}
+      visible={visible && !complaintsVisible}
       animationType="slide"
       transparent={true}
       statusBarTranslucent={true}
@@ -1679,20 +2029,21 @@ export function FloatingAiChatModal({ visible, onClose }: FloatingAiChatModalPro
           <View style={styles.chatSheet}>
             {/* 1. Header (Synchronized with Web Tracking Nexus AI Robot) */}
             <View style={styles.header}>
+              <View style={styles.headerTop}>
               <View style={styles.headerLeft}>
                 <View style={styles.botIconWrapper}>
                   <MaterialCommunityIcons name="robot" size={22} color="#FFFFFF" />
                 </View>
-                <View>
+                <View style={styles.headerCopy}>
                   <View style={styles.titleRow}>
-                    <Text style={styles.headerTitle}>Nexus AI Robot</Text>
+                    <Text style={styles.headerTitle} numberOfLines={1} ellipsizeMode="tail">Nexus AI Robot</Text>
                     <View style={styles.ragBadge}>
                       <Text style={styles.ragBadgeText}>AI BOT</Text>
                     </View>
                   </View>
                   <View style={styles.statusRow}>
                     <View style={styles.statusDot} />
-                    <Text style={styles.headerSubtitle}>Trợ lý robot bưu chính trực tuyến 24/7</Text>
+                    <Text style={styles.headerSubtitle} numberOfLines={1} ellipsizeMode="tail">Trợ lý robot bưu chính trực tuyến 24/7</Text>
                   </View>
                 </View>
               </View>
@@ -1704,6 +2055,36 @@ export function FloatingAiChatModal({ visible, onClose }: FloatingAiChatModalPro
               >
                 <Ionicons name="close" size={22} color="#FFFFFF" />
               </TouchableOpacity>
+              </View>
+              <View style={styles.headerTabs}>
+                <TouchableOpacity
+                  onPress={() => {
+                    setHeaderTab('tickets');
+                    setComplaintsVisible(true);
+                  }}
+                  style={[styles.headerTab, headerTab === 'tickets' && styles.headerTabActive]}
+                  activeOpacity={0.85}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Khiếu nại của tôi, ${complaintCount} phiếu`}
+                >
+                  <Ionicons name="shield-outline" size={15} color={headerTab === 'tickets' ? '#E11D48' : '#FFFFFF'} />
+                  <Text style={[styles.headerTabText, headerTab === 'tickets' && styles.headerTabTextActive]}>Khiếu nại</Text>
+                  {complaintCount > 0 && (
+                    <View style={styles.headerCountBadge}>
+                      <Text style={styles.headerCountText}>{complaintCount > 99 ? '99+' : complaintCount}</Text>
+                    </View>
+                  )}
+                </TouchableOpacity>
+                <TouchableOpacity
+                  onPress={() => Linking.openURL('https://zalo.me/0869500573')}
+                  style={styles.headerTab}
+                  activeOpacity={0.85}
+                  accessibilityRole="link"
+                  accessibilityLabel="Mở Zalo hỗ trợ"
+                >
+                  <Text style={styles.headerTabText}>Zalo</Text>
+                </TouchableOpacity>
+              </View>
             </View>
 
             {/* Operational Linehaul SLA Banner */}
@@ -1792,6 +2173,7 @@ export function FloatingAiChatModal({ visible, onClose }: FloatingAiChatModalPro
                       <OrderCreationFormMobile
                         defaultSenderName={currentUser?.displayName || currentUser?.username || ''}
                         defaultSenderPhone={currentUser?.phone || ''}
+                        initialData={msg.orderFormData}
                         onSubmit={(formData) => {
                           handleSendMessage(
                             `Tạo đơn hàng từ ${formData.senderCity} đi ${formData.receiverCity}: ${formData.itemName}`,
@@ -1805,6 +2187,116 @@ export function FloatingAiChatModal({ visible, onClose }: FloatingAiChatModalPro
                           handleSendMessage('Hủy tạo đơn', { action: 'CANCEL_ORDER' });
                         }}
                       />
+                    )}
+
+                    {msg.claimFormRequested && (
+                      <ClaimTicketForm
+                        defaults={{
+                          ...msg.claimFormData,
+                          customerName: msg.claimFormData?.customerName || currentUser?.displayName || currentUser?.username || '',
+                          customerPhone: msg.claimFormData?.customerPhone || currentUser?.phone || '',
+                        }}
+                        disabled={isLoading}
+                        onSubmit={(claimData) => handleSendMessage(`Gửi phiếu khiếu nại vận đơn ${claimData.shipmentCode}`, {
+                          action: 'SUBMIT_CLAIM_TICKET', claimData,
+                        })}
+                        onCancel={() => setMessages((prev) => prev.map((item) => item.id === msg.id ? { ...item, claimFormRequested: false } : item))}
+                      />
+                    )}
+
+                    {/* Redelivery Confirmation Card (Human-in-the-Loop) */}
+                    {msg.redeliveryConfirmation && (
+                      <View style={formStyles.confirmationCard}>
+                        <View style={formStyles.confHeader}>
+                          <Text style={formStyles.confTitle}>Xác nhận lịch hẹn giao lại</Text>
+                          <View
+                            style={[
+                              formStyles.confBadge,
+                              msg.redeliveryConfirmationResolved === 'CONFIRMED' && { backgroundColor: '#DCFCE7' },
+                              msg.redeliveryConfirmationResolved === 'CANCELLED' && { backgroundColor: '#F1F5F9' },
+                            ]}
+                          >
+                            <Text
+                              style={[
+                                formStyles.confBadgeText,
+                                msg.redeliveryConfirmationResolved === 'CONFIRMED' && { color: '#15803D' },
+                                msg.redeliveryConfirmationResolved === 'CANCELLED' && { color: '#64748B' },
+                              ]}
+                            >
+                              {msg.redeliveryConfirmationResolved === 'CONFIRMED'
+                                ? 'Đã xác nhận'
+                                : msg.redeliveryConfirmationResolved === 'CANCELLED'
+                                ? 'Đã hủy'
+                                : 'Chờ xác nhận'}
+                            </Text>
+                          </View>
+                        </View>
+                        <View style={formStyles.confBody}>
+                          <Text style={formStyles.confLine}>
+                            Mã vận đơn: <Text style={formStyles.confBold}>{msg.redeliveryConfirmation.trackingCode}</Text>
+                          </Text>
+                          <Text style={formStyles.confLine}>
+                            Thời gian hẹn mới: <Text style={formStyles.confBold}>{msg.redeliveryConfirmation.preferredTime}</Text>
+                          </Text>
+                          {msg.redeliveryConfirmation.itemName ? (
+                            <Text style={formStyles.confLine}>
+                              Hàng hóa: <Text style={formStyles.confBold}>{msg.redeliveryConfirmation.itemName}</Text>
+                            </Text>
+                          ) : null}
+                          {msg.redeliveryConfirmation.receiverName ? (
+                            <Text style={formStyles.confLine}>
+                              Người nhận: <Text style={formStyles.confBold}>{msg.redeliveryConfirmation.receiverName}{msg.redeliveryConfirmation.receiverPhone ? ` (${msg.redeliveryConfirmation.receiverPhone})` : ''}</Text>
+                            </Text>
+                          ) : null}
+                          {msg.redeliveryConfirmation.receiverAddress ? (
+                            <Text style={formStyles.confLine}>
+                              Địa chỉ giao: <Text style={formStyles.confBold}>{msg.redeliveryConfirmation.receiverAddress}</Text>
+                            </Text>
+                          ) : null}
+                          <View style={formStyles.confFeeRow}>
+                            <Text style={formStyles.confFee}>Phí phát lại: {msg.redeliveryConfirmation.feePolicy}</Text>
+                          </View>
+                        </View>
+                        {!msg.redeliveryConfirmationResolved && (
+                          <View style={formStyles.confBtnRow}>
+                            <TouchableOpacity
+                              style={[formStyles.confConfirmBtn, isLoading && { opacity: 0.6 }]}
+                              disabled={isLoading}
+                              onPress={() => {
+                                const conf = msg.redeliveryConfirmation!;
+                                setMessages((prev) =>
+                                  prev.map((item) =>
+                                    item.id === msg.id ? { ...item, redeliveryConfirmationResolved: 'CONFIRMED' } : item,
+                                  ),
+                                );
+                                handleSendMessage(
+                                  `Xác nhận hẹn giao lại đơn ${conf.trackingCode} vào ${conf.preferredTime}`,
+                                  { action: 'CONFIRM_REDELIVERY' },
+                                );
+                              }}
+                            >
+                              <Text style={formStyles.confConfirmText}>Xác nhận hẹn giao lại</Text>
+                            </TouchableOpacity>
+                            <TouchableOpacity
+                              style={[formStyles.confCancelBtn, isLoading && { opacity: 0.6 }]}
+                              disabled={isLoading}
+                              onPress={() => {
+                                const conf = msg.redeliveryConfirmation!;
+                                setMessages((prev) =>
+                                  prev.map((item) =>
+                                    item.id === msg.id ? { ...item, redeliveryConfirmationResolved: 'CANCELLED' } : item,
+                                  ),
+                                );
+                                handleSendMessage(`Hủy yêu cầu hẹn giao lại đơn ${conf.trackingCode}`, {
+                                  action: 'CANCEL_REDELIVERY',
+                                });
+                              }}
+                            >
+                              <Text style={formStyles.confCancelText}>Hủy</Text>
+                            </TouchableOpacity>
+                          </View>
+                        )}
+                      </View>
                     )}
 
                     {/* Order Confirmation Card */}
@@ -1914,6 +2406,15 @@ export function FloatingAiChatModal({ visible, onClose }: FloatingAiChatModalPro
                                 handleSendMessage('Tạo đơn ngay', { action: 'OPEN_ORDER_FORM' });
                               } else if (chip.label === 'Hủy tạo đơn' || chip.query === 'Hủy tạo đơn') {
                                 handleSendMessage('Hủy tạo đơn', { action: 'CANCEL_ORDER' });
+                              } else if (chip.label === 'Xác nhận hẹn giao lại') {
+                                handleSendMessage(chip.query, { action: 'CONFIRM_REDELIVERY' });
+                              } else if (chip.label === 'Hủy hẹn giao lại') {
+                                handleSendMessage(chip.query, { action: 'CANCEL_REDELIVERY' });
+                              } else if (chip.label === 'Tạo phiếu khiếu nại' || chip.query === 'Mở form khiếu nại' || chip.query.startsWith('Mở form khiếu nại')) {
+                                handleSendMessage(chip.query || 'Mở biểu mẫu khiếu nại', { action: 'OPEN_CLAIM_FORM' });
+                              } else if (chip.label === 'Khiếu nại của tôi' || chip.query === 'Kiểm tra phiếu khiếu nại của tôi') {
+                                setHeaderTab('tickets');
+                                setComplaintsVisible(true);
                               } else {
                                 handleSendMessage(chip.query);
                               }
@@ -1991,6 +2492,14 @@ export function FloatingAiChatModal({ visible, onClose }: FloatingAiChatModalPro
         </KeyboardAvoidingView>
       </View>
     </Modal>
+    <CustomerComplaintsModal
+      visible={complaintsVisible}
+      onClose={() => {
+        setComplaintsVisible(false);
+        setHeaderTab('chat');
+      }}
+    />
+    </>
   );
 }
 
@@ -2012,17 +2521,27 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
   },
   header: {
+    backgroundColor: '#1D4ED8',
+    paddingHorizontal: 16,
+    paddingTop: 12,
+    paddingBottom: 0,
+  },
+  headerTop: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: 16,
-    paddingVertical: 14,
-    backgroundColor: '#1D4ED8',
+    minHeight: 48,
+  },
+  headerCopy: {
+    minWidth: 0,
+    flexShrink: 1,
   },
   headerLeft: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
+    flex: 1,
+    minWidth: 0,
   },
   botIconWrapper: {
     width: 38,
@@ -2043,6 +2562,7 @@ const styles = StyleSheet.create({
     fontSize: 15,
     fontWeight: '700',
     color: '#FFFFFF',
+    flexShrink: 1,
   },
   ragBadge: {
     backgroundColor: 'rgba(255, 255, 255, 0.2)',
@@ -2077,6 +2597,52 @@ const styles = StyleSheet.create({
     padding: 6,
     borderRadius: 8,
     backgroundColor: 'rgba(255, 255, 255, 0.18)',
+  },
+  headerTabs: {
+    flexDirection: 'row',
+    alignItems: 'stretch',
+    gap: 8,
+    marginTop: 10,
+    minHeight: 42,
+  },
+  headerTab: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    minWidth: 82,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    borderTopLeftRadius: 15,
+    borderTopRightRadius: 15,
+    backgroundColor: 'rgba(255, 255, 255, 0.12)',
+  },
+  headerTabActive: {
+    backgroundColor: '#FFFFFF',
+  },
+  headerTabText: {
+    color: '#FFFFFF',
+    fontSize: 13,
+    fontWeight: '700',
+    includeFontPadding: false,
+  },
+  headerTabTextActive: {
+    color: '#1E293B',
+  },
+  headerCountBadge: {
+    minWidth: 26,
+    height: 22,
+    paddingHorizontal: 5,
+    borderRadius: 12,
+    backgroundColor: '#C92342',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  headerCountText: {
+    color: '#FFFFFF',
+    fontSize: 11,
+    fontWeight: '800',
+    includeFontPadding: false,
   },
   slaBanner: {
     flexDirection: 'row',
@@ -2226,6 +2792,60 @@ const styles = StyleSheet.create({
   },
   emptyLineSpacer: {
     height: 4,
+  },
+  horizontalDivider: {
+    height: 1,
+    backgroundColor: '#E2E8F0',
+    marginVertical: 6,
+  },
+  numberedRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 6,
+    paddingLeft: 2,
+    marginVertical: 1.5,
+  },
+  numberedPrefix: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: '#1D4ED8',
+    minWidth: 16,
+    marginTop: 1,
+  },
+  tableContainer: {
+    marginVertical: 6,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    borderRadius: 8,
+    overflow: 'hidden',
+    backgroundColor: '#FFFFFF',
+  },
+  tableHeaderRow: {
+    flexDirection: 'row',
+    backgroundColor: '#F8FAFC',
+    borderBottomWidth: 1,
+    borderBottomColor: '#E2E8F0',
+    paddingVertical: 6,
+    paddingHorizontal: 8,
+  },
+  tableDataRow: {
+    flexDirection: 'row',
+    borderBottomWidth: 1,
+    borderBottomColor: '#F1F5F9',
+    paddingVertical: 6,
+    paddingHorizontal: 8,
+  },
+  tableCell: {
+    flex: 1,
+    fontSize: 12,
+    lineHeight: 17,
+    color: '#334155',
+  },
+  tableHeaderCell: {
+    flex: 1,
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#0F172A',
   },
   bulletRow: {
     flexDirection: 'row',

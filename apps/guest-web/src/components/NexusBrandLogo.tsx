@@ -58,6 +58,7 @@ export interface NexusBrandLogoProps {
   size?: 'sm' | 'md' | 'lg';
   variant?: 'light' | 'dark';
   showSlogan?: boolean;
+  compactSlogan?: boolean;
   showIconOnly?: boolean;
   asLink?: boolean;
   className?: string;
@@ -67,6 +68,7 @@ export const NexusBrandLogo: React.FC<NexusBrandLogoProps> = ({
   size = 'md',
   variant = 'light',
   showSlogan = true,
+  compactSlogan = false,
   showIconOnly = false,
   asLink = true,
   className = '',
@@ -111,17 +113,27 @@ export const NexusBrandLogo: React.FC<NexusBrandLogoProps> = ({
           </div>
 
           {showSlogan && (
-            <div className="flex items-center gap-1.5 mt-1">
+            <div
+              className={`${
+                compactSlogan ? 'hidden xl:flex' : 'flex'
+              } items-center gap-1.5 mt-1 whitespace-nowrap`}
+            >
               <span
-                className={`text-[9px] font-black uppercase tracking-widest ${
+                className={`text-[9px] font-black uppercase tracking-widest whitespace-nowrap ${
                   isDark ? 'text-sky-200' : 'text-blue-600'
                 }`}
               >
                 Hệ Thống Bưu Chính & Logistics
               </span>
-              <span className="hidden sm:inline-block h-1 w-1 bg-emerald-400" />
               <span
-                className={`hidden sm:inline-block text-[8px] font-bold uppercase tracking-wider ${
+                className={`${
+                  compactSlogan ? 'hidden 2xl:inline-block' : 'hidden sm:inline-block'
+                } h-1 w-1 bg-emerald-400 shrink-0`}
+              />
+              <span
+                className={`${
+                  compactSlogan ? 'hidden 2xl:inline-block' : 'hidden sm:inline-block'
+                } text-[8px] font-bold uppercase tracking-wider whitespace-nowrap ${
                   isDark ? 'text-blue-100' : 'text-slate-500'
                 }`}
               >

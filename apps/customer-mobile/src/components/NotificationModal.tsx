@@ -11,7 +11,7 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import { colors, shadows, spacing } from '../theme';
 import type { ShipmentResponse } from '../services/api/shipment.api';
-import { resolveCourierForOrder } from '../utils/courierResolver';
+import { resolveCourierFromShipment } from '../utils/courierResolver';
 
 interface NotificationModalProps {
   visible: boolean;
@@ -107,12 +107,8 @@ export function NotificationModal({
                     const meta = (s.metadata as Record<string, any>) || {};
                     const sender = meta.sender || {};
                     const receiver = meta.receiver || {};
-                    const courier = resolveCourierForOrder({
-                      courierId: meta.courierId,
-                      courierName: meta.courierName,
-                      courierPhone: meta.courierPhone,
-                      receiverHubCode: receiver.hubCode || meta.receiverHubCode,
-                    });
+                    const courierContext = resolveCourierFromShipment(s.currentStatus, meta, s.courierAssignments);
+                    const courier = courierContext.courier;
                     const statusColor = getStatusColor(s.currentStatus);
 
                     return (
@@ -142,7 +138,7 @@ export function NotificationModal({
                         <View style={styles.courierBanner}>
                           <Ionicons name="bicycle-outline" size={16} color={colors.primary} />
                           <Text style={styles.courierBannerText}>
-                            Bưu tá: <Text style={{ fontWeight: '700' }}>{courier.name}</Text> • {courier.phone}
+                            <Text style={{ fontWeight: '700' }}>{courier?.name || courierContext.badgeLabel}</Text>{courier?.phone ? ' • ' + courier.phone : ''}
                           </Text>
                         </View>
 

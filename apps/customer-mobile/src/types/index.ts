@@ -78,6 +78,7 @@ export interface TrackingEvent {
 }
 
 export interface OrderModel {
+  courierAssignments?: unknown;
   id: string;
   code: string;
   category: OrderCategory;

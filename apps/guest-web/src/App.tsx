@@ -1,3 +1,4 @@
+import { CustomerComplaintsPage } from './pages/CustomerComplaintsPage';
 import React, { useState, useEffect, useMemo } from 'react';
 import {
   BrowserRouter,
@@ -91,6 +92,7 @@ import { authApi } from './services/api/auth.api';
 import { computeFallbackQuote } from './utils/pricingCalculator';
 import { shipmentApi, type ShipmentResponse } from './services/api/shipment.api';
 import { masterdataApi, type HubRecord } from './services/api/masterdata.api';
+import { findHubForAddress, normalizeLocation } from './utils/hubMatching';
 import {
   normalizeMediaPublicUrl,
   cleanCustomerNote,
@@ -103,6 +105,7 @@ import {
   getWardsForProvince,
   findMatchingHubsForLocation,
   parseApiAdministrativeUnits,
+  resolveHubForAddress,
   VIETNAM_ADMINISTRATIVE_DATA,
   type AdminUnitProvince,
   type AdminUnitWard,
@@ -501,8 +504,18 @@ function TrackingPage() {
   }, [pkgDimensions]);
   const pkgChargeableWeight = Math.max(pkgGrossWeight, pkgVolumetricWeight);
 
-  const originHubCode = searchResult?.order?.routing?.originHubCode || searchResult?.order?.sender?.hubCode || 'HUB-HCM-001';
-  const destHubCode = searchResult?.order?.routing?.destinationHubCode || searchResult?.order?.receiver?.hubCode || 'HUB-HN-001';
+  const originHubCode =
+    searchResult?.order?.routing?.originHubCode ||
+    searchResult?.order?.sender?.hubCode ||
+    (searchResult?.order?.sender?.province && searchResult?.order?.sender?.ward
+      ? resolveHubForAddress(searchResult.order.sender.province, searchResult.order.sender.ward, searchResult.order.sender.district || undefined).hubCode
+      : 'HUB-HCM-001');
+  const destHubCode =
+    searchResult?.order?.routing?.destinationHubCode ||
+    searchResult?.order?.receiver?.hubCode ||
+    (searchResult?.order?.receiver?.province && searchResult?.order?.receiver?.ward
+      ? resolveHubForAddress(searchResult.order.receiver.province, searchResult.order.receiver.ward, searchResult.order.receiver.district || undefined).hubCode
+      : 'HUB-HN-001');
   const sealNumber = `SEAL-VN-${(searchResult?.shipmentCode || '2026').slice(-4)}-X8`;
 
   return (
@@ -1898,10 +1911,7 @@ function CreateOrderPage() {
       .then((hubs) => {
         if (Array.isArray(hubs) && hubs.length > 0) {
           setAllHubs(hubs);
-          const sMatching = findMatchingHubsForLocation(hubs, senderProvince);
-          if (sMatching.length > 0) setSenderHubCode(sMatching[0].code);
-          const rMatching = findMatchingHubsForLocation(hubs, receiverProvince);
-          if (rMatching.length > 0) setReceiverHubCode(rMatching[0].code);
+
         }
       })
       .catch(() => {});
@@ -1923,27 +1933,39 @@ function CreateOrderPage() {
     [allHubs, receiverProvince],
   );
 
-  // Sync sender wards & hub when sender province changes
+  // Keep ward and district in sync, including AI-prefilled and saved addresses.
   useEffect(() => {
-    if (senderWards.length > 0) {
-      setSenderWard(senderWards[0].name);
-      setSenderDistrict(senderWards[0].district || '');
+    const selected = senderWards.find((ward) => normalizeLocation(ward.name) === normalizeLocation(senderWard)) || senderWards[0];
+    if (selected) {
+      setSenderWard(selected.name);
+      setSenderDistrict(selected.district || '');
     }
-    if (senderMatchingHubs.length > 0) {
-      setSenderHubCode(senderMatchingHubs[0].code);
-    }
-  }, [senderProvince, senderWards, senderMatchingHubs]);
+  }, [senderProvince, senderWard, senderWards]);
 
-  // Sync receiver wards & hub when receiver province changes
   useEffect(() => {
-    if (receiverWards.length > 0) {
-      setReceiverWard(receiverWards[0].name);
-      setReceiverDistrict(receiverWards[0].district || '');
+    const selected = receiverWards.find((ward) => normalizeLocation(ward.name) === normalizeLocation(receiverWard)) || receiverWards[0];
+    if (selected) {
+      setReceiverWard(selected.name);
+      setReceiverDistrict(selected.district || '');
     }
-    if (receiverMatchingHubs.length > 0) {
-      setReceiverHubCode(receiverMatchingHubs[0].code);
+  }, [receiverProvince, receiverWard, receiverWards]);
+
+  useEffect(() => {
+    if (pickupMethod === 'DROP_OFF') return;
+    const hub = findHubForAddress(allHubs, senderProvince, senderWard, senderDistrict);
+    setSenderHubCode(hub?.code || '');
+  }, [allHubs, senderProvince, senderWard, senderDistrict, pickupMethod]);
+
+  useEffect(() => {
+    const hub = findHubForAddress(allHubs, receiverProvince, receiverWard, receiverDistrict);
+    setReceiverHubCode(hub?.code || '');
+  }, [allHubs, receiverProvince, receiverWard, receiverDistrict]);
+
+  useEffect(() => {
+    if (pickupMethod === 'DROP_OFF' && !senderMatchingHubs.some((hub) => hub.code === senderHubCode)) {
+      setSenderHubCode(senderMatchingHubs[0]?.code || '');
     }
-  }, [receiverProvince, receiverWards, receiverMatchingHubs]);
+  }, [pickupMethod, senderMatchingHubs, senderHubCode]);
 
   // Real-time Pricing Engine calculation with debounce (includes weight + dimensions)
   useEffect(() => {
@@ -2553,7 +2575,7 @@ function CreateOrderPage() {
                   }}
                 >
                   {senderWards.map((w) => (
-                    <option key={w.name} value={w.name}>
+                    <option key={w.code || `${w.name}-${w.district || ''}`} value={w.name}>
                       {w.displayName}
                     </option>
                   ))}
@@ -2683,7 +2705,7 @@ function CreateOrderPage() {
                   }}
                 >
                   {receiverWards.map((w) => (
-                    <option key={w.name} value={w.name}>
+                    <option key={w.code || `${w.name}-${w.district || ''}`} value={w.name}>
                       {w.displayName}
                     </option>
                   ))}
@@ -3866,6 +3888,7 @@ export default function App() {
         <Route path="track/:code" element={<TrackingPage />} />
         <Route path="create" element={<CreateOrderPage />} />
         <Route path="orders" element={<OrdersPage />} />
+        <Route path="complaints" element={<CustomerComplaintsPage />} />
         <Route path="history" element={<OrdersPage />} />
         <Route path="network" element={<NetworkDirectoryPage />} />
         <Route path="terms-of-service" element={<TermsOfServicePage />} />

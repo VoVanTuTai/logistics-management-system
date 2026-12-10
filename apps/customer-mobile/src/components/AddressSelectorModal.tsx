@@ -27,8 +27,10 @@ import {
   type VietnamWard,
 } from '../services/api/masterdata.api';
 import { colors, shadows, spacing } from '../theme';
+import { findHubForAddress } from '../utils/hubMatching';
 import {
   FALLBACK_VIETNAM_PROVINCES,
+  resolveHubForAddress,
 } from '../utils/vietnamProvincesData';
 
 export { findBestHubForWard };
@@ -194,8 +196,6 @@ export function AddressSelectorModal({
     if (!selectedWard) return;
     if (!addressDetail.trim()) return;
 
-    const hub = selectedHub || matchingHubs[0] || { code: '001001B001', name: 'Bưu cục trung tâm' };
-
     let cleanWard = selectedWard.wardName || selectedWard.name;
     let cleanDistrict = selectedWard.district || '';
     if (!cleanDistrict) {
@@ -205,6 +205,13 @@ export function AddressSelectorModal({
         cleanDistrict = match[2].trim();
       }
     }
+
+    const matchedHub = findHubForAddress(hubList, selectedProvince.name, cleanWard, cleanDistrict);
+    const fallbackHub = resolveHubForAddress(selectedProvince.name, cleanWard, cleanDistrict);
+    const hub = selectedHub || matchedHub || {
+      code: fallbackHub.hubCode,
+      name: fallbackHub.hubName,
+    };
 
     const composed = [addressDetail.trim(), cleanWard, cleanDistrict, selectedProvince.name]
       .filter(Boolean)

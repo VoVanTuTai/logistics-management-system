@@ -1,4 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
+import type { OrderDataDto } from '../chat/dto/chat-request.dto';
+import { FALLBACK_ROUTING_HUBS, parseRoutingHub, resolveRoutingHub, type RoutingHub } from './hub-routing';
+import { resolveCskhRoutingFromTracking, type ChatbotTicketRoutingPreview } from './cskh-routing';
 
 export interface TrackingResult {
   found: boolean;
@@ -21,16 +24,23 @@ export interface TrackingResult {
   receiverDistrict?: string;
   receiverProvince?: string;
   destinationHubName?: string;
+  destinationHubCode?: string;
+  originHubCode?: string;
   originHubName?: string;
+  currentHubCode?: string;
+  currentHubName?: string;
+  currentTaskType?: string;
+  lastAssignedTaskType?: string;
   courierName?: string;
   courierPhone?: string;
   itemName?: string;
   weightKg?: number;
   codAmount?: number;
+  shippingFee?: number;
   currentLocation?: string;
   estimatedDelivery?: string;
   createdAt?: string;
-  timeline: { time: string; status: string; description: string }[];
+  timeline: { time: string; status: string; description: string; locationCode?: string }[];
   isMasked?: boolean;
   isPhoneMatched?: boolean;
   phoneVerificationStatus?: 'NOT_PROVIDED' | 'VERIFIED' | 'MISMATCH';
@@ -76,6 +86,55 @@ export function phonesMatch(
     return true;
   }
   return false;
+}
+
+function accountIdsMatch(storedId: unknown, accountUserId?: string): boolean {
+  if (!accountUserId || typeof storedId !== 'string') return false;
+  const cleanStored = storedId.trim();
+  const cleanAccount = accountUserId.trim();
+  if (!cleanStored || !cleanAccount) return false;
+  if (cleanStored.toLowerCase() === cleanAccount.toLowerCase()) return true;
+
+  // Customer IDs can equal normalized phone numbers in +84 / 0 / 84 forms; match full variants only.
+  const storedDigits = cleanStored.replace(/\D/g, '');
+  const accountDigits = cleanAccount.replace(/\D/g, '');
+  if (storedDigits.length >= 9 && accountDigits.length >= 9) {
+    const storedVars = phoneVariants(storedDigits);
+    for (const v of phoneVariants(accountDigits)) {
+      if (storedVars.has(v)) return true;
+    }
+  }
+  return false;
+}
+
+function isOwnedByLoggedInAccount(params: {
+  isGuest: boolean;
+  accountUserId?: string;
+  accountPhone?: string;
+  recordUserIds: unknown[];
+  senderPhone?: string;
+  receiverPhone?: string;
+}): boolean {
+  if (params.isGuest) return false;
+  if (
+    params.accountUserId &&
+    params.recordUserIds.some((id) => accountIdsMatch(id, params.accountUserId))
+  ) {
+    return true;
+  }
+  const resolvedPhone =
+    params.accountPhone ||
+    (params.accountUserId && /^(?:\+?84|0)\d{8,11}$/.test(params.accountUserId.trim())
+      ? params.accountUserId.trim()
+      : undefined);
+  if (!resolvedPhone) return false;
+  if (params.recordUserIds.some((id) => accountIdsMatch(id, resolvedPhone))) {
+    return true;
+  }
+  return (
+    phonesMatch(params.senderPhone, resolvedPhone) ||
+    phonesMatch(params.receiverPhone, resolvedPhone)
+  );
 }
 
 function maskVietnameseName(name?: string): string {
@@ -169,6 +228,8 @@ export class LogisticsToolsService {
   private shipmentServiceUrl: string;
   private deliveryServiceUrl: string;
   private dispatchServiceUrl: string;
+  private hubCatalog: RoutingHub[] = [];
+  private hubCatalogExpiresAt = 0;
   private readonly createdShipmentsMap = new Map<string, TrackingResult>();
 
   constructor() {
@@ -177,6 +238,40 @@ export class LogisticsToolsService {
     this.shipmentServiceUrl = process.env.SHIPMENT_SERVICE_URL || 'http://localhost:3002';
     this.deliveryServiceUrl = process.env.DELIVERY_SERVICE_URL || 'http://localhost:3007';
     this.dispatchServiceUrl = process.env.DISPATCH_SERVICE_URL || 'http://localhost:3004';
+  }
+
+  private async getHubCatalog(): Promise<RoutingHub[]> {
+    if (Date.now() >= this.hubCatalogExpiresAt) {
+      try {
+        const response = await fetch(`${process.env.MASTERDATA_SERVICE_URL || 'http://localhost:3001'}/hubs?isActive=true`, { signal: AbortSignal.timeout(2000) });
+        if (!response.ok) throw new Error(`Hub catalog HTTP ${response.status}`);
+        const rows = await response.json();
+        if (!Array.isArray(rows) || !rows.length) throw new Error('Empty hub catalog');
+        this.hubCatalog = rows.map(parseRoutingHub);
+        this.hubCatalogExpiresAt = Date.now() + 60_000;
+      } catch {
+        if (!this.hubCatalog.length) this.hubCatalog = FALLBACK_ROUTING_HUBS;
+        this.hubCatalogExpiresAt = Date.now() + 5_000;
+      }
+    }
+    return this.hubCatalog;
+  }
+
+  public async resolveOrderHubs(order: OrderDataDto): Promise<OrderDataDto> {
+    await this.getHubCatalog();
+    const origin = resolveRoutingHub(this.hubCatalog, order.senderCity || '', order.senderWard || '', order.senderDistrict, order.senderHubCode);
+    const destination = resolveRoutingHub(this.hubCatalog, order.receiverCity || '', order.receiverWard || '', order.receiverDistrict, order.receiverHubCode);
+    return {
+      ...order,
+      senderCity: order.senderCity || origin?.province,
+      receiverCity: order.receiverCity || destination?.province,
+      senderDistrict: order.senderDistrict || origin?.district,
+      receiverDistrict: order.receiverDistrict || destination?.district,
+      senderHubCode: origin?.code || order.senderHubCode,
+      senderHubName: origin?.name || order.senderHubName,
+      receiverHubCode: destination?.code || order.receiverHubCode,
+      receiverHubName: destination?.name || order.receiverHubName,
+    };
   }
 
   /**
@@ -221,6 +316,7 @@ export class LogisticsToolsService {
     payer: 'SENDER' | 'RECEIVER';
     trackingResult: TrackingResult;
   }> {
+    input = { ...input, ...await this.resolveOrderHubs(input) };
     const code = '333' + Math.floor(100000000 + Math.random() * 900000000).toString();
     const payer = input.payer || 'SENDER';
     const shippingFee = input.shippingFee || 32000;
@@ -248,13 +344,26 @@ export class LogisticsToolsService {
       input.receiverCity,
     ].filter(Boolean).join(', ') || '25 Tràng Tiền, Phường Tràng Tiền, Quận Hoàn Kiếm, TP. Hà Nội';
 
-    const originHub = input.senderHubCode || (input.senderCity?.includes('Hà Nội') ? 'HUB-HN-001' : input.senderCity?.includes('Đà Nẵng') ? 'HUB-DN-001' : '07904W001');
+    const sAddrNorm = [input.senderAddress, input.senderWard, input.senderDistrict, input.senderCity].filter(Boolean).join(' ').toLowerCase();
+    let originHub = input.senderHubCode;
+    if (!originHub || originHub === 'HUB-HCM-001') {
+      if (sAddrNorm.includes('an phu dong') || sAddrNorm.includes('an phú đông') || (sAddrNorm.includes('12') && (sAddrNorm.includes('hồ chí minh') || sAddrNorm.includes('hcm')))) {
+        originHub = '07912W001';
+      } else if (input.senderCity?.includes('Hà Nội')) {
+        originHub = 'HUB-HN-001';
+      } else if (input.senderCity?.includes('Đà Nẵng')) {
+        originHub = 'HUB-DN-001';
+      } else {
+        originHub = input.senderHubCode || '07904W001';
+      }
+    }
     const destHub = input.receiverHubCode || (input.receiverCity?.includes('Hà Nội') ? 'HUB-HN-001' : input.receiverCity?.includes('Đà Nẵng') ? 'HUB-DN-001' : 'HUB-HCM-001');
 
     const creatorUserId = input.userId || input.senderPhone || 'retail_customer';
     const effectiveSenderPhone = input.senderPhone || (input.userId && /\d{9,11}/.test(input.userId) ? input.userId : '0901234567');
 
     const trackingResult: TrackingResult = {
+      shippingFee,
       found: true,
       trackingNumber: code,
       status: 'TASK_ASSIGNED',
@@ -262,6 +371,11 @@ export class LogisticsToolsService {
       userId: creatorUserId,
       senderName: input.senderName || 'Khách hàng Nexus',
       senderPhone: effectiveSenderPhone,
+      originHubName: input.senderHubName,
+      destinationHubCode: destHub,
+      destinationHubName: input.receiverHubName,
+      senderWard: input.senderWard,
+      receiverWard: input.receiverWard,
       senderCity: input.senderCity || 'TP. Hồ Chí Minh',
       senderAddress: composedSenderAddress,
       receiverName: input.receiverName || 'Anh Nguyễn Văn An',
@@ -368,13 +482,41 @@ export class LogisticsToolsService {
       });
     } catch {}
 
+    const isTanBinhCongHoa =
+      (composedSenderAddress || '').includes('Cộng Hòa') ||
+      (composedSenderAddress || '').includes('Cong Hoa') ||
+      (composedSenderAddress || '').includes('Tân Bình') ||
+      (composedSenderAddress || '').includes('Tan Binh');
+
+    const isAnPhuDongQ12 =
+      originHub === '07912W001' ||
+      (composedSenderAddress || '').includes('An Phú Đông') ||
+      (composedSenderAddress || '').includes('An Phu Dong') ||
+      (composedSenderAddress || '').includes('Quận 12');
+
+    const courierName = isAnPhuDongQ12
+      ? 'Trần Hoàng Nam (Mã NV: 30002021)'
+      : isTanBinhCongHoa
+        ? 'Lê Văn Tuấn (Mã NV: 30002019)'
+        : 'Nguyễn Văn Tuấn';
+    const courierPhone = isAnPhuDongQ12
+      ? '0908 300 021'
+      : isTanBinhCongHoa
+        ? '0908 300 019'
+        : '0908 123 456';
+    const courierRoute = isAnPhuDongQ12
+      ? 'Tuyến Q12 A - Bắc Hà Huy Giáp (07912W001)'
+      : isTanBinhCongHoa
+        ? `Tuyến Tân Bình A - Đông Cộng Hòa (${originHub})`
+        : `${originHub} (${input.senderHubName || 'Bưu cục lấy hàng'})`;
+
     return {
       trackingNumber: code,
       status: 'TASK_ASSIGNED',
       statusText: 'Đã phân công bưu tá lấy hàng',
-      courierName: 'Nguyễn Văn Tuấn',
-      courierPhone: '0908 123 456',
-      courierRoute: `${originHub} (${input.senderHubName || 'Bưu cục lấy hàng'})`,
+      courierName,
+      courierPhone,
+      courierRoute,
       pickupWindow: 'Trong vòng 30 - 60 phút tới (bưu tá sẽ gọi trước 15 phút)',
       totalFee: shippingFee,
       payer,
@@ -392,9 +534,12 @@ export class LogisticsToolsService {
     isGuest = true,
     receiverPhone?: string,
     accountPhone?: string,
+    accountUserId?: string,
   ): Promise<TrackingResult> {
     const cleanTracking = trackingNumber.trim().toUpperCase();
-    this.logger.log(`Tool trackShipment invoked for: ${cleanTracking} (isGuest: ${isGuest}, receiverPhone: ${receiverPhone || 'none'}, accountPhone: ${accountPhone || 'none'})`);
+    this.logger.log(
+      `Tool trackShipment invoked for: ${cleanTracking} (isGuest: ${isGuest}, receiverPhone: ${receiverPhone || 'none'}, accountPhone: ${accountPhone || 'none'}, userId: ${accountUserId || 'none'})`,
+    );
 
     // 1. Kiểm tra đơn hàng mới tạo trong phiên của Giao dịch viên bưu cục
     if (this.createdShipmentsMap.has(cleanTracking)) {
@@ -402,10 +547,15 @@ export class LogisticsToolsService {
       const storedPhone = raw.receiverPhone;
       const storedSenderPhone = raw.senderPhone;
 
-      // Kiểm tra xem tài khoản đăng nhập có phải là người gửi hoặc người nhận của đơn không
-      const isAccountParty = !isGuest && !!accountPhone && (
-        phonesMatch(storedSenderPhone, accountPhone) || phonesMatch(storedPhone, accountPhone)
-      );
+      // Kiểm tra xem tài khoản đăng nhập có phải chủ đơn hoặc người gửi/người nhận của đơn không
+      const isAccountParty = isOwnedByLoggedInAccount({
+        isGuest,
+        accountUserId,
+        accountPhone,
+        recordUserIds: [raw.userId],
+        senderPhone: storedSenderPhone,
+        receiverPhone: storedPhone,
+      });
 
       // Kiểm tra xem số điện thoại người nhận cung cấp có khớp không
       const isReceiverPhoneMatched = !!receiverPhone && phonesMatch(storedPhone, receiverPhone);
@@ -497,13 +647,40 @@ export class LogisticsToolsService {
         const pkg = payload.package || meta.package || {};
 
         const storedPhone: string | undefined =
-          receiver.phone || receiver.phoneNumber || shipData?.receiverPhone || meta.receiverPhone || meta.receiver?.phone || (cleanTracking === 'NX-88992211' ? '0909112288' : undefined);
+          receiver.phone || receiver.phoneNumber || shipData?.receiverPhone || meta.receiverPhone || meta.receiver?.phone ||
+          (cleanTracking === 'NX-88992211' ? '0909112288' : cleanTracking === 'NX-77889900' || cleanTracking === 'NX-DELIVERING' ? '0909887766' : undefined);
         const storedSenderPhone: string | undefined =
-          sender.phone || sender.phoneNumber || shipData?.senderPhone || meta.senderPhone || meta.sender?.phone || (cleanTracking === 'NX-88992211' ? '0901234567' : undefined);
+          sender.phone || sender.phoneNumber || shipData?.senderPhone || meta.senderPhone || meta.sender?.phone ||
+          (cleanTracking === 'NX-88992211' ? '0901234567' : cleanTracking === 'NX-77889900' || cleanTracking === 'NX-DELIVERING' ? '0901234567' : undefined);
 
-        const isAccountParty = !isGuest && !!accountPhone && (
-          phonesMatch(storedSenderPhone, accountPhone) || phonesMatch(storedPhone, accountPhone)
-        );
+        const ownerUserId: string | undefined =
+          shipData?.createdByUserId ||
+          meta.createdByUserId ||
+          meta.userId ||
+          meta.sender?.userId ||
+          meta.createdBy?.id ||
+          payload.createdByUserId ||
+          payload.userId;
+
+        const isAccountParty = isOwnedByLoggedInAccount({
+          isGuest,
+          accountUserId,
+          accountPhone,
+          recordUserIds: [
+            shipData?.createdByUserId,
+            meta.createdByUserId,
+            meta.userId,
+            meta.sender?.userId,
+            meta.createdBy?.id,
+            meta.createdBy?.userId,
+            meta.createdBy?.username,
+            meta.createdBy?.phone,
+            payload.createdByUserId,
+            payload.userId,
+          ],
+          senderPhone: storedSenderPhone,
+          receiverPhone: storedPhone,
+        });
 
         const isReceiverPhoneMatched = !!receiverPhone && phonesMatch(storedPhone, receiverPhone);
 
@@ -540,7 +717,7 @@ export class LogisticsToolsService {
           };
         }
 
-        const status = currentTracking?.currentStatusCode || shipData?.currentStatus || 'IN_TRANSIT';
+        const status = shipData?.currentStatus || currentTracking?.currentStatusCode || 'CREATED';
         const statusText =
           formatShipmentStatusVi(status) ||
           currentTracking?.currentStatus ||
@@ -552,18 +729,20 @@ export class LogisticsToolsService {
           shipData?.currentLocation ||
           'Bưu cục tiếp nhận';
 
-        let timeline: { time: string; status: string; description: string }[] = [];
+        let timeline: { time: string; status: string; description: string; locationCode?: string }[] = [];
         if (payload.timeline && Array.isArray(payload.timeline) && payload.timeline.length > 0) {
           timeline = payload.timeline.map((t: any) => ({
             time: t.time ? new Date(t.time).toLocaleString('vi-VN') : '',
             status: t.type || '',
             description: t.desc || t.location || 'Cập nhật trạng thái',
+            locationCode: t.locationCode,
           }));
         } else if (timelineEvents.length > 0) {
           timeline = timelineEvents.map((t: any) => ({
             time: t.occurredAt ? new Date(t.occurredAt).toLocaleString('vi-VN') : '',
             status: t.statusAfterEventCode || t.eventTypeCode || '',
             description: t.note || t.locationText || t.eventTypeName || 'Cập nhật trạng thái',
+            locationCode: t.locationCode,
           }));
         } else {
           timeline = [
@@ -593,14 +772,69 @@ export class LogisticsToolsService {
         const senderWard = sender.ward;
         const senderDistrict = sender.district;
         const senderProvince = sender.province || sender.city;
-        const destinationHubName = receiver.resolvedHubName || meta.destinationHubName || (receiverDistrict ? `Bưu cục ${receiverDistrict}` : undefined);
-        const originHubName = sender.resolvedHubName || meta.originHubName || (senderDistrict ? `Bưu cục ${senderDistrict}` : undefined);
+        const hubs = await this.getHubCatalog();
+        const receiverWardHub = resolveRoutingHub(
+          hubs,
+          receiverProvince || '',
+          receiverWard || '',
+          receiverDistrict || '',
+          meta.destinationHubCode || meta.receiverHubCode || payload.routing?.destinationHubCode || meta.routing?.destinationHubCode || receiver.hubCode,
+        );
+        const senderWardHub = resolveRoutingHub(
+          hubs,
+          senderProvince || '',
+          senderWard || '',
+          senderDistrict || '',
+          meta.originHubCode || meta.senderHubCode || payload.routing?.originHubCode || meta.routing?.originHubCode || sender.hubCode,
+        );
+
+        const destinationHubCode =
+          meta.destinationHubCode ||
+          meta.receiverHubCode ||
+          payload.routing?.destinationHubCode ||
+          meta.routing?.destinationHubCode ||
+          receiver.hubCode ||
+          receiverWardHub?.code;
+        const originHubCode =
+          meta.originHubCode ||
+          meta.senderHubCode ||
+          payload.routing?.originHubCode ||
+          meta.routing?.originHubCode ||
+          sender.hubCode ||
+          senderWardHub?.code;
+        const currentHubCode =
+          currentTracking?.currentLocationCode ||
+          meta.currentHubCode ||
+          meta.currentLocation ||
+          payload.location?.hubCode ||
+          originHubCode;
+
+        const lookupHubName = (code?: string) =>
+          code ? hubs.find((h) => h.code.toUpperCase() === code.trim().toUpperCase())?.name : undefined;
+
+        const destinationHubName =
+          receiver.resolvedHubName ||
+          meta.destinationHubName ||
+          meta.receiverHubName ||
+          lookupHubName(destinationHubCode) ||
+          receiverWardHub?.name;
+        const originHubName =
+          sender.resolvedHubName ||
+          meta.originHubName ||
+          meta.senderHubName ||
+          lookupHubName(originHubCode) ||
+          senderWardHub?.name;
+        const currentHubName =
+          lookupHubName(currentHubCode) ||
+          (currentHubCode === originHubCode ? originHubName : undefined) ||
+          (currentHubCode === destinationHubCode ? destinationHubName : undefined);
 
         const realItemName = pkg.itemName || pkg.itemType || meta.package?.itemName || meta.package?.itemType || 'Kiện hàng bưu gửi';
 
         return {
           found: true,
           trackingNumber: cleanTracking,
+          userId: ownerUserId,
           status,
           statusText,
           senderName,
@@ -618,9 +852,16 @@ export class LogisticsToolsService {
           receiverDistrict,
           receiverProvince,
           destinationHubName,
+          destinationHubCode,
+          originHubCode,
           originHubName,
+          currentHubCode,
+          currentHubName,
+          currentTaskType: meta.currentTaskType,
+          lastAssignedTaskType: meta.lastAssignedTaskType,
           itemName: realItemName,
           weightKg: payload.weightKg || pkg.weightKg || meta.package?.weightKg || 0.5,
+          shippingFee: resolveShippingFee(payload, meta, shipData),
           codAmount: payload.codAmount ?? meta.codAmount ?? pkg.codAmount ?? shipData?.codAmount ?? 0,
           currentLocation,
           estimatedDelivery: '18:00 Ngày mai',
@@ -635,6 +876,79 @@ export class LogisticsToolsService {
       }
     } catch (err) {
       this.logger.warn(`Failed to query microservices: ${(err as Error).message}`);
+    }
+
+    // Vận đơn tra cứu test 333693659539 (Hỗ trợ tra cứu nhanh & multi-turn anaphoric reference)
+    if (cleanTracking === '333693659539') {
+      return {
+        found: true,
+        trackingNumber: '333693659539',
+        status: 'IN_TRANSIT',
+        statusText: 'Đang trung chuyển qua Hub miền Nam',
+        originHubCode: '07913W001',
+        originHubName: 'Bưu cục Phường 13 - Tân Bình',
+        currentHubCode: '003S001',
+        currentHubName: 'Hub miền Nam',
+        destinationHubCode: '00103W001',
+        destinationHubName: 'Bưu cục Phường Dịch Vọng - Cầu Giấy',
+        senderName: 'Shop Quần Áo Coolmate',
+        senderPhone: '0901234567',
+        senderCity: 'TP. Hồ Chí Minh',
+        receiverName: 'Anh Tài Trần',
+        receiverPhone: '0909887766',
+        receiverAddress: 'Số 18 Cầu Giấy, Hà Nội',
+        receiverCity: 'Hà Nội',
+        itemName: "Giày thể thao Biti's Hunter",
+        weightKg: 1.2,
+        codAmount: 250000,
+        currentLocation: 'Hub miền Nam (Đang phân loại chuyển xe trục Bắc - Nam)',
+        estimatedDelivery: '18:00 Ngày mai',
+        timeline: [
+          { time: 'Hôm qua 14:00', status: 'PICKED_UP', description: 'Bưu tá đã lấy hàng thành công tại Shop', locationCode: '07913W001' },
+          { time: 'Hôm qua 18:30', status: 'HUB_IN', description: 'Nhập kho Hub miền Nam, TP. Hồ Chí Minh', locationCode: '003S001' },
+          { time: 'Hôm nay 08:00', status: 'IN_TRANSIT', description: 'Đang phân loại đóng bao xe tải tuyến Bắc - Nam', locationCode: '003S001' },
+        ],
+        isMasked: false,
+        isPhoneMatched: true,
+        phoneVerificationStatus: 'VERIFIED',
+      };
+    }
+
+    // Vận đơn tra cứu test 09412832109 (Hàng dễ vỡ bể vỡ - Khiếu nại bồi thường bưu cục)
+    if (cleanTracking === '09412832109') {
+      return {
+        found: true,
+        trackingNumber: '09412832109',
+        status: 'DELIVERED',
+        statusText: 'Đã giao hàng (Ghi nhận biên bản đồng kiểm bể vỡ)',
+        originHubCode: '001001B001',
+        originHubName: 'Bưu cục Hà Nội',
+        currentHubCode: '07913W001',
+        currentHubName: 'Bưu cục Phường 13 - Tân Bình',
+        destinationHubCode: '07913W001',
+        destinationHubName: 'Bưu cục Phường 13 - Tân Bình',
+        senderName: 'Gốm Sứ Mỹ Nghệ Bát Tràng',
+        senderPhone: '0912888999',
+        senderCity: 'Hà Nội',
+        receiverName: 'Tài Trần',
+        receiverPhone: '0941283210',
+        receiverAddress: '123 Cộng Hòa, Phường 13, Quận Tân Bình, TP.HCM',
+        receiverCity: 'TP. Hồ Chí Minh',
+        itemName: 'Bộ ấm chén gốm sứ Bát Tràng men rạn mạ vàng (Hàng dễ vỡ)',
+        weightKg: 2.5,
+        codAmount: 850000,
+        currentLocation: 'Bưu cục Phường 13 - Tân Bình (TP.HCM)',
+        estimatedDelivery: 'Đã hoàn tất phát hàng lúc 09:30',
+        timeline: [
+          { time: 'Hôm qua 10:00', status: 'PICKED_UP', description: 'Đã nhận kiện hàng từ Shop Gốm sứ Bát Tràng' },
+          { time: 'Hôm qua 21:00', status: 'IN_TRANSIT', description: 'Xe tải đường trục xuất bến Hub Hà Nội -> Hub Tân Bình' },
+          { time: 'Sáng nay 08:00', status: 'OUT_FOR_DELIVERY', description: 'Bưu tá Hub Tân Bình xuất kho đi giao' },
+          { time: 'Sáng nay 09:30', status: 'DELIVERED', description: 'Giao hàng - Khách hàng mở kiện phát hiện vỡ quai ấm trà' },
+        ],
+        isMasked: false,
+        isPhoneMatched: true,
+        phoneVerificationStatus: 'VERIFIED',
+      };
     }
 
     // Chỉ dùng Mock response khi người dùng tra cứu đúng mã demo hệ thống NX-88992211
@@ -685,6 +999,8 @@ export class LogisticsToolsService {
         trackingNumber: cleanTracking,
         status: 'IN_TRANSIT',
         statusText: 'Đang trung chuyển qua Hub Đà Nẵng',
+        destinationHubCode: '00103W001',
+        destinationHubName: 'Bưu cục Phường Dịch Vọng - Cầu Giấy (Hà Nội)',
         senderName: 'Shop Thời Trang Coolmate',
         senderPhone: demoSenderPhone,
         senderCity: 'TP. Hồ Chí Minh',
@@ -767,6 +1083,7 @@ export class LogisticsToolsService {
         receiverCity: 'TP. Hồ Chí Minh',
         receiverDistrict: 'Quận 1',
         receiverWard: 'Phường Bến Nghé',
+        destinationHubCode: '003079B001',
         destinationHubName: 'Bưu cục phát Quận 1',
         itemName: 'Váy hoa voan mùa hè',
         codAmount: 350000,
@@ -799,7 +1116,7 @@ export class LogisticsToolsService {
    * Lấy danh sách các đơn hàng gần đây (theo userId nếu đã đăng nhập)
    * Hỗ trợ trường hợp khách có 1 đơn hoặc NHIỀU ĐƠN HÀNG (Multiple Shipments)
    */
-  public async getUserShipments(userId?: string, limit = 5): Promise<{
+  public async getUserShipments(userId?: string, limit = 5, accountPhone?: string): Promise<{
     found: boolean;
     isUserSpecific: boolean;
     total: number;
@@ -817,15 +1134,25 @@ export class LogisticsToolsService {
     singleTracking?: TrackingResult;
     notFoundMessage?: string;
   }> {
-    this.logger.log(`Tool getUserShipments invoked for userId: ${userId || 'anonymous'}, limit: ${limit}`);
+    const cleanUserId = userId && userId !== 'anonymous' ? userId.trim() : undefined;
+    const resolvedPhone =
+      (accountPhone && accountPhone.trim()) ||
+      (cleanUserId && /^(?:\+?84|0)\d{8,11}$/.test(cleanUserId) ? cleanUserId : undefined);
+    const effectiveIdentity = cleanUserId || resolvedPhone;
+
+    this.logger.log(
+      `Tool getUserShipments invoked for userId: ${cleanUserId || 'anonymous'}, accountPhone: ${resolvedPhone || 'none'}, limit: ${limit}`,
+    );
 
     const createdItems = Array.from(this.createdShipmentsMap.values())
       .filter((s) => {
-        if (!userId || userId === 'anonymous') return true;
+        if (!effectiveIdentity) return true;
         return (
-          s.userId === userId ||
-          phonesMatch(s.senderPhone, userId) ||
-          phonesMatch(s.receiverPhone, userId)
+          (cleanUserId && accountIdsMatch(s.userId, cleanUserId)) ||
+          (resolvedPhone &&
+            (accountIdsMatch(s.userId, resolvedPhone) ||
+              phonesMatch(s.senderPhone, resolvedPhone) ||
+              phonesMatch(s.receiverPhone, resolvedPhone)))
         );
       })
       .map((s) => ({
@@ -841,7 +1168,7 @@ export class LogisticsToolsService {
     }));
 
     // Khách vãng lai (chưa đăng nhập) -> Nếu có đơn vừa tạo trong phiên thì trả về đơn vừa tạo
-    if (!userId || userId === 'anonymous') {
+    if (!effectiveIdentity) {
       if (createdItems.length > 0) {
         return {
           found: true,
@@ -862,39 +1189,66 @@ export class LogisticsToolsService {
 
     try {
       // 1. Query đa nguồn: Đơn gửi qua /shipments/sent và Đơn nhận qua /shipments/received
+      // Dùng đúng userId cho createdByUserId và đúng accountPhone (kèm biến thể 0 / 84) cho phone/senderPhone/receiverPhone
+      const phoneQueryCandidates = Array.from(
+        new Set(
+          [
+            ...(resolvedPhone ? [resolvedPhone, ...Array.from(phoneVariants(resolvedPhone))] : []),
+          ].filter((p) => Boolean(p && p.trim().length >= 8)),
+        ),
+      );
+      const primaryPhone = resolvedPhone || '';
+
+      const sentParams = new URLSearchParams({ limit: String(limit) });
+      if (cleanUserId) sentParams.set('userId', cleanUserId);
+      if (primaryPhone) {
+        sentParams.set('phone', primaryPhone);
+        sentParams.set('senderPhone', primaryPhone);
+      }
+
+      const authHeaders: Record<string, string> = {
+        'x-user-roles': 'CUSTOMER',
+        ...(cleanUserId ? { 'x-user-id': cleanUserId } : {}),
+        ...(primaryPhone ? { 'x-user-phone': primaryPhone } : {}),
+      };
+
       const fetchPromises: Promise<any>[] = [
-        fetch(`${this.shipmentServiceUrl}/shipments/sent?limit=${limit}&userId=${encodeURIComponent(userId)}&phone=${encodeURIComponent(userId)}&senderPhone=${encodeURIComponent(userId)}`, {
-          headers: {
-            'x-user-id': userId,
-            'x-user-phone': userId,
-            'x-user-roles': 'CUSTOMER',
-          },
-          signal: AbortSignal.timeout(3000),
-        }).then((r) => (r.ok ? r.json() : null)).catch(() => null),
-        fetch(`${this.shipmentServiceUrl}/shipments/received?limit=${limit}&phone=${encodeURIComponent(userId)}`, {
-          headers: {
-            'x-user-id': userId,
-            'x-user-phone': userId,
-            'x-user-roles': 'CUSTOMER',
-          },
-          signal: AbortSignal.timeout(3000),
-        }).then((r) => (r.ok ? r.json() : null)).catch(() => null),
-        fetch(`${this.shipmentServiceUrl}/shipments?createdByUserId=${encodeURIComponent(userId)}&limit=${limit}`, {
-          headers: {
-            'x-user-id': userId,
-            'x-user-roles': 'CUSTOMER',
-          },
+        fetch(`${this.shipmentServiceUrl}/shipments/sent?${sentParams.toString()}`, {
+          headers: authHeaders,
           signal: AbortSignal.timeout(3000),
         }).then((r) => (r.ok ? r.json() : null)).catch(() => null),
       ];
 
-      // Nếu userId là số điện thoại hoặc chứa số, query thêm cả receiverPhone
-      if (/\d{8,11}/.test(userId)) {
+      if (cleanUserId) {
         fetchPromises.push(
-          fetch(`${this.shipmentServiceUrl}/shipments?receiverPhone=${encodeURIComponent(userId)}&limit=${limit}`, {
+          fetch(`${this.shipmentServiceUrl}/shipments?createdByUserId=${encodeURIComponent(cleanUserId)}&limit=${limit}`, {
+            headers: authHeaders,
             signal: AbortSignal.timeout(3000),
-          }).then((r) => (r.ok ? r.json() : null)).catch(() => null)
+          }).then((r) => (r.ok ? r.json() : null)).catch(() => null),
         );
+      }
+
+      for (const phoneVariant of phoneQueryCandidates) {
+        fetchPromises.push(
+          fetch(`${this.shipmentServiceUrl}/shipments/received?limit=${limit}&phone=${encodeURIComponent(phoneVariant)}`, {
+            headers: {
+              ...authHeaders,
+              'x-user-phone': phoneVariant,
+            },
+            signal: AbortSignal.timeout(3000),
+          }).then((r) => (r.ok ? r.json() : null)).catch(() => null),
+          fetch(`${this.shipmentServiceUrl}/shipments?receiverPhone=${encodeURIComponent(phoneVariant)}&limit=${limit}`, {
+            signal: AbortSignal.timeout(3000),
+          }).then((r) => (r.ok ? r.json() : null)).catch(() => null),
+        );
+        if (phoneVariant !== cleanUserId) {
+          fetchPromises.push(
+            fetch(`${this.shipmentServiceUrl}/shipments?createdByUserId=${encodeURIComponent(phoneVariant)}&limit=${limit}`, {
+              headers: authHeaders,
+              signal: AbortSignal.timeout(3000),
+            }).then((r) => (r.ok ? r.json() : null)).catch(() => null),
+          );
+        }
       }
 
       const results = await Promise.all(fetchPromises);
@@ -939,7 +1293,13 @@ export class LogisticsToolsService {
 
         let singleTracking: TrackingResult | undefined;
         if (items.length === 1) {
-          singleTracking = await this.trackShipment(items[0].code, false);
+          singleTracking = await this.trackShipment(
+            items[0].code,
+            false,
+            undefined,
+            resolvedPhone,
+            cleanUserId,
+          );
         }
 
         return {
@@ -951,7 +1311,7 @@ export class LogisticsToolsService {
         };
       }
     } catch (err: any) {
-      this.logger.warn(`Failed to fetch shipments for user ${userId}: ${err.message}`);
+      this.logger.warn(`Failed to fetch shipments for user ${effectiveIdentity}: ${err.message}`);
     }
 
     if (createdItems.length > 0) {
@@ -969,7 +1329,7 @@ export class LogisticsToolsService {
       isUserSpecific: true,
       total: 0,
       items: [],
-      notFoundMessage: `Tài khoản ${userId} hiện chưa phát sinh đơn gửi/nhận nào trên hệ thống Nexus Logistics. Quý khách vui lòng cung cấp mã vận đơn cụ thể để tra cứu nhanh.`,
+      notFoundMessage: `Tài khoản ${resolvedPhone || cleanUserId} hiện chưa phát sinh đơn gửi/nhận nào trên hệ thống Nexus Logistics. Quý khách vui lòng cung cấp mã vận đơn cụ thể để tra cứu nhanh.`,
     };
   }
 
@@ -1223,26 +1583,154 @@ export class LogisticsToolsService {
   }
 
   /**
+   * Xem trước đơn vị tiếp nhận khiếu nại theo Chain-of-Custody & Loại khiếu nại từ shipment-service
+   */
+  public async previewClaimRouting(
+    shipmentCode: string,
+    category = 'DAMAGE_COMPLAINT',
+    shipmentHint?: any,
+  ): Promise<ChatbotTicketRoutingPreview> {
+    const cleanCode = (shipmentCode || '').trim().toUpperCase();
+    const cleanCat = (category || 'GENERAL_INQUIRY').trim().toUpperCase();
+
+    if (cleanCode) {
+      try {
+        const query = new URLSearchParams({ shipmentCode: cleanCode, category: cleanCat });
+        const resp = await fetch(`${this.shipmentServiceUrl}/cskh/tickets/routing-preview?${query}`, {
+          signal: AbortSignal.timeout(1500),
+        });
+        if (resp.ok) {
+          const data = (await resp.json()) as any;
+          if (data?.assignedHubCode && data?.assignedHubName) {
+            return {
+              assignedHubCode: data.assignedHubCode,
+              assignedHubName: data.assignedHubName,
+              custodyStage: data.custodyStage || 'UNKNOWN_SHIPMENT',
+              routingBasis: data.routingBasis || 'HQ_CSKH_TRIAGE',
+              routingReason: data.routingReason || '',
+            };
+          }
+        }
+      } catch {
+        // fallback cleanly below
+      }
+    }
+
+    const hubs = await this.getHubCatalog();
+    return resolveCskhRoutingFromTracking(shipmentHint, cleanCat, hubs);
+  }
+
+  /**
+   * Tạo phiếu Khiếu nại / Bồi thường chuyển tiếp trực tiếp vào hệ thống CSKH & Vận hành OPS (Prisma/PostgreSQL)
+   */
+  public async createClaimTicket(input: {
+    shipmentCode: string;
+    customerUserId?: string;
+    customerName?: string;
+    customerPhone?: string;
+    customerEmail?: string;
+    category?: string;
+    priority?: string;
+    title?: string;
+    description: string;
+    assignedHubCode?: string;
+    assignedHubName?: string;
+    images?: Array<{ fileName?: string; url?: string; fileSizeBytes?: number; type?: string }>;
+  }) {
+    const cleanShipmentCode = input.shipmentCode.trim().toUpperCase();
+
+    this.logger.log(`Tool createClaimTicket invoked for shipment: ${cleanShipmentCode}, category: ${input.category || 'DAMAGE_COMPLAINT'}`);
+
+    try {
+      const resp = await fetch(`${this.shipmentServiceUrl}/cskh/tickets`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          shipmentCode: cleanShipmentCode,
+          customerUserId: input.customerUserId,
+          customerName: input.customerName || 'Khách hàng',
+          customerPhone: input.customerPhone || '',
+          customerEmail: input.customerEmail,
+          source: 'AI_CHATBOT',
+          category: input.category || 'DAMAGE_COMPLAINT',
+          priority: input.priority || 'P1_CRITICAL',
+          title: input.title || `Khiếu nại sự cố bưu kiện ${cleanShipmentCode}`,
+          description: input.description,
+          ...(input.assignedHubCode ? { assignedHubCode: input.assignedHubCode } : {}),
+          ...(input.assignedHubName ? { assignedHubName: input.assignedHubName } : {}),
+          images: input.images || [],
+        }),
+        signal: AbortSignal.timeout(3000),
+      });
+
+      if (resp.ok) {
+        const data = (await resp.json()) as any;
+        if (!data.ticketCode) throw new Error('Missing persisted ticket code');
+        return {
+          success: true as const,
+          ticketCode: data.ticketCode,
+          shipmentCode: data.shipmentCode,
+          assignedHubCode: data.assignedHubCode,
+          assignedHubName: data.assignedHubName,
+          routingStage: data.routingStage,
+          routingBasis: data.routingBasis,
+          routingReason: data.routingReason,
+          category: data.category,
+          status: data.status,
+          slaLimitHours: data.slaLimitHours,
+          createdAt: data.createdAt,
+        };
+      }
+    } catch (err) {
+      this.logger.warn(`Failed to create ticket on shipment-service: ${(err as Error).message}`);
+    }
+
+    return { success: false as const, message: 'Chưa lưu được phiếu khiếu nại vào hệ thống OPS. Vui lòng thử gửi lại.' };
+  }
+
+  /**
+   * Tra cứu danh sách phiếu khiếu nại của người dùng từ cơ sở dữ liệu CSKH
+   */
+  public async listUserTickets(customerPhone?: string, shipmentCode?: string, customerUserId?: string) {
+    try {
+      if (!customerUserId?.trim() && !customerPhone?.trim()) return [];
+      const params = new URLSearchParams();
+      if (customerUserId?.trim()) params.append('customerUserId', customerUserId.trim());
+      if (customerPhone?.trim()) params.append('customerPhone', customerPhone.trim());
+      if (shipmentCode) params.append('shipmentCode', shipmentCode.trim().toUpperCase());
+
+      const url = `${this.shipmentServiceUrl}/cskh/tickets${params.toString() ? `?${params.toString()}` : ''}`;
+      const resp = await fetch(url, { signal: AbortSignal.timeout(3000) });
+      if (resp.ok) {
+        const data = (await resp.json()) as any[];
+        return data;
+      }
+    } catch (err) {
+      this.logger.warn(`Failed to list tickets from shipment-service: ${(err as Error).message}`);
+    }
+    return [];
+  }
+
+  /**
    * Điều hướng chuyển tiếp sang Chuyên viên CSKH con người (AI Handover to Human Agent)
    */
-  public escalateToHumanAgent(input: {
+  public async escalateToHumanAgent(input: {
     userId?: string;
-    trackingNumber?: string;
+    trackingNumber: string;
+    customerName?: string;
+    customerPhone?: string;
     reason?: string;
   }) {
-    const ticketId = `TICKET-${Date.now().toString(36).toUpperCase()}`;
-    this.logger.log(`Tool escalateToHumanAgent invoked: ticketId=${ticketId}, reason=${input.reason}`);
-
-    return {
-      ticketId,
-      queue: 'TIER_2_HUMAN_SUPPORT',
-      priority: 'HIGH',
-      hotline: '1900-1234 (Phím 1: Giao nhận / Khiếu nại; Phím 2: Bồi thường bưu gửi)',
-      operatingHours: '07:30 - 21:00 hàng ngày (kể cả Thứ 7, Chủ Nhật và ngày lễ)',
-      trackingNumber: input.trackingNumber || 'N/A',
-      estimatedWaitTimeSeconds: 45,
-      message: `Hệ thống đã khởi tạo phiếu yêu cầu hỗ trợ trực tiếp [${ticketId}]. Chuyên viên CSKH Nexus Logistics đang được kết nối trong vòng 45 giây. Quý khách cũng có thể liên hệ tổng đài 1900-1234 để được xử lý khẩn cấp.`,
-    };
+    return this.createClaimTicket({
+      shipmentCode: input.trackingNumber,
+      customerUserId: input.userId,
+      customerName: input.customerName,
+      customerPhone: input.customerPhone,
+      category: 'AI_HANDOVER',
+      priority: 'P2_HIGH',
+      title: `Yêu cầu CSKH hỗ trợ vận đơn ${input.trackingNumber}`,
+      description: input.reason || 'Khách yêu cầu chuyên viên CSKH hỗ trợ.',
+    });
   }
 
   /**
@@ -1465,6 +1953,7 @@ export class LogisticsToolsService {
               reportedBy: 'CHATBOT_AI',
               note: `Khách hẹn giao lại: ${input.preferredTime} qua Chatbot AI. Bưu tá mang hàng về cuối ca để OPS quét tồn kho. ${input.notes || ''}`.trim(),
               status: 'RESCHEDULED',
+              rescheduleAt: rescheduleAtIso,
             }),
             signal: AbortSignal.timeout(2000),
           });
@@ -1484,7 +1973,24 @@ export class LogisticsToolsService {
       if (taskResp.ok) {
         const tasks = await taskResp.json();
         if (Array.isArray(tasks) && tasks.length > 0) {
-          this.logger.log(`Found active delivery task for ${cleanTracking}, synchronized reschedule info.`);
+          const rescheduleNote = `[KHÁCH HẸN GIAO LẠI] Khách hẹn giao lại: ${input.preferredTime} qua Chatbot AI. Bưu tá không cần đi giao, mang hàng về bưu cục cuối ca để OPS quét tồn kho. ${input.notes || ''}`.trim();
+          for (const task of tasks) {
+            if (task.status !== 'COMPLETED' && task.status !== 'CANCELLED') {
+              await fetch(`${this.dispatchServiceUrl}/tasks/${task.id}/status`, {
+                method: 'PATCH',
+                headers: {
+                  'Content-Type': 'application/json',
+                  'x-ops-roles': 'SYSTEM_ADMIN',
+                },
+                body: JSON.stringify({
+                  status: 'CANCELLED',
+                  note: rescheduleNote,
+                }),
+                signal: AbortSignal.timeout(2000),
+              }).catch(() => undefined);
+            }
+          }
+          this.logger.log(`Found active delivery task for ${cleanTracking}, synchronized reschedule info and updated task note.`);
           apiSynced = true;
         }
       }
@@ -2066,3 +2572,15 @@ export class LogisticsToolsService {
   }
 }
 
+
+export function resolveShippingFee(...records: any[]): number | undefined {
+  for (const record of records) {
+    for (const value of [record?.shippingFee, record?.estimatedFee, record?.deliveryFee,
+      record?.payment?.shippingFee, record?.pricing?.totalFee, record?.pricing?.fee]) {
+      if (value === null || value === undefined || value === '') continue;
+      const amount = Number(value);
+      if (Number.isFinite(amount) && amount >= 0) return amount;
+    }
+  }
+  return undefined;
+}

@@ -7,6 +7,8 @@
     "start": "node dist/main.js",
     "start:dev": "ts-node src/main.ts",
     "test:chat": "node --test -r ts-node/register src/api/chat/chat.service.spec.ts",
+    "test:couriers": "node --test -r ts-node/register src/api/customer/shipment-couriers*.spec.ts",
+    "test:customer-tickets": "node --test -r ts-node/register src/api/customer/customer-tickets.http.spec.ts src/common/guards/ops-redelivery-scope.spec.ts",
     "test:integrations": "node --test -r ts-node/register src/api/merchant/integrations/marketplace-integrations.service.spec.ts"
   },
   "dependencies": {

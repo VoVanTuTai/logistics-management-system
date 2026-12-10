@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { Injectable } from '@nestjs/common';
+import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import type {
   Prisma,
   Task as PrismaTaskRecord,
@@ -79,6 +79,11 @@ export class TaskPrismaRepository extends TaskRepository {
 
     if (shipmentCode) {
       where.shipmentCode = shipmentCode;
+    }
+    if (filters.shipmentCodes) {
+      where.shipmentCode = shipmentCode
+        ? { equals: shipmentCode, in: filters.shipmentCodes }
+        : { in: filters.shipmentCodes };
     }
 
     if (pickupRequestId) {
@@ -186,82 +191,71 @@ export class TaskPrismaRepository extends TaskRepository {
       note: input.note ?? null,
     };
 
-    const record = await this.prisma.task.create({
-      data,
-      include: {
-        assignments: true,
-      },
-    });
+    const include = { assignments: { orderBy: { assignedAt: 'desc' as const } } };
+    const record = input.taskType === 'DELIVERY' && input.shipmentCode
+      ? await this.prisma.$transaction(async (tx) => {
+          // The scheduler and manual OPS action must not create two live delivery tasks.
+          await tx.$executeRaw`SELECT pg_advisory_xact_lock(90210, hashtext(${input.shipmentCode!}))`;
+          const active = await tx.task.findFirst({
+            where: { shipmentCode: input.shipmentCode, taskType: 'DELIVERY', status: { in: ['CREATED', 'ASSIGNED'] } },
+            include,
+            orderBy: { createdAt: 'desc' },
+          });
+          return active ?? tx.task.create({ data, include });
+        })
+      : await this.prisma.task.create({ data, include });
 
     return this.toEntity(record);
   }
 
   async assign(id: string, input: AssignTaskInput): Promise<Task> {
-    const record = await this.prisma.task.update({
-      where: { id },
-      data: {
-        status: 'ASSIGNED',
-        note: input.note !== undefined ? (input.note ?? null) : undefined,
-        assignments: {
-          create: {
-            courierId: input.courierId,
-          },
-        },
-      },
-      include: {
-        assignments: {
-          orderBy: {
-            assignedAt: 'desc',
-          },
-        },
-      },
-    });
-
-    return this.toEntity(record);
+    return this.changeAssignment(id, input, false);
   }
 
   async reassign(id: string, input: ReassignTaskInput): Promise<Task> {
-    await this.prisma.taskAssignment.updateMany({
-      where: {
-        taskId: id,
-        unassignedAt: null,
-      },
-      data: {
-        unassignedAt: new Date(),
-      },
-    });
+    return this.changeAssignment(id, input, true);
+  }
 
-    const record = await this.prisma.task.update({
-      where: { id },
-      data: {
-        status: 'ASSIGNED',
-        note: input.note !== undefined ? (input.note ?? null) : undefined,
-        assignments: {
-          create: {
-            courierId: input.courierId,
-          },
+  private async changeAssignment(id: string, input: AssignTaskInput, replace: boolean): Promise<Task> {
+    const record = await this.prisma.$transaction(async (tx) => {
+      // Serialize the state check, release of the old courier, and new assignment.
+      await tx.$executeRaw`SELECT id FROM tasks WHERE id = ${id} FOR UPDATE`;
+      const include = { assignments: { orderBy: { assignedAt: 'desc' as const } } };
+      const current = await tx.task.findUnique({ where: { id }, include });
+      if (!current) throw new NotFoundException('Task not found.');
+      if (current.status === 'COMPLETED' || current.status === 'CANCELLED') throw new ConflictException('Task has already ended.');
+      const active = current.assignments.find((assignment) => assignment.unassignedAt === null);
+      if (active?.courierId === input.courierId) return current;
+      if (active && !replace) throw new ConflictException('Task already has an active courier. Use reassign.');
+      if (!active && replace) throw new ConflictException('Task has no active courier. Use assign.');
+      if (replace) {
+        await tx.taskAssignment.updateMany({ where: { taskId: id, unassignedAt: null }, data: { unassignedAt: new Date() } });
+      }
+      return tx.task.update({
+        where: { id },
+        data: {
+          status: 'ASSIGNED',
+          note: input.note !== undefined ? input.note ?? null : undefined,
+          assignments: { create: { courierId: input.courierId } },
         },
-      },
-      include: {
-        assignments: {
-          orderBy: {
-            assignedAt: 'desc',
-          },
-        },
-      },
+        include,
+      });
     });
-
     return this.toEntity(record);
   }
 
   async updateStatus(id: string, input: UpdateTaskStatusInput): Promise<Task> {
     const resolvedStatus =
       resolvePrismaTaskStatus(input.status) ?? ('COMPLETED' as PrismaTaskStatus);
+    const updateData: Prisma.TaskUpdateInput = {
+      status: resolvedStatus,
+    };
+    if (input.note !== undefined) {
+      updateData.note = input.note;
+    }
     const record = await this.prisma.task.update({
       where: { id },
-      data: {
-        status: resolvedStatus,
-      },
+      data: updateData,
       include: {
         assignments: {
           orderBy: {

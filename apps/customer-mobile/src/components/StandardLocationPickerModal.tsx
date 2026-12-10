@@ -21,9 +21,12 @@ import {
   type VietnamWard,
 } from '../services/api/masterdata.api';
 import { colors, shadows, spacing } from '../theme';
+import { findHubForAddress } from '../utils/hubMatching';
+export { findBestHubForWard } from '../utils/hubMatching';
 import {
   FALLBACK_VIETNAM_PROVINCES,
   getWardsForProvinceName,
+  resolveHubForAddress,
 } from '../utils/vietnamProvincesData';
 
 export interface StandardLocationPickerModalProps {
@@ -47,83 +50,6 @@ function removeAccents(str: string): string {
     .replace(/đ/g, 'd')
     .replace(/Đ/g, 'D')
     .toLowerCase();
-}
-
-function cleanName(s?: string | null): string {
-  return (s || '')
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .replace(/đ/g, 'd')
-    .replace(/Đ/g, 'D')
-    .toLowerCase()
-    .replace(/^(phuong|xa|thi tran|quan|huyen|thanh pho|tp|tinh|thi xa)\s+/, '')
-    .trim();
-}
-
-function matchStrict(target?: string | null, candidate?: string | null): boolean {
-  const t = cleanName(target);
-  const c = cleanName(candidate);
-  if (!t || !c) return false;
-  if (t === c) return true;
-  const tNum = t.match(/\d+/);
-  const cNum = c.match(/\d+/);
-  if (tNum || cNum) {
-    return tNum?.[0] === cNum?.[0];
-  }
-  return t.includes(c) || c.includes(t);
-}
-
-function matchDistrict(d1?: string | null, d2?: string | null): boolean {
-  if (!d1 || !d2) return true;
-  return matchStrict(d1, d2);
-}
-
-export function findBestHubForWard(
-  cleanWard: string,
-  cleanDistrict: string,
-  coords: { latitude?: number; longitude?: number } | null,
-  hubs: HubRecord[],
-): HubRecord | null {
-  if (!hubs || hubs.length === 0) return null;
-
-  const targetWard = cleanName(cleanWard);
-  const targetDistrict = cleanName(cleanDistrict);
-
-  // 1. Exact Ward AND District match
-  if (targetWard && targetDistrict) {
-    const exactBoth = hubs.find(
-      (h) => cleanName(h.ward) === targetWard && matchStrict(cleanDistrict, h.district || h.name),
-    );
-    if (exactBoth) return exactBoth;
-  }
-
-  // 2. Exact Ward match (district compatible or empty)
-  if (targetWard) {
-    const exactWard = hubs.find(
-      (h) => cleanName(h.ward) === targetWard && matchDistrict(cleanDistrict, h.district),
-    );
-    if (exactWard) return exactWard;
-  }
-
-  // 3. Strict District match
-  if (targetDistrict) {
-    const distMatch = hubs.find(
-      (h) => matchStrict(cleanDistrict, h.district) || matchStrict(cleanDistrict, h.name),
-    );
-    if (distMatch) return distMatch;
-  }
-
-  // 4. Central provincial hub or first available hub
-  const centralHub = hubs.find(
-    (h) =>
-      h.code.includes('001B001') ||
-      h.code.includes('079B001') ||
-      h.code.includes('048B001') ||
-      h.name.includes('Bưu cục Hồ Chí Minh') ||
-      h.name.includes('Bưu cục Hà Nội') ||
-      h.name.includes('Bưu cục Đà Nẵng'),
-  );
-  return centralHub || hubs[0];
 }
 
 export function getWardsForProvince(province?: VietnamProvince | null): VietnamWard[] {
@@ -246,23 +172,6 @@ export function StandardLocationPickerModal({
     return getWardsForProvince(selectedProvince);
   }, [selectedProvince]);
 
-  // Hubs filtered by province
-  const matchingHubs = useMemo(() => {
-    if (!selectedProvince) return hubList;
-    const normProv = cleanName(selectedProvince.name);
-    const matched = hubList.filter((h) => {
-      const normHubProv = cleanName(h.province);
-      const normHubName = cleanName(h.name);
-      return (
-        normHubProv.includes(normProv) ||
-        normProv.includes(normHubProv) ||
-        normHubName.includes(normProv) ||
-        normProv.includes(normHubName)
-      );
-    });
-    return matched.length > 0 ? matched : hubList;
-  }, [selectedProvince, hubList]);
-
   // Wards enriched with designated Hub managed by Admin
   const wardsWithHubs = useMemo(() => {
     return availableWards.map((w) => {
@@ -275,17 +184,18 @@ export function StandardLocationPickerModal({
           cleanDistrict = match[2].trim();
         }
       }
-      const designatedHub = findBestHubForWard(cleanWard, cleanDistrict, null, matchingHubs);
+      const designatedHub = findHubForAddress(hubList, selectedProvince?.name || '', cleanWard, cleanDistrict);
+      const fallbackHub = resolveHubForAddress(selectedProvince?.name || '', '');
       return {
         ward: w,
-        hub: designatedHub || matchingHubs[0] || {
-          code: '001001B001',
-          name: 'Bưu cục trung tâm',
+        hub: designatedHub || {
+          code: fallbackHub.hubCode,
+          name: fallbackHub.hubName,
           province: selectedProvince?.name || 'Toàn quốc',
         },
       };
     });
-  }, [availableWards, matchingHubs, selectedProvince]);
+  }, [availableWards, hubList, selectedProvince]);
 
   // Search filtering
   const queryNorm = removeAccents(searchQuery.trim());

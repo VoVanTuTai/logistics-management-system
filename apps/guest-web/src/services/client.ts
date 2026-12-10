@@ -6,6 +6,7 @@ const rawGatewayBaseUrl = (
 
 function resolveGatewayBaseUrl(): string {
   if (typeof window !== 'undefined') {
+    if (import.meta.env.PROD) return '';
     if (
       window.location.hostname === 'tracking.nexus-ex.site' ||
       window.location.hostname === 'guest.nexus-ex.site'
@@ -16,7 +17,7 @@ function resolveGatewayBaseUrl(): string {
       return '';
     }
   }
-  return rawGatewayBaseUrl || 'http://localhost:3000';
+  return rawGatewayBaseUrl || (typeof window !== 'undefined' ? '' : 'http://localhost:3000');
 }
 
 export const GATEWAY_BASE_URL = resolveGatewayBaseUrl();
@@ -56,13 +57,15 @@ export async function apiClient<T>(
     ...(options.accessToken ? { Authorization: `Bearer ${options.accessToken}` } : {}),
     ...(options.headers ?? {}),
   };
+  const controller = options.signal ? null : new AbortController();
+  const timeout = controller ? setTimeout(() => controller.abort(), Number(import.meta.env.VITE_REQUEST_TIMEOUT_MS) || 15000) : null;
 
   try {
     const response = await fetch(url, {
       method: options.method ?? 'GET',
       headers,
       body: options.body === undefined ? undefined : JSON.stringify(options.body),
-      signal: options.signal,
+      signal: options.signal ?? controller?.signal,
     });
 
     const text = await response.text();
@@ -94,5 +97,5 @@ export async function apiClient<T>(
       message: error instanceof Error ? error.message : 'Không thể kết nối đến máy chủ.',
       status: null,
     });
-  }
+  } finally { if (timeout !== null) clearTimeout(timeout); }
 }

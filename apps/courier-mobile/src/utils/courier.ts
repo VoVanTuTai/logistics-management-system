@@ -1,12 +1,3 @@
-const DEFAULT_COURIER_ID = '30000001';
-
-const SEEDED_COURIER_NAMES: Record<string, string> = {
-  '30000001': 'Nguyễn Văn Hùng',
-  '30000002': 'Trần Quốc Bảo',
-  '30000003': 'Lê Minh Tuấn',
-  '30000004': 'Phạm Quốc Dũng',
-};
-
 function normalizeCourierId(rawValue: string | null | undefined): string {
   const trimmed = (rawValue ?? '').trim();
   if (!trimmed) {
@@ -53,7 +44,7 @@ export function resolveCourierDisplayName(input: {
   }
 
   const courierId = resolveCourierId(input.courierId, input.username);
-  return SEEDED_COURIER_NAMES[courierId] ?? input.username ?? 'Courier';
+  return courierId ? `Bưu tá ${courierId}` : 'Bưu tá';
 }
 
 export function buildPickupReceiveAuditNote(input: {

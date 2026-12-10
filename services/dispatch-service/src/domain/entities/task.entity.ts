@@ -49,6 +49,7 @@ export interface ReassignTaskInput {
 
 export interface UpdateTaskStatusInput {
   status: Extract<TaskStatus, 'COMPLETED' | 'CANCELLED'>;
+  note?: string | null;
 }
 
 export interface ListTasksFilters {
@@ -56,5 +57,6 @@ export interface ListTasksFilters {
   taskType?: TaskType;
   status?: TaskStatus;
   shipmentCode?: string;
+  shipmentCodes?: string[];
   pickupRequestId?: string;
 }

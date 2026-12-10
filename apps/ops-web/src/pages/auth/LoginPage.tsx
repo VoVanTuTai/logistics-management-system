@@ -9,6 +9,7 @@ import { useUiStore } from '../../store/uiStore';
 import type { LoginFormValues } from '../../features/auth/auth.types';
 import { NexusBrandLogo } from '../../app/NexusBrandLogo';
 import { LoginForm } from './LoginForm';
+import { CourierAppDownload } from './CourierAppDownload';
 
 export function LoginPage(): React.JSX.Element {
   const navigate = useNavigate();
@@ -106,6 +107,8 @@ export function LoginPage(): React.JSX.Element {
               errorMessage={null}
               onSubmit={onSubmit}
             />
+
+            <CourierAppDownload />
 
             <div className="login-footer-support">
               <p className="login-footer-support-text">

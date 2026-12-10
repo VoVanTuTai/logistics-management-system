@@ -425,13 +425,17 @@ export function TaskDetailScreen({ navigation, route }: Props): React.JSX.Elemen
     navigationDestination?.address ?? (isPickupTask ? pickupAddress : deliveryAddress);
   const isReloadingStatus = taskQuery.isRefetching || shipmentQuery.isRefetching;
   const isReturnTask = task.taskType === 'RETURN';
-  const canRunPrimaryAction = isPickupTask
-    ? canAccessCourierFeature(session?.user, 'scan.pickup')
-    : isReturnTask
-      ? canAccessCourierFeature(session?.user, 'scan.return-sign')
-      : canAccessCourierFeature(session?.user, 'scan.delivery-sign') ||
-        canAccessCourierFeature(session?.user, 'scan.delivery');
-  const canReportIssue = canAccessCourierFeature(session?.user, 'scan.issue');
+  const isClosedTask = task.status === 'COMPLETED' || task.status === 'CANCELLED';
+  const canRunPrimaryAction =
+    !isClosedTask &&
+    (isPickupTask
+      ? canAccessCourierFeature(session?.user, 'scan.pickup')
+      : isReturnTask
+        ? canAccessCourierFeature(session?.user, 'scan.return-sign')
+        : canAccessCourierFeature(session?.user, 'scan.delivery-sign') ||
+          canAccessCourierFeature(session?.user, 'scan.delivery'));
+  const canReportIssue =
+    !isClosedTask && canAccessCourierFeature(session?.user, 'scan.issue');
 
   return (
     <Screen scroll={false}>
@@ -469,6 +473,19 @@ export function TaskDetailScreen({ navigation, route }: Props): React.JSX.Elemen
               <StatusBadge label={toTaskStatusLabelVi(task.status)} variant="info" />
               <StatusBadge label={displayStatus} variant="neutral" />
             </View>
+            {task.note &&
+            (task.note.toLowerCase().includes('hẹn') ||
+              task.note.toLowerCase().includes('reschedule') ||
+              task.note.toLowerCase().includes('giao lại') ||
+              task.note.toLowerCase().includes('chatbot')) ? (
+              <View style={styles.rescheduleNoticeBanner}>
+                <View style={styles.rescheduleNoticeHeader}>
+                  <Ionicons name="calendar-outline" size={16} color="#7C3AED" />
+                  <Text style={styles.rescheduleNoticeTitle}>KHÁCH HẸN GIAO LẠI (CHATBOT AI)</Text>
+                </View>
+                <Text style={styles.rescheduleNoticeDesc}>{task.note}</Text>
+              </View>
+            ) : null}
             <Text style={styles.shipmentText}>Cập nhật {formatDateTime(task.updatedAt)}</Text>
           </Card>
 
@@ -967,6 +984,34 @@ const styles = StyleSheet.create({
   inspectionDesc: {
     ...theme.typography.caption.sm,
     color: '#475569',
+    lineHeight: 18,
+  },
+  rescheduleNoticeBanner: {
+    backgroundColor: '#FAF5FF',
+    borderWidth: 1,
+    borderColor: '#DDD6FE',
+    borderLeftWidth: 4,
+    borderLeftColor: '#7C3AED',
+    borderRadius: theme.radius.md,
+    padding: theme.spacing.sm,
+    marginTop: theme.spacing.sm,
+    marginBottom: theme.spacing.xs,
+  },
+  rescheduleNoticeHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    marginBottom: 4,
+  },
+  rescheduleNoticeTitle: {
+    fontSize: 12,
+    fontWeight: '800',
+    color: '#7C3AED',
+    letterSpacing: 0.3,
+  },
+  rescheduleNoticeDesc: {
+    fontSize: 12.5,
+    color: '#4C1D95',
     lineHeight: 18,
   },
 });

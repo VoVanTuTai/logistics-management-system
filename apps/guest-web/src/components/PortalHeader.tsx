@@ -20,7 +20,7 @@ import {
 } from 'lucide-react';
 import { useAuthStore } from '../store/useAuthStore';
 import { shipmentApi, ShipmentResponse } from '../services/api/shipment.api';
-import { resolveCourierForOrder } from '../utils/courierResolver';
+import { resolveCourierFromShipment } from '../utils/courierResolver';
 import { ZaloIcon } from './ZaloIcon';
 
 import { NexusBrandLogo } from './NexusBrandLogo';
@@ -153,30 +153,37 @@ export const PortalHeader: React.FC = () => {
       </div>
 
       {/* 2. MAIN HEADER (Sticky Top Navbar matching J&T Express) */}
-      <header className="sticky top-0 z-40 bg-white/95 backdrop-blur-md border-b border-blue-100/80 shadow-2xs">
-        <div className="w-full max-w-[1536px] mx-auto px-4 sm:px-6 lg:px-8 xl:px-12 h-18 flex items-center justify-between gap-4">
+      <header className="sticky top-0 z-40 bg-white/95 backdrop-blur-md border-b border-blue-100/90 shadow-sm">
+        <div className="w-full max-w-[1536px] mx-auto px-4 sm:px-5 lg:px-5 xl:px-8 2xl:px-10 h-[68px] flex items-center justify-between gap-2.5 xl:gap-4">
           {/* Logo & Brand Identity */}
-          <NexusBrandLogo size="md" showSlogan={true} />
+          <NexusBrandLogo size="md" showSlogan={true} compactSlogan={true} className="shrink-0" />
 
-          {/* Desktop Navigation Links */}
-          <nav className="hidden lg:flex items-center gap-1 xl:gap-2 font-bold text-xs uppercase tracking-wider">
+          {/* Desktop Navigation Links — Single-Row Elevated Pill Track */}
+          <nav
+            aria-label="Điều hướng chính"
+            className="hidden lg:flex items-center flex-nowrap min-w-0 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden gap-0.5 xl:gap-1 p-1 rounded-xl bg-slate-100/85 border border-slate-200/90 shadow-[inset_0_1px_2px_rgba(15,23,42,0.04)]"
+          >
             <RouterNavLink
               to="/"
+              end
               className={({ isActive }) =>
-                `px-3 py-2 rounded-lg transition ${
+                `whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 px-2 xl:px-3 2xl:px-3.5 py-1.5 rounded-lg text-[11.5px] xl:text-[12.5px] 2xl:text-[13px] tracking-tight transition-all duration-150 cursor-pointer ${
                   isActive && location.pathname === '/'
-                    ? 'text-blue-600 bg-blue-50 font-black'
-                    : 'text-slate-700 hover:text-blue-600 hover:bg-slate-50'
+                    ? 'bg-white text-blue-700 font-extrabold shadow-sm ring-1 ring-blue-200/90'
+                    : 'text-slate-600 font-bold hover:text-blue-700 hover:bg-white/75'
                 }`
               }
             >
-              Trang Chủ
+              {location.pathname === '/' && (
+                <span className="h-1.5 w-1.5 rounded-full bg-blue-600 shrink-0" aria-hidden="true" />
+              )}
+              <span>Trang Chủ</span>
             </RouterNavLink>
 
             <button
               type="button"
               onClick={() => handleNavClick('flagship-services')}
-              className="px-3 py-2 rounded-lg text-slate-700 hover:text-blue-600 hover:bg-slate-50 transition cursor-pointer"
+              className="whitespace-nowrap shrink-0 inline-flex items-center px-2 xl:px-3 2xl:px-3.5 py-1.5 rounded-lg text-[11.5px] xl:text-[12.5px] 2xl:text-[13px] font-bold tracking-tight text-slate-600 hover:text-blue-700 hover:bg-white/75 transition-all duration-150 cursor-pointer"
             >
               Dịch Vụ
             </button>
@@ -184,7 +191,7 @@ export const PortalHeader: React.FC = () => {
             <button
               type="button"
               onClick={() => handleNavClick('fee-calculator-section')}
-              className="px-3 py-2 rounded-lg text-slate-700 hover:text-blue-600 hover:bg-slate-50 transition cursor-pointer"
+              className="whitespace-nowrap shrink-0 inline-flex items-center px-2 xl:px-3 2xl:px-3.5 py-1.5 rounded-lg text-[11.5px] xl:text-[12.5px] 2xl:text-[13px] font-bold tracking-tight text-slate-600 hover:text-blue-700 hover:bg-white/75 transition-all duration-150 cursor-pointer"
             >
               Bảng Giá & Cước
             </button>
@@ -192,53 +199,109 @@ export const PortalHeader: React.FC = () => {
             <RouterNavLink
               to="/orders"
               className={({ isActive }) =>
-                `px-3 py-2 rounded-lg transition ${
+                `whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 px-2 xl:px-3 2xl:px-3.5 py-1.5 rounded-lg text-[11.5px] xl:text-[12.5px] 2xl:text-[13px] tracking-tight transition-all duration-150 cursor-pointer ${
                   isActive
-                    ? 'text-blue-600 bg-blue-50 font-black'
-                    : 'text-slate-700 hover:text-blue-600 hover:bg-slate-50'
+                    ? 'bg-white text-blue-700 font-extrabold shadow-sm ring-1 ring-blue-200/90'
+                    : 'text-slate-600 font-bold hover:text-blue-700 hover:bg-white/75'
                 }`
               }
             >
-              Đơn Hàng
+              {({ isActive }) => (
+                <>
+                  {isActive && (
+                    <span className="h-1.5 w-1.5 rounded-full bg-blue-600 shrink-0" aria-hidden="true" />
+                  )}
+                  <span>Đơn Hàng</span>
+                </>
+              )}
+            </RouterNavLink>
+
+            <RouterNavLink
+              to="/complaints"
+              className={({ isActive }) =>
+                `whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 px-2 xl:px-3 2xl:px-3.5 py-1.5 rounded-lg text-[11.5px] xl:text-[12.5px] 2xl:text-[13px] tracking-tight transition-all duration-150 cursor-pointer ${
+                  isActive
+                    ? 'bg-white text-blue-700 font-extrabold shadow-sm ring-1 ring-blue-200/90'
+                    : 'text-slate-600 font-bold hover:text-blue-700 hover:bg-white/75'
+                }`
+              }
+            >
+              {({ isActive }) => (
+                <>
+                  {isActive && (
+                    <span className="h-1.5 w-1.5 rounded-full bg-blue-600 shrink-0" aria-hidden="true" />
+                  )}
+                  <span>Khiếu Nại</span>
+                </>
+              )}
             </RouterNavLink>
 
             <RouterNavLink
               to="/network"
               className={({ isActive }) =>
-                `px-3 py-2 rounded-lg transition ${
+                `whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 px-2 xl:px-3 2xl:px-3.5 py-1.5 rounded-lg text-[11.5px] xl:text-[12.5px] 2xl:text-[13px] tracking-tight transition-all duration-150 cursor-pointer ${
                   isActive
-                    ? 'text-blue-600 bg-blue-50 font-black'
-                    : 'text-slate-700 hover:text-blue-600 hover:bg-slate-50'
+                    ? 'bg-white text-blue-700 font-extrabold shadow-sm ring-1 ring-blue-200/90'
+                    : 'text-slate-600 font-bold hover:text-blue-700 hover:bg-white/75'
                 }`
               }
             >
-              34 Bưu Cục
+              {({ isActive }) => (
+                <>
+                  {isActive && (
+                    <span className="h-1.5 w-1.5 rounded-full bg-blue-600 shrink-0" aria-hidden="true" />
+                  )}
+                  <span>34 Bưu Cục</span>
+                </>
+              )}
             </RouterNavLink>
 
             <RouterNavLink
               to="/terms-of-service"
               className={({ isActive }) =>
-                `px-3 py-2 rounded-lg transition ${
+                `whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 px-2 xl:px-3 2xl:px-3.5 py-1.5 rounded-lg text-[11.5px] xl:text-[12.5px] 2xl:text-[13px] tracking-tight transition-all duration-150 cursor-pointer ${
                   isActive
-                    ? 'text-blue-600 bg-blue-50 font-black'
-                    : 'text-slate-700 hover:text-blue-600 hover:bg-slate-50'
+                    ? 'bg-white text-blue-700 font-extrabold shadow-sm ring-1 ring-blue-200/90'
+                    : 'text-slate-600 font-bold hover:text-blue-700 hover:bg-white/75'
                 }`
               }
             >
-              Bảo Hiểm & Hỗ Trợ
+              {({ isActive }) => (
+                <>
+                  {isActive && (
+                    <span className="h-1.5 w-1.5 rounded-full bg-blue-600 shrink-0" aria-hidden="true" />
+                  )}
+                  <span>Bảo Hiểm & Hỗ Trợ</span>
+                </>
+              )}
             </RouterNavLink>
           </nav>
 
           {/* Right Action Utilities */}
-          <div className="flex items-center gap-2 sm:gap-3 shrink-0">
-            {/* J&T Prominent CTA Button: Tạo Vận Đơn Ngay */}
-            <RouterLink
-              to="/create"
-              className="inline-flex items-center gap-2 px-4 sm:px-5 py-2.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-extrabold text-xs uppercase tracking-wider shadow-xs transition active:scale-95"
-            >
-              <PlusCircle className="h-4 w-4" />
-              <span className="hidden sm:inline">Tạo Vận Đơn</span>
-              <span className="sm:hidden">Tạo Đơn</span>
+          <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
+            {/* Prominent Bordered System-Blue CTA Button with Pointing Hand Cue */}
+            <RouterLink to="/create" className="nexus-header-cta">
+              <span className="nexus-header-cta__sheen" aria-hidden="true" />
+              <PlusCircle className="relative z-10 h-4 w-4 shrink-0" />
+              <span className="relative z-10 hidden sm:inline">Tạo Vận Đơn</span>
+              <span className="relative z-10 sm:hidden">Tạo Đơn</span>
+              <span className="nexus-header-cta__hand" aria-hidden="true">
+                <svg
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  xmlns="http://www.w3.org/2000/svg"
+                  className="h-4 w-4"
+                >
+                  <path
+                    d="M9.5 11.2V5.3a1.45 1.45 0 0 1 2.9 0v4.3m0-1.2a1.4 1.4 0 0 1 2.8 0v1.6m0-1a1.35 1.35 0 0 1 2.7 0v2.1m0-.5a1.3 1.3 0 0 1 2.6 0v3.3c0 3.4-2.4 5.9-5.8 5.9h-1.8c-2.2 0-4.1-1.1-5.2-3l-2.3-3.7a1.4 1.4 0 0 1 2.1-1.8l2 1.6V11.2Z"
+                    fill="#FFFFFF"
+                    stroke="#1D4ED8"
+                    strokeWidth="1.7"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                </svg>
+              </span>
             </RouterLink>
 
             {/* Notification Bell (if logged in) */}
@@ -285,12 +348,8 @@ export const PortalHeader: React.FC = () => {
                       ) : (
                         receivedNotifs.map((s) => {
                           const meta = (s.metadata as Record<string, any>) || {};
-                          const courier = resolveCourierForOrder({
-                            courierId: meta.courierId,
-                            courierName: meta.courierName,
-                            courierPhone: meta.courierPhone,
-                            receiverHubCode: meta.receiver?.hubCode || meta.receiverHubCode,
-                          });
+                          const courierContext = resolveCourierFromShipment(s.currentStatus, meta, s.courierAssignments);
+                          const courier = courierContext.courier;
                           return (
                             <div
                               key={s.id || s.code}
@@ -311,7 +370,7 @@ export const PortalHeader: React.FC = () => {
                               </p>
                               <div className="flex items-center gap-1.5 text-[11px] text-emerald-700 font-semibold pt-0.5">
                                 <Truck className="h-3 w-3" />
-                                <span>Bưu tá: {courier.name} • {courier.phone}</span>
+                                <span>{courier ? courier.name + (courier.phone ? ' • ' + courier.phone : '') : courierContext.badgeLabel}</span>
                               </div>
                             </div>
                           );
@@ -346,7 +405,7 @@ export const PortalHeader: React.FC = () => {
                   <div className="h-6 w-6 rounded-md bg-blue-100 text-blue-700 flex items-center justify-center font-bold text-[11px] shrink-0">
                     {(user?.displayName || phone).charAt(0).toUpperCase()}
                   </div>
-                  <span className="hidden md:inline max-w-[110px] truncate">{user?.displayName || phone}</span>
+                  <span className="hidden xl:inline max-w-[100px] truncate">{user?.displayName || phone}</span>
                 </button>
                 <button
                   type="button"
@@ -476,6 +535,8 @@ export const PortalHeader: React.FC = () => {
                   <Package className="h-4 w-4 text-blue-600" />
                   <span>Quản Lý Đơn Hàng</span>
                 </RouterLink>
+
+                <RouterLink to="/complaints" onClick={() => setIsMobileOpen(false)} className="px-3.5 py-2.5 text-slate-800 hover:bg-blue-50">Khiếu nại của tôi</RouterLink>
 
                 <RouterLink
                   to="/network"
