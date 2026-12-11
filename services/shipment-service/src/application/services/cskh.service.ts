@@ -731,6 +731,12 @@ export class CskhService {
     const destinationHubCode =
       routing.destinationHub?.hubCode || ticket.assignedHubCode || originHubCode;
 
+    // Tự động trích xuất thông tin STK nhận bồi thường nếu khách đính kèm trong mô tả phiếu CSKH
+    const parsedBankMatch =
+      /\[TK nhận bồi thường:\s*([^|\]]+)\|\s*STK:\s*([^|\]]+)\|\s*Chủ TK:\s*([^\]]+)\]/i.exec(
+        ticket.description || '',
+      );
+
     const claim = await this.claimsService.create({
       shipmentCode: ticket.shipmentCode,
       customerName: ticket.customerName,
@@ -745,6 +751,9 @@ export class CskhService {
       reportedBy: `${claimInput.reportedBy} (Chuyển tiếp tự động từ CSKH Ticket [${ticket.ticketCode}])`,
       packageDescription: claimInput.packageDescription || ticket.title,
       damageDescription: claimInput.damageDescription || ticket.description,
+      beneficiaryBankName: parsedBankMatch?.[1]?.trim() || null,
+      beneficiaryAccountNumber: parsedBankMatch?.[2]?.trim() || null,
+      beneficiaryAccountHolder: parsedBankMatch?.[3]?.trim() || null,
     });
 
     const existingNotes = Array.isArray(ticket.notes) ? (ticket.notes as any[]) : [];

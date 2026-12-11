@@ -17,6 +17,7 @@ import {
   ExternalLink,
   Calculator,
   Sparkles,
+  AlertTriangle,
 } from 'lucide-react';
 import { useAuthStore } from '../store/useAuthStore';
 import { shipmentApi, ShipmentResponse } from '../services/api/shipment.api';
@@ -27,7 +28,7 @@ import { NexusBrandLogo } from './NexusBrandLogo';
 import { CustomerAccountModal } from './CustomerAccountModal';
 
 export const PortalHeader: React.FC = () => {
-  const { phone, user, token, logout } = useAuthStore();
+  const { phone, user, token, logout, sessionNotice, clearSessionNotice } = useAuthStore();
   const navigate = useNavigate();
   const location = useLocation();
 
@@ -585,6 +586,39 @@ export const PortalHeader: React.FC = () => {
           </div>
         )}
       </header>
+
+      {sessionNotice && (
+        <div
+          role="alert"
+          className="bg-amber-50 border-b border-amber-200 text-amber-900"
+        >
+          <div className="w-full max-w-[1536px] mx-auto px-4 sm:px-6 lg:px-8 xl:px-12 py-2.5 flex items-center justify-between gap-3 text-xs sm:text-sm">
+            <div className="flex items-center gap-2 min-w-0">
+              <AlertTriangle className="h-4 w-4 text-amber-600 shrink-0" />
+              <span className="font-medium leading-snug">{sessionNotice}</span>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              {!phone && location.pathname !== '/login' && (
+                <RouterLink
+                  to={`/login?redirect=${encodeURIComponent(location.pathname + location.search)}`}
+                  onClick={clearSessionNotice}
+                  className="px-2.5 py-1 rounded-md bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs transition"
+                >
+                  Đăng nhập lại
+                </RouterLink>
+              )}
+              <button
+                type="button"
+                onClick={clearSessionNotice}
+                aria-label="Đóng thông báo phiên"
+                className="p-1 rounded-md text-amber-700 hover:bg-amber-100 transition cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Customer Account & Bank Account Modal */}
       <CustomerAccountModal

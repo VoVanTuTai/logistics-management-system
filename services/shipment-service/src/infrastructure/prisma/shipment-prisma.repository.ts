@@ -354,6 +354,12 @@ export class ShipmentPrismaRepository extends ShipmentRepository {
       where.currentStatus = resolvedStatus;
     } else if (status && !['ALL', 'TAT_CA'].includes(status.trim().toUpperCase())) {
       where.code = '__NO_MATCHING_STATUS__';
+    } else if (filters.excludeAwaitingPayment) {
+      andFilters.push({
+        currentStatus: {
+          not: 'AWAITING_PAYMENT',
+        },
+      });
     }
 
     if (createdByUserId || senderPhone) {

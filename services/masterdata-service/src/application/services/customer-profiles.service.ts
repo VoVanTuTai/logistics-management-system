@@ -74,12 +74,32 @@ export class CustomerProfilesService {
     userId: string,
     input: CustomerProfileWriteInput,
   ): Promise<CustomerProfile> {
-    const normalizedInput = this.normalizeWriteInput({
-      ...input,
+    const existing = await this.customerProfileRepository.findByUserId(userId);
+    const merged: CustomerProfileWriteInput = {
       userId,
-    });
+      fullName: input.fullName?.trim() || existing?.fullName || input.bankAccountHolder?.trim() || userId,
+      phone: input.phone !== undefined ? (input.phone?.trim() || null) : (existing?.phone ?? null),
+      email: input.email !== undefined ? (input.email?.trim() || null) : (existing?.email ?? null),
+      defaultAddress:
+        input.defaultAddress !== undefined
+          ? (input.defaultAddress?.trim() || null)
+          : (existing?.defaultAddress ?? null),
+      bankName: input.bankName !== undefined ? (input.bankName?.trim() || null) : (existing?.bankName ?? null),
+      bankCode:
+        input.bankCode !== undefined
+          ? (input.bankCode?.trim().toUpperCase() || null)
+          : (existing?.bankCode ?? null),
+      bankAccountNumber:
+        input.bankAccountNumber !== undefined
+          ? (input.bankAccountNumber?.trim().replace(/\s+/g, '') || null)
+          : (existing?.bankAccountNumber ?? null),
+      bankAccountHolder:
+        input.bankAccountHolder !== undefined
+          ? (input.bankAccountHolder?.trim().toUpperCase() || null)
+          : (existing?.bankAccountHolder ?? null),
+    };
 
-    return this.customerProfileRepository.upsertByUserId(userId, normalizedInput);
+    return this.customerProfileRepository.upsertByUserId(userId, merged);
   }
 
   async update(
@@ -122,6 +142,10 @@ export class CustomerProfilesService {
       phone: input.phone?.trim() || null,
       email: input.email?.trim() || null,
       defaultAddress: input.defaultAddress?.trim() || null,
+      bankName: input.bankName?.trim() || null,
+      bankCode: input.bankCode?.trim().toUpperCase() || null,
+      bankAccountNumber: input.bankAccountNumber?.trim().replace(/\s+/g, '') || null,
+      bankAccountHolder: input.bankAccountHolder?.trim().toUpperCase() || null,
     };
   }
 }

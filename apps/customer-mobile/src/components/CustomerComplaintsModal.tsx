@@ -18,6 +18,7 @@ import {
   CskhTicketCategory,
 } from '../services/api/cskh.api';
 import { useAuthSession } from '../store/authStore';
+import { bankAccountStore } from '../store/bankAccountStore';
 import { colors, shadows, spacing } from '../theme';
 
 interface Props {
@@ -95,7 +96,15 @@ export function CustomerComplaintsModal({
   const [categoryInput, setCategoryInput] = useState<CskhTicketCategory>('DAMAGE_COMPLAINT');
   const [titleInput, setTitleInput] = useState<string>('');
   const [descInput, setDescInput] = useState<string>('');
+  const [bankNameInput, setBankNameInput] = useState<string>('');
+  const [bankAccountInput, setBankAccountInput] = useState<string>('');
+  const [bankHolderInput, setBankHolderInput] = useState<string>('');
   const [submittingCreate, setSubmittingCreate] = useState<boolean>(false);
+
+  const isCompensationCategory =
+    categoryInput === 'DAMAGE_COMPLAINT' ||
+    categoryInput === 'LOST_IN_TRANSIT' ||
+    categoryInput === 'COD_DISCREPANCY';
 
   const loadData = async () => {
     setLoading(true);
@@ -122,6 +131,15 @@ export function CustomerComplaintsModal({
       if (prefilledShipmentCode) {
         setShipmentCodeInput(prefilledShipmentCode);
       }
+      void bankAccountStore.getBankAccount().then((saved) => {
+        if (saved) {
+          setBankNameInput(saved.bankName || '');
+          setBankAccountInput(saved.accountNumber || '');
+          setBankHolderInput(saved.accountHolder || user?.displayName?.toUpperCase() || '');
+        } else if (user?.displayName) {
+          setBankHolderInput(user.displayName.toUpperCase());
+        }
+      });
       loadData();
     }
   }, [visible, prefilledShipmentCode]);
@@ -134,13 +152,31 @@ export function CustomerComplaintsModal({
 
     setSubmittingCreate(true);
     try {
+      const cleanBankName = bankNameInput.trim();
+      const cleanBankAcc = bankAccountInput.trim().replace(/\s+/g, '');
+      const cleanBankHolder = bankHolderInput.trim().toUpperCase();
+
+      if (isCompensationCategory && cleanBankName && cleanBankAcc && cleanBankHolder) {
+        await bankAccountStore.saveBankAccount({
+          bankName: cleanBankName,
+          bankCode: cleanBankName.slice(0, 6).toUpperCase(),
+          accountNumber: cleanBankAcc,
+          accountHolder: cleanBankHolder,
+        });
+      }
+
+      const bankSuffix =
+        isCompensationCategory && cleanBankName && cleanBankAcc
+          ? `\n\n[TK nhận bồi thường: ${cleanBankName} | STK: ${cleanBankAcc} | Chủ TK: ${cleanBankHolder || user?.displayName || 'Chủ hàng'}]`
+          : '';
+
       const created = await cskhApi.createTicket({
         shipmentCode: shipmentCodeInput.trim().toUpperCase(),
         customerName: user?.displayName || user?.username || 'Khách hàng',
         customerPhone: user?.phone || '0900000000',
         category: categoryInput,
         title: titleInput.trim(),
-        description: descInput.trim(),
+        description: `${descInput.trim()}${bankSuffix}`,
       });
       Alert.alert(
         'Tiếp nhận khiếu nại thành công',
@@ -334,6 +370,37 @@ export function CustomerComplaintsModal({
                 value={descInput}
                 onChangeText={setDescInput}
               />
+
+              {isCompensationCategory ? (
+                <View style={styles.bankPayoutBox}>
+                  <Text style={styles.bankPayoutTitle}>
+                    Tài khoản ngân hàng nhận bồi thường (tự đồng bộ sang Kế toán)
+                  </Text>
+                  <TextInput
+                    style={styles.input}
+                    placeholder="Tên ngân hàng (VD: MBBank, Vietcombank...)"
+                    placeholderTextColor="#94A3B8"
+                    value={bankNameInput}
+                    onChangeText={setBankNameInput}
+                  />
+                  <TextInput
+                    style={[styles.input, { marginTop: 8 }]}
+                    placeholder="Số tài khoản nhận tiền"
+                    placeholderTextColor="#94A3B8"
+                    keyboardType="number-pad"
+                    value={bankAccountInput}
+                    onChangeText={setBankAccountInput}
+                  />
+                  <TextInput
+                    style={[styles.input, { marginTop: 8 }]}
+                    placeholder="Tên chủ tài khoản (IN HOA KHÔNG DẤU)"
+                    placeholderTextColor="#94A3B8"
+                    autoCapitalize="characters"
+                    value={bankHolderInput}
+                    onChangeText={setBankHolderInput}
+                  />
+                </View>
+              ) : null}
 
               <View style={styles.slaCommitNotice}>
                 <Ionicons name="time-outline" size={18} color="#D97706" />
@@ -762,6 +829,20 @@ const styles = StyleSheet.create({
     padding: 12,
     fontSize: 13,
     color: '#0F172A',
+  },
+  bankPayoutBox: {
+    marginTop: 12,
+    padding: 12,
+    borderRadius: 12,
+    backgroundColor: '#F0FDF4',
+    borderWidth: 1,
+    borderColor: '#BBF7D0',
+  },
+  bankPayoutTitle: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#166534',
+    marginBottom: 8,
   },
   categoryGrid: {
     flexDirection: 'row',

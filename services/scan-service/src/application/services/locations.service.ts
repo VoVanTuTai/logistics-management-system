@@ -48,7 +48,7 @@ export class LocationsService {
 
   async getLatestPositionByShipmentCode(
     shipmentCode: string,
-  ): Promise<CourierCurrentLocation | CurrentLocation> {
+  ): Promise<CourierCurrentLocation | CurrentLocation | null> {
     const normalizedShipmentCode = normalizeRequiredText(
       shipmentCode,
       'shipmentCode',
@@ -59,15 +59,7 @@ export class LocationsService {
         normalizedShipmentCode,
       ),
     ]);
-    const latestLocation = pickLatestPosition(shipmentLocation, courierLocation);
-
-    if (!latestLocation) {
-      throw new NotFoundException(
-        `Latest GPS position for shipment "${normalizedShipmentCode}" was not found.`,
-      );
-    }
-
-    return latestLocation;
+    return pickLatestPosition(shipmentLocation, courierLocation);
   }
 
   async recordCourierLocation(

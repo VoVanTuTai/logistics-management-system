@@ -2,6 +2,7 @@ export const opsEndpoints = {
   admin: {
     auditLogs: '/ops/admin/audit-logs',
     auditLogsExport: '/ops/admin/audit-logs/export',
+    aiModelsMonitoring: '/ops/admin/ai-models/monitoring',
   },
   auth: {
     // Gateway route pattern is /{group}/{service}/..., auth-service routes are /auth/*

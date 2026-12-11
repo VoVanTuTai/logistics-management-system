@@ -9,6 +9,14 @@ export abstract class AuthSessionRepository {
 
   abstract findById(id: string): Promise<AuthSession | null>;
 
+  abstract findByAccessTokenHash(
+    accessTokenHash: string,
+  ): Promise<AuthSession | null>;
+
+  abstract findByRefreshTokenHash(
+    refreshTokenHash: string,
+  ): Promise<AuthSession | null>;
+
   abstract findActiveByAccessTokenHash(
     accessTokenHash: string,
   ): Promise<AuthSession | null>;
@@ -25,4 +33,9 @@ export abstract class AuthSessionRepository {
   abstract touch(id: string, extendExpiresAt?: Date): Promise<AuthSession>;
 
   abstract revoke(id: string, reason: string | null): Promise<AuthSession>;
+
+  abstract revokeAllActiveByUserId(
+    userId: string,
+    reason: string,
+  ): Promise<number>;
 }

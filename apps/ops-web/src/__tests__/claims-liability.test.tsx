@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import React from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -95,6 +95,39 @@ describe('Claims & Liability Business Flow & Analytics Suite', () => {
     const incidentSelect = screen.getByLabelText('Loại sự cố');
     fireEvent.change(incidentSelect, { target: { value: 'DAMAGED' } });
     expect(screen.getByText('CLM-202609-001')).toBeInTheDocument();
+
+    // Open claim detail modal via "Chi tiết" button
+    const detailButtons = screen.getAllByRole('button', { name: /^Chi tiết$/i });
+    fireEvent.click(detailButtons[0]);
+    expect(screen.getByText(/Thông tin Kiện hàng & Hiện trường Tổn thất/i)).toBeInTheDocument();
+
+    // Close modal
+    fireEvent.click(screen.getByRole('button', { name: /^Đóng$/i }));
+    expect(screen.queryByText(/Thông tin Kiện hàng & Hiện trường Tổn thất/i)).not.toBeInTheDocument();
+  });
+
+  it('marks exported claims as SETTLED (Đã bồi thường) when exporting Excel for accounting', async () => {
+    const createObjectURLSpy = vi.fn(() => 'blob:mock-claims');
+    Object.defineProperty(URL, 'createObjectURL', {
+      value: createObjectURLSpy,
+      writable: true,
+      configurable: true,
+    });
+    const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+
+    render(<ClaimsLiabilityManagementPage />);
+
+    const exportBtn = screen.getByRole('button', { name: /Xuất Excel kế toán/i });
+    fireEvent.click(exportBtn);
+
+    await waitFor(() => {
+      expect(clickSpy).toHaveBeenCalled();
+    });
+
+    const updatedClaims = readClaims();
+    const nonRejected = updatedClaims.filter((c) => c.status !== 'REJECTED');
+    expect(nonRejected.every((c) => c.status === 'SETTLED')).toBe(true);
+    expect(createObjectURLSpy).toHaveBeenCalled();
   });
 
   it('renders HubCompensationStatisticsPage with network KPIs and hub table', () => {

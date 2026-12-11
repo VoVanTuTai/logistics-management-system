@@ -92,14 +92,18 @@ model MerchantProfile {
 }
 
 model CustomerProfile {
-  id             String   @id @default(cuid())
-  userId         String   @unique
-  fullName       String
-  phone          String?  @unique
-  email          String?
-  defaultAddress String?
-  createdAt      DateTime @default(now())
-  updatedAt      DateTime @updatedAt
+  id                String   @id @default(cuid())
+  userId            String   @unique
+  fullName          String
+  phone             String?  @unique
+  email             String?
+  defaultAddress    String?
+  bankName          String?
+  bankCode          String?
+  bankAccountNumber String?
+  bankAccountHolder String?
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
 
   @@index([phone])
   @@map("customer_profiles")

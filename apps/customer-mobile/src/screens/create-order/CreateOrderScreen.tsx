@@ -31,6 +31,7 @@ import type { RootStackParamList } from '../../navigation/types';
 import { ApiClientError } from '../../services/api/client';
 import { pricingApi, type PricingQuoteResponse } from '../../services/api/pricing.api';
 import { shipmentApi } from '../../services/api/shipment.api';
+import { bankAccountStore } from '../../store/bankAccountStore';
 import {
   DEFAULT_HUB_RECORDS,
   masterdataApi,
@@ -392,6 +393,8 @@ export function CreateOrderScreen({ navigation, route }: Props): React.JSX.Eleme
   const [codAmount, setCodAmount] = useState('');
 
   const [serviceId, setServiceId] = useState('STANDARD');
+  const [payerType, setPayerType] = useState<'SENDER' | 'RECEIVER'>('SENDER');
+  const [shippingPaymentMethod, setShippingPaymentMethod] = useState<'VIETQR' | 'CASH'>('VIETQR');
   const [extraCheckGoods, setExtraCheckGoods] = useState(true);
   const [extraInsurance, setExtraInsurance] = useState(false);
   const [notes, setNotes] = useState('');
@@ -726,6 +729,21 @@ export function CreateOrderScreen({ navigation, route }: Props): React.JSX.Eleme
           codAmount: hasCod ? Number(codAmount) || 0 : 0,
           deliveryNote: notes.trim() || null,
           estimatedFee: liveFee,
+          shippingFee: liveFee,
+          payerType,
+          payer: payerType,
+          paymentMethod: (payerType === 'RECEIVER' ? 'RECEIVER_COD' : shippingPaymentMethod) as 'VIETQR' | 'CASH' | 'RECEIVER_COD',
+          shippingPaymentMethod: (payerType === 'RECEIVER' ? 'RECEIVER_COD' : shippingPaymentMethod) as 'VIETQR' | 'CASH' | 'RECEIVER_COD',
+          shippingPaymentStatus: (payerType === 'RECEIVER' ? 'PAY_AT_DELIVERY' : 'UNPAID') as 'PAID' | 'UNPAID' | 'PAY_AT_DELIVERY',
+          payment: {
+            payer: payerType,
+            shippingFee: liveFee,
+            codAmount: hasCod ? Number(codAmount) || 0 : 0,
+            shippingPaymentMethod: (payerType === 'RECEIVER' ? 'RECEIVER_COD' : shippingPaymentMethod) as 'VIETQR' | 'CASH' | 'RECEIVER_COD',
+            shippingPaymentStatus: (payerType === 'RECEIVER' ? 'PAY_AT_DELIVERY' : 'UNPAID') as 'PAID' | 'UNPAID' | 'PAY_AT_DELIVERY',
+            receiverPayableAmount:
+              (hasCod ? Number(codAmount) || 0 : 0) + (payerType === 'RECEIVER' ? liveFee : 0),
+          },
           originHubCode: senderAddress.hubCode,
           destinationHubCode: receiverAddress.hubCode,
           currentHubCode: senderAddress.hubCode,
@@ -749,11 +767,18 @@ export function CreateOrderScreen({ navigation, route }: Props): React.JSX.Eleme
               }
             : null,
           source: 'customer-mobile',
+          senderBankAccount: (await bankAccountStore.getBankAccount()) || undefined,
         };
 
         const createdShipment = await shipmentApi.createShipment(token, metadataPayload);
 
-        navigation.replace('CreateOrderSuccess', { orderCode: createdShipment.code });
+        navigation.replace('CreateOrderSuccess', {
+          orderCode: createdShipment.code,
+          shippingFeeVnd: liveFee,
+          codAmountVnd: hasCod ? Number(codAmount) || 0 : 0,
+          payerType,
+          shippingPaymentMethod: payerType === 'RECEIVER' ? 'RECEIVER_COD' : shippingPaymentMethod,
+        });
       } catch (error) {
         const msg = error instanceof ApiClientError ? error.message : 'Tạo vận đơn thất bại.';
         showModal('Lỗi tạo đơn', msg, 'error');
@@ -1343,6 +1368,114 @@ export function CreateOrderScreen({ navigation, route }: Props): React.JSX.Eleme
               })}
             </View>
 
+            {/* PAYER & PAYMENT METHOD SELECTION */}
+            <View style={styles.card}>
+              <View style={styles.cardTitleRow}>
+                <Ionicons name="wallet-outline" size={20} color={colors.primary} />
+                <Text style={styles.cardTitle}>Bên thanh toán cước vận chuyển</Text>
+              </View>
+
+              <View style={styles.payerOptionRow}>
+                <TouchableOpacity
+                  activeOpacity={0.8}
+                  style={[styles.payerCard, payerType === 'SENDER' && styles.payerCardActive]}
+                  onPress={() => setPayerType('SENDER')}
+                >
+                  <View style={styles.payerHeaderRow}>
+                    <Text style={[styles.payerTitle, payerType === 'SENDER' && styles.payerTitleActive]}>
+                      Người gửi trả
+                    </Text>
+                    <View style={[styles.radioCircle, payerType === 'SENDER' && styles.radioCircleActive]}>
+                      {payerType === 'SENDER' ? <View style={styles.radioDot} /> : null}
+                    </View>
+                  </View>
+                  <Text style={styles.payerDesc}>Freeship cho người nhận</Text>
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  activeOpacity={0.8}
+                  style={[styles.payerCard, payerType === 'RECEIVER' && styles.payerCardActive]}
+                  onPress={() => setPayerType('RECEIVER')}
+                >
+                  <View style={styles.payerHeaderRow}>
+                    <Text style={[styles.payerTitle, payerType === 'RECEIVER' && styles.payerTitleActive]}>
+                      Người nhận trả
+                    </Text>
+                    <View style={[styles.radioCircle, payerType === 'RECEIVER' && styles.radioCircleActive]}>
+                      {payerType === 'RECEIVER' ? <View style={styles.radioDot} /> : null}
+                    </View>
+                  </View>
+                  <Text style={styles.payerDesc}>Bưu tá thu cước khi giao</Text>
+                </TouchableOpacity>
+              </View>
+
+              {payerType === 'SENDER' ? (
+                <View style={styles.payMethodBox}>
+                  <Text style={styles.payMethodTitle}>Hình thức người gửi thanh toán cước:</Text>
+                  <View style={styles.payMethodRow}>
+                    <TouchableOpacity
+                      activeOpacity={0.8}
+                      style={[
+                        styles.payMethodChip,
+                        shippingPaymentMethod === 'VIETQR' && styles.payMethodChipActive,
+                      ]}
+                      onPress={() => setShippingPaymentMethod('VIETQR')}
+                    >
+                      <Ionicons
+                        name="qr-code-outline"
+                        size={16}
+                        color={shippingPaymentMethod === 'VIETQR' ? '#FFFFFF' : colors.primary}
+                      />
+                      <Text
+                        style={[
+                          styles.payMethodChipText,
+                          shippingPaymentMethod === 'VIETQR' && styles.payMethodChipTextActive,
+                        ]}
+                      >
+                        Quét VietQR ngay
+                      </Text>
+                    </TouchableOpacity>
+
+                    <TouchableOpacity
+                      activeOpacity={0.8}
+                      style={[
+                        styles.payMethodChip,
+                        shippingPaymentMethod === 'CASH' && styles.payMethodChipActive,
+                      ]}
+                      onPress={() => setShippingPaymentMethod('CASH')}
+                    >
+                      <Ionicons
+                        name="cash-outline"
+                        size={16}
+                        color={shippingPaymentMethod === 'CASH' ? '#FFFFFF' : colors.primary}
+                      />
+                      <Text
+                        style={[
+                          styles.payMethodChipText,
+                          shippingPaymentMethod === 'CASH' && styles.payMethodChipTextActive,
+                        ]}
+                      >
+                        Tiền mặt khi gửi
+                      </Text>
+                    </TouchableOpacity>
+                  </View>
+                  <Text style={styles.payMethodHint}>
+                    {shippingPaymentMethod === 'VIETQR'
+                      ? 'Chỉ cần quét mã VietQR để chuyển khoản tự động. Nếu thoát trước khi thanh toán, đơn sẽ lưu ở trạng thái Chờ thanh toán (chưa tạo vận hành).'
+                      : 'Thanh toán tiền mặt trực tiếp cho bưu tá lúc đến lấy hàng hoặc tại bưu cục.'}
+                  </Text>
+                </View>
+              ) : (
+                <View style={styles.receiverPayNotice}>
+                  <Ionicons name="information-circle-outline" size={16} color="#B45309" />
+                  <Text style={styles.receiverPayNoticeText}>
+                    Khi giao hàng, bưu tá sẽ thu từ người nhận tổng cộng{' '}
+                    {formatVnd((hasCod ? Number(codAmount) || 0 : 0) + liveFee)} (COD + Cước vận chuyển).
+                  </Text>
+                </View>
+              )}
+            </View>
+
             {/* EXTRA SERVICES & NOTES */}
             <View style={styles.card}>
               <Text style={styles.cardTitle}>Ghi chú & Dịch vụ cộng thêm</Text>
@@ -1432,11 +1565,37 @@ export function CreateOrderScreen({ navigation, route }: Props): React.JSX.Eleme
                       {hasCod ? formatVnd(Number(codAmount) || 0) : '0đ'}
                     </Text>
                   </View>
+                  <View style={styles.summaryRow}>
+                    <Text style={styles.summaryLabel}>Bên trả cước:</Text>
+                    <Text style={styles.summaryVal}>
+                      {payerType === 'SENDER'
+                        ? shippingPaymentMethod === 'VIETQR'
+                          ? 'Người gửi (VietQR)'
+                          : 'Người gửi (Tiền mặt)'
+                        : 'Người nhận trả khi nhận'}
+                    </Text>
+                  </View>
+                  <View style={styles.summaryRow}>
+                    <Text style={styles.summaryLabel}>Người nhận trả khi giao:</Text>
+                    <Text style={[styles.summaryVal, { color: '#047857' }]}>
+                      {(() => {
+                        const codVal = hasCod ? Number(codAmount) || 0 : 0;
+                        const totalReceiver = codVal + (payerType === 'RECEIVER' ? liveFee : 0);
+                        return totalReceiver > 0 ? formatVnd(totalReceiver) : '0đ (Không thu tiền)';
+                      })()}
+                    </Text>
+                  </View>
                   <View style={styles.divider} />
                   <View style={styles.summaryRowTotal}>
-                    <Text style={styles.summaryLabelTotal}>TỔNG CƯỚC THANH TOÁN:</Text>
+                    <Text style={styles.summaryLabelTotal}>
+                      {payerType === 'SENDER' ? 'NGƯỜI GỬI THANH TOÁN:' : 'NGƯỜI GỬI CẦN TRẢ:'}
+                    </Text>
                     <Text style={styles.summaryValTotal}>
-                      {isCalculatingFee ? 'Đang tính...' : formatVnd(liveFee)}
+                      {isCalculatingFee
+                        ? 'Đang tính...'
+                        : payerType === 'SENDER'
+                          ? formatVnd(liveFee)
+                          : '0đ'}
                     </Text>
                   </View>
 
@@ -2303,5 +2462,104 @@ const styles = StyleSheet.create({
     fontSize: 11,
     fontWeight: '500',
     color: colors.textMuted,
+  },
+  payerOptionRow: {
+    flexDirection: 'row',
+    gap: 10,
+    marginBottom: 10,
+  },
+  payerCard: {
+    flex: 1,
+    borderWidth: 1.5,
+    borderColor: colors.borderSubtle,
+    borderRadius: 12,
+    padding: 12,
+    backgroundColor: '#F8FAFC',
+  },
+  payerCardActive: {
+    borderColor: colors.primary,
+    backgroundColor: '#EFF6FF',
+  },
+  payerHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 4,
+  },
+  payerTitle: {
+    fontSize: 13,
+    fontWeight: '800',
+    color: colors.textPrimary,
+  },
+  payerTitleActive: {
+    color: colors.primary,
+  },
+  payerDesc: {
+    fontSize: 11,
+    color: colors.textMuted,
+  },
+  payMethodBox: {
+    backgroundColor: '#EFF6FF',
+    borderWidth: 1,
+    borderColor: '#BFDBFE',
+    borderRadius: 12,
+    padding: 12,
+    gap: 8,
+  },
+  payMethodTitle: {
+    fontSize: 11,
+    fontWeight: '800',
+    color: '#1E40AF',
+  },
+  payMethodRow: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  payMethodChip: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingVertical: 10,
+    paddingHorizontal: 8,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: '#93C5FD',
+    backgroundColor: '#FFFFFF',
+  },
+  payMethodChipActive: {
+    backgroundColor: colors.primary,
+    borderColor: colors.primary,
+  },
+  payMethodChipText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: colors.primary,
+  },
+  payMethodChipTextActive: {
+    color: '#FFFFFF',
+  },
+  payMethodHint: {
+    fontSize: 11,
+    color: '#1E40AF',
+    lineHeight: 16,
+  },
+  receiverPayNotice: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 8,
+    backgroundColor: '#FFFBEB',
+    borderWidth: 1,
+    borderColor: '#FDE68A',
+    borderRadius: 10,
+    padding: 10,
+  },
+  receiverPayNoticeText: {
+    flex: 1,
+    fontSize: 11.5,
+    color: '#92400E',
+    lineHeight: 17,
+    fontWeight: '600',
   },
 });

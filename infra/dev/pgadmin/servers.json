@@ -1,0 +1,14 @@
+{
+  "Servers": {
+    "1": {
+      "Name": "NEXUS Logistics — PostgreSQL 16 (12 DBs)",
+      "Group": "NEXUS Microservices",
+      "Host": "postgres",
+      "Port": 5432,
+      "MaintenanceDB": "postgres",
+      "Username": "postgres",
+      "PassFile": "/tmp/pgpass",
+      "SSLMode": "prefer"
+    }
+  }
+}

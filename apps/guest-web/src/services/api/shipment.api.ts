@@ -51,13 +51,38 @@ export interface CreateShipmentMetadata {
     fee?: number;
   };
   shippingFee?: number;
+  estimatedFee?: number;
   codAmount?: number;
+  payerType?: 'SENDER' | 'RECEIVER';
+  payer?: 'SENDER' | 'RECEIVER';
+  paymentMethod?: 'VIETQR' | 'CASH' | 'RECEIVER_COD';
+  shippingPaymentMethod?: 'VIETQR' | 'CASH' | 'RECEIVER_COD';
+  shippingPaymentStatus?: 'PAID' | 'UNPAID' | 'PAY_AT_DELIVERY';
+  shippingPaidAt?: string | null;
+  shippingPaymentRef?: string | null;
+  payment?: {
+    payer: 'SENDER' | 'RECEIVER';
+    shippingFee: number;
+    codAmount: number;
+    shippingPaymentMethod: 'VIETQR' | 'CASH' | 'RECEIVER_COD';
+    shippingPaymentStatus: 'PAID' | 'UNPAID' | 'PAY_AT_DELIVERY';
+    shippingPaidAt?: string | null;
+    shippingPaymentRef?: string | null;
+    receiverPayableAmount: number;
+  };
   notes?: string | null;
   deliveryNote?: string | null;
   originHubCode?: string;
   destinationHubCode?: string;
   senderHubCode?: string;
   receiverHubCode?: string;
+  senderBankAccount?: {
+    bankName: string;
+    bankCode?: string;
+    accountNumber: string;
+    accountHolder: string;
+    updatedAt?: string;
+  } | null;
   routing?: {
     originHubCode?: string;
     destinationHubCode?: string;
@@ -185,6 +210,25 @@ export const shipmentApi = {
         method: 'POST',
         accessToken,
         body: { reason },
+      },
+    );
+  },
+
+  confirmShippingPayment: async (
+    accessToken: string,
+    code: string,
+    payload: {
+      paymentMethod?: 'VIETQR' | 'CASH' | 'BANK_TRANSFER';
+      transferRef?: string;
+      paidAmount?: number;
+    } = {},
+  ): Promise<ShipmentResponse> => {
+    return apiClient<ShipmentResponse>(
+      `/customer/shipment/shipments/${encodeURIComponent(code)}/shipping-payment/confirm`,
+      {
+        method: 'POST',
+        accessToken,
+        body: payload,
       },
     );
   },

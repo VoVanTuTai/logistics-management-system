@@ -3,14 +3,12 @@
 ## 1. Nguyên Tắc Chiết Tính Cước Cơ Sở
 Nexus Logistics áp dụng mô hình định giá lũy tiến theo nấc bưu chính:
 - **Nấc cơ sở (Base Weight):** Áp dụng cho 0.5 kg (500 gram) đầu tiên của kiện hàng.
-  - Gói Tiêu Chuẩn (Standard Delivery): 18.000 VNĐ.
-  - Gói Nhanh (Express Delivery): 28.000 VNĐ.
-  - Gói Hỏa Tốc Trong Ngày (Same-day Delivery): 42.000 VNĐ.
+  - Gói Tiêu Chuẩn Đường Bộ (Standard Delivery — toàn quốc qua xe tải Linehaul): 18.000 VNĐ.
+  - Gói Hỏa Tốc 24h Nội Thành (Express / Same-day — **CHỈ áp dụng Nội thành**, tự động gắn cờ ưu tiên màu đỏ cam trên App Bưu tá): 28.000 VNĐ – 42.000 VNĐ tùy khung giờ/quận nội thành.
 - **Nấc vượt cân (Incremental Weight):** Mỗi 0.5 kg tiếp theo tính thêm:
   - Gói Tiêu Chuẩn: +3.500 VNĐ / nấc 0.5 kg.
-  - Gói Nhanh (Express): +5.000 VNĐ / nấc 0.5 kg.
-  - Gói Hỏa Tốc: +8.000 VNĐ / nấc 0.5 kg.
-- **Gói Hỏa Tốc nội thành / cùng thành phố:** Giao ngay trong ngày có giá cơ sở từ 30.000 VNĐ đến 42.000 VNĐ tùy khu vực quận huyện.
+  - Gói Hỏa Tốc 24h Nội Thành: +5.000 VNĐ đến +8.000 VNĐ / nấc 0.5 kg.
+- **Phạm vi Hỏa tốc 24h:** Chỉ áp dụng khi điểm gửi và điểm nhận cùng khu vực **Nội thành**; không áp dụng cho tuyến liên tỉnh hay trục Bắc–Nam (do mạng lưới vận chuyển 100% bằng xe tải trung chuyển đường bộ).
 
 ## 2. Công Thức Quy Đổi Thể Tích Theo Chuẩn IATA
 Đối với các bưu gửi có thể tích cồng kềnh nhưng trọng lượng nhẹ (như gấu bông, gối nệm, thùng xốp rỗng, đồ chơi nhựa), Nexus Logistics áp dụng quy chuẩn của Hiệp hội Vận tải Hàng không Quốc tế (IATA) và Hiệp hội Logistics Việt Nam (VLA):
@@ -25,7 +23,7 @@ $$\text{Khối lượng tính cước} = \max(\text{Cân nặng thực tế}, \t
 ## 3. Phụ Phí Tuyến Vùng Miền (Zone Surcharge)
 Căn cứ vào hành trình điều phối từ Hub gốc (Origin Hub) đến Hub đích (Destination Hub):
 - **Nội tỉnh / Nội đô (Intra-Province):** 0 VNĐ phụ phí. Áp dụng khi điểm gửi và nhận cùng thuộc một tỉnh/thành phố.
-- **Tuyến trục chính liên tỉnh (Metro Corridor):** +7.000 VNĐ. Áp dụng cho các tuyến trọng điểm có đường bay/đường bộ cao tốc trực tiếp (Hà Nội - Đà Nẵng - TP.HCM).
+- **Tuyến trục chính liên tỉnh (Metro Corridor):** +7.000 VNĐ. Áp dụng cho các tuyến xe tải trục Linehaul trọng điểm kết nối 3 miền (Hà Nội – Đà Nẵng – TP.HCM).
 - **Tuyến liên tỉnh phổ thông (Inter-Province):** +12.000 VNĐ. Áp dụng cho các tuyến kết nối các tỉnh vùng sâu, vùng xa hoặc khác khu vực địa lý.
 
 ## 4. Phí Dịch Vụ Thu Hộ COD

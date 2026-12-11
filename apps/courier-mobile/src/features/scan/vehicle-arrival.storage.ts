@@ -9,6 +9,7 @@ export interface VehicleArrivalRecord {
   id: string;
   vehicle: VehicleLabelInfo;
   proofPhotoUri: string;
+  proofPhotoUris?: string[];
   scannedSealCodes: VehicleDepartureSeal[];
   expectedSealCodes: string[];
   sealMatched: boolean;
@@ -100,6 +101,11 @@ function normalizeRecord(value: unknown): VehicleArrivalRecord | null {
       licensePlate,
     },
     proofPhotoUri,
+    proofPhotoUris: Array.isArray(value.proofPhotoUris)
+      ? value.proofPhotoUris
+          .map(stringValue)
+          .filter((item): item is string => item !== null)
+      : [proofPhotoUri],
     scannedSealCodes,
     expectedSealCodes: Array.isArray(value.expectedSealCodes)
       ? value.expectedSealCodes

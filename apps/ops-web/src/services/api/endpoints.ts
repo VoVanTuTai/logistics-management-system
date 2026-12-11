@@ -104,6 +104,7 @@ export const opsEndpoints = {
     adjudicate: (id: string) => `/ops/shipment/claims/${encodeURIComponent(id)}/adjudicate`,
     approvePayment: (id: string) => `/ops/shipment/claims/${encodeURIComponent(id)}/approve-payment`,
     settleDeduction: (id: string) => `/ops/shipment/claims/${encodeURIComponent(id)}/settle-deduction`,
+    updateBeneficiaryBank: (id: string) => `/ops/shipment/claims/${encodeURIComponent(id)}/beneficiary-bank`,
     hubStatistics: '/ops/shipment/claims/statistics/hub-summary',
   },
   cskh: {

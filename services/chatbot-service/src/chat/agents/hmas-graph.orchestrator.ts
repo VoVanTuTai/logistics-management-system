@@ -181,6 +181,7 @@ export class HmasGraphOrchestrator {
       orderFormRequested: false,
       orderFormData: null as any,
       orderConfirmation: null as any,
+      orderPaymentQr: null as any,
       claimFormRequested: false,
       claimFormData: null as any,
       redeliveryConfirmation: null as any,
@@ -204,8 +205,11 @@ export class HmasGraphOrchestrator {
       .filter(Boolean)
       .join('\n\n');
 
-    // Transaction receipts use tool output verbatim so the LLM cannot invent waybill or hub codes.
-    let answer = this.formatter.formatCreatedOrderReceipt(finalState.operationContext) || finalState.draftAnswer;
+    // Transaction receipts & payment QR prompts use tool output verbatim so the LLM cannot invent waybill, bank, or hub codes.
+    let answer =
+      this.formatter.formatCreatedOrderReceipt(finalState.operationContext) ||
+      this.formatter.formatOrderPaymentQrPrompt(finalState.operationContext) ||
+      finalState.draftAnswer;
     if (!answer) {
       answer = this.formatter.generateOfflineDemoAnswer(question, fullContext, finalState.citations);
     }
@@ -228,6 +232,7 @@ export class HmasGraphOrchestrator {
         orderFormRequested: Boolean(finalState.orderFormRequested),
         orderFormData: finalState.orderFormRequested ? finalState.orderFormData : undefined,
         orderConfirmation: finalState.orderConfirmation,
+        orderPaymentQr: finalState.orderPaymentQr,
         claimFormRequested: Boolean(finalState.claimFormRequested),
         claimFormData: finalState.claimFormRequested ? finalState.claimFormData : undefined,
         redeliveryConfirmation: finalState.redeliveryConfirmation,

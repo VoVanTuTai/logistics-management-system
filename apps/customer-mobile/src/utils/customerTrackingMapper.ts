@@ -2,6 +2,7 @@ import type { ShipmentResponse } from '../services/api/shipment.api';
 import type { TimelineEventResponse, UnifiedTrackingResponse } from '../services/api/tracking.api';
 import type { OrderModel, ShipmentStatus, TrackingEvent } from '../types';
 import { resolveHubFullAddress } from './hubResolver';
+import { resolveOrderPayment } from './shippingPayment';
 
 /**
  * Normalizes any MinIO image URL (including internal docker aliases or IP hosts)
@@ -382,6 +383,12 @@ export function mapTrackingToCustomerOrderModel(
     metaPodImageUrl,
   );
 
+  const resolvedPay = resolveOrderPayment(
+    meta,
+    Number(meta.estimatedFee || meta.shippingFee || meta.service?.fee || meta.pricing?.totalFee) || 18000,
+    Number(meta.codAmount || pkg.codAmount) || 0,
+  );
+
   return {
     id: shipment?.id || res.shipmentCode,
     code: res.shipmentCode,
@@ -410,8 +417,13 @@ export function mapTrackingToCustomerOrderModel(
     itemName: pkg.itemName || pkg.itemType || 'Hàng hóa bưu gửi',
     weightKg: Number(pkg.weightKg) || 0.5,
     declaredValueVnd: Number(pkg.declaredValue) || 0,
-    codAmountVnd: Number(meta.codAmount || pkg.codAmount) || 0,
-    shippingFeeVnd: Number(meta.estimatedFee || meta.shippingFee || meta.service?.fee || meta.pricing?.totalFee) || 18000,
+    codAmountVnd: resolvedPay.codAmount,
+    shippingFeeVnd: resolvedPay.shippingFee,
+    payerType: resolvedPay.payerType,
+    shippingPaymentMethod: resolvedPay.shippingPaymentMethod,
+    shippingPaymentStatus: resolvedPay.shippingPaymentStatus,
+    receiverPayableVnd: resolvedPay.receiverPayableAmount,
+    isPayerReceiver: resolvedPay.payerType === 'RECEIVER',
     status: currentStatus,
     createdAt: shipment?.createdAt || res.current?.lastEventAt || new Date().toISOString(),
     updatedAt: shipment?.updatedAt || res.current?.updatedAt || new Date().toISOString(),

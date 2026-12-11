@@ -40,7 +40,7 @@ export class LocationController {
   @Get(':shipmentCode/latest-position')
   getLatestPositionByShipmentCode(
     @Param('shipmentCode') shipmentCode: string,
-  ): Promise<CourierCurrentLocation | CurrentLocation> {
+  ): Promise<CourierCurrentLocation | CurrentLocation | null> {
     return this.locationsService.getLatestPositionByShipmentCode(shipmentCode);
   }
 

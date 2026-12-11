@@ -14,8 +14,10 @@ import type { BottomTabScreenProps } from '@react-navigation/bottom-tabs';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { Ionicons } from '@expo/vector-icons';
 
+import { ShippingPaymentModal } from '../../components/ShippingPaymentModal';
 import { StatusBadge } from '../../components/StatusBadge';
 import { TrackingTimeline } from '../../components/TrackingTimeline';
+import { resolveOrderPayment } from '../../utils/shippingPayment';
 import type { MainTabParamList, RootStackParamList } from '../../navigation/types';
 import { shipmentApi, type ShipmentResponse } from '../../services/api/shipment.api';
 import { trackingApi, type UnifiedTrackingResponse } from '../../services/api/tracking.api';
@@ -39,6 +41,7 @@ export function TrackingScreen({ route, navigation }: Props): React.JSX.Element 
   const [foundOrder, setFoundOrder] = useState<OrderModel | null>(null);
   const [hasSearched, setHasSearched] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [showPaymentModal, setShowPaymentModal] = useState(false);
 
   const handleSearch = async () => {
     const q = searchQuery.trim().toUpperCase();
@@ -201,14 +204,80 @@ export function TrackingScreen({ route, navigation }: Props): React.JSX.Element 
                 <Text style={styles.infoLabel}>Khối lượng:</Text>
                 <Text style={styles.infoVal}>{foundOrder.weightKg} kg</Text>
               </View>
-              <View style={styles.infoRow}>
-                <Text style={styles.infoLabel}>Cước vận chuyển:</Text>
-                <Text style={styles.infoVal}>{formatVnd(foundOrder.shippingFeeVnd)}</Text>
-              </View>
-              <View style={styles.infoRow}>
-                <Text style={styles.infoLabel}>Tiền thu hộ (COD):</Text>
-                <Text style={[styles.infoVal, { color: colors.primary }]}>{formatVnd(foundOrder.codAmountVnd)}</Text>
-              </View>
+              {(() => {
+                const pay = resolveOrderPayment(
+                  (foundOrder.metadata as Record<string, any>) || {
+                    payerType: foundOrder.payerType,
+                    shippingPaymentMethod: foundOrder.shippingPaymentMethod,
+                    shippingPaymentStatus: foundOrder.shippingPaymentStatus,
+                    shippingFee: foundOrder.shippingFeeVnd,
+                    codAmount: foundOrder.codAmountVnd,
+                  },
+                  foundOrder.shippingFeeVnd,
+                  foundOrder.codAmountVnd,
+                );
+                const isUnpaidSender =
+                  pay.payerType === 'SENDER' &&
+                  pay.shippingPaymentStatus === 'UNPAID' &&
+                  String(foundOrder.status).toUpperCase() !== 'CANCELLED';
+
+                return (
+                  <>
+                    <View style={styles.infoRow}>
+                      <Text style={styles.infoLabel}>Cước vận chuyển:</Text>
+                      <Text style={styles.infoVal}>{formatVnd(pay.shippingFee)}</Text>
+                    </View>
+                    <View style={styles.infoRow}>
+                      <Text style={styles.infoLabel}>Thanh toán cước:</Text>
+                      <Text
+                        style={[
+                          styles.infoVal,
+                          {
+                            color:
+                              pay.payerType === 'RECEIVER'
+                                ? '#B45309'
+                                : pay.shippingPaymentStatus === 'PAID'
+                                  ? '#047857'
+                                  : '#B45309',
+                          },
+                        ]}
+                      >
+                        {pay.payerType === 'RECEIVER'
+                          ? 'Người nhận trả khi nhận'
+                          : pay.shippingPaymentStatus === 'PAID'
+                            ? 'Người gửi đã thanh toán'
+                            : 'Chờ người gửi thanh toán'}
+                      </Text>
+                    </View>
+                    <View style={styles.infoRow}>
+                      <Text style={styles.infoLabel}>Tiền thu hộ (COD):</Text>
+                      <Text style={[styles.infoVal, { color: colors.primary }]}>
+                        {formatVnd(pay.codAmount)}
+                      </Text>
+                    </View>
+                    <View style={styles.infoRow}>
+                      <Text style={styles.infoLabel}>Tổng thu người nhận:</Text>
+                      <Text style={[styles.infoVal, { color: '#047857', fontWeight: '800' }]}>
+                        {pay.receiverPayableAmount > 0
+                          ? formatVnd(pay.receiverPayableAmount)
+                          : '0đ (Không thu tiền)'}
+                      </Text>
+                    </View>
+                    {isUnpaidSender ? (
+                      <TouchableOpacity
+                        activeOpacity={0.85}
+                        style={styles.payShippingBtn}
+                        onPress={() => setShowPaymentModal(true)}
+                      >
+                        <Ionicons name="qr-code-outline" size={18} color="#FFFFFF" />
+                        <Text style={styles.payShippingBtnText}>
+                          Thanh toán cước VietQR ({formatVnd(pay.shippingFee)})
+                        </Text>
+                      </TouchableOpacity>
+                    ) : null}
+                  </>
+                );
+              })()}
             </View>
           </View>
         ) : hasSearched && !foundOrder ? (
@@ -226,6 +295,36 @@ export function TrackingScreen({ route, navigation }: Props): React.JSX.Element 
           </View>
         )}
       </ScrollView>
+
+      {foundOrder ? (
+        <ShippingPaymentModal
+          visible={showPaymentModal}
+          orderCode={foundOrder.code}
+          shippingFee={foundOrder.shippingFeeVnd}
+          codAmount={foundOrder.codAmountVnd}
+          onClose={() => setShowPaymentModal(false)}
+          onPaymentConfirmed={() => {
+            setFoundOrder((prev) =>
+              prev
+                ? {
+                    ...prev,
+                    payerType: 'SENDER',
+                    shippingPaymentMethod: 'VIETQR',
+                    shippingPaymentStatus: 'PAID',
+                    receiverPayableVnd: prev.codAmountVnd,
+                    metadata: {
+                      ...(prev.metadata || {}),
+                      payerType: 'SENDER',
+                      shippingPaymentMethod: 'VIETQR',
+                      shippingPaymentStatus: 'PAID',
+                      shippingPaidAt: new Date().toISOString(),
+                    },
+                  }
+                : prev,
+            );
+          }}
+        />
+      ) : null}
     </View>
   );
 }
@@ -482,5 +581,21 @@ const styles = StyleSheet.create({
     color: colors.textMuted,
     textAlign: 'center',
     marginTop: spacing.md,
+  },
+  payShippingBtn: {
+    marginTop: 10,
+    backgroundColor: colors.primary,
+    borderRadius: 12,
+    paddingVertical: 12,
+    paddingHorizontal: 14,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+  },
+  payShippingBtnText: {
+    color: '#FFFFFF',
+    fontSize: 13,
+    fontWeight: '800',
   },
 });

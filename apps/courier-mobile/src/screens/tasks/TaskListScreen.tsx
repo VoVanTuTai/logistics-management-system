@@ -37,6 +37,7 @@ import {
   type NavigationDestination,
 } from '../../utils/directions';
 import { optimizeClientRoute } from '../../utils/routeOptimizer';
+import { EXPRESS_PRIORITY_COLORS, isExpress24hOrder } from '../../utils/expressFlag';
 import { theme } from '../../theme';
 
 type TaskListRouteParams = AppNavigatorParamList['TaskList'];
@@ -51,6 +52,7 @@ interface TaskDisplayItem {
   deliveryAddress: string | null;
   navigationDestination: NavigationDestination | null;
   customerKey: string;
+  isExpress24h: boolean;
 }
 
 interface CustomerTaskGroup {
@@ -191,6 +193,11 @@ function buildTaskDisplayItem(
     taskType: task.taskType,
     metadata,
   });
+  const isExpress24h = isExpress24hOrder({
+    shipment,
+    metadata,
+    taskNote: task.note,
+  });
 
   return {
     task,
@@ -199,6 +206,7 @@ function buildTaskDisplayItem(
     receiverPhone,
     deliveryAddress,
     navigationDestination,
+    isExpress24h,
     customerKey: buildCustomerKey({
       taskId: task.id,
       receiverName,
@@ -480,7 +488,8 @@ export function TaskListScreen({ route }: Props = {}): React.JSX.Element {
 
   const sortedDisplayItems = useMemo(() => {
     if (!isOptimizedRoute || !routeStats) {
-      return displayItems;
+      // Ưu tiên đưa các đơn Hỏa tốc 24h Nội thành lên đầu danh sách để bưu tá xử lý trước
+      return [...displayItems].sort((a, b) => Number(b.isExpress24h) - Number(a.isExpress24h));
     }
     return [...displayItems].sort((a, b) => {
       const orderA = routeStats.stepOrderMap[a.task.id] ?? 9999;
@@ -920,9 +929,19 @@ export function TaskListScreen({ route }: Props = {}): React.JSX.Element {
         ? sortedDisplayItems.map((item, index) => (
             <Card
               key={item.task.id}
-              style={[styles.taskCard, index === 0 && { marginTop: theme.spacing.xs }]}
+              style={[
+                styles.taskCard,
+                item.isExpress24h && styles.expressTaskCard,
+                index === 0 && { marginTop: theme.spacing.xs },
+              ]}
               onPress={() => handleOpenTask(item.task.id)}
             >
+              {item.isExpress24h ? (
+                <View style={styles.expressFlagPill}>
+                  <Ionicons name="flame" size={12} color={EXPRESS_PRIORITY_COLORS.cardLeftAccent} />
+                  <Text style={styles.expressFlagText}>HỎA TỐC 24H • ƯU TIÊN NỘI THÀNH</Text>
+                </View>
+              ) : null}
               {isOptimizedRoute && routeStats?.stepOrderMap[item.task.id] ? (
                 <View style={styles.stepBadge}>
                   <Ionicons name="flag" size={12} color="#0369a1" />
@@ -1019,11 +1038,20 @@ export function TaskListScreen({ route }: Props = {}): React.JSX.Element {
                     onPress={() => handleOpenTask(item.task.id)}
                     style={({ pressed }) => [
                       styles.groupShipmentRow,
+                      item.isExpress24h && styles.expressGroupRow,
                       pressed && styles.groupShipmentRowPressed,
                     ]}
                   >
                     <View style={styles.groupShipmentTextBlock}>
-                      <Text style={styles.groupShipmentCode}>{formatShipmentCode(item.task)}</Text>
+                      <View style={styles.groupCodeRow}>
+                        <Text style={styles.groupShipmentCode}>{formatShipmentCode(item.task)}</Text>
+                        {item.isExpress24h ? (
+                          <View style={styles.expressCompactPill}>
+                            <Ionicons name="flame" size={10} color={EXPRESS_PRIORITY_COLORS.cardLeftAccent} />
+                            <Text style={styles.expressCompactText}>HỎA TỐC 24H</Text>
+                          </View>
+                        ) : null}
+                      </View>
                       <Text numberOfLines={1} style={styles.groupShipmentMeta}>
                         {toTaskTypeLabel(item.task.taskType)}
                       </Text>
@@ -1611,5 +1639,59 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
     fontSize: 12,
     fontWeight: '800',
+  },
+  expressTaskCard: {
+    backgroundColor: EXPRESS_PRIORITY_COLORS.cardBackground,
+    borderColor: EXPRESS_PRIORITY_COLORS.cardBorder,
+    borderWidth: 1.5,
+    borderLeftWidth: 4,
+    borderLeftColor: EXPRESS_PRIORITY_COLORS.cardLeftAccent,
+  },
+  expressFlagPill: {
+    alignSelf: 'flex-start',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 999,
+    backgroundColor: EXPRESS_PRIORITY_COLORS.badgeBackground,
+    borderWidth: 1,
+    borderColor: EXPRESS_PRIORITY_COLORS.badgeBorder,
+    marginBottom: 6,
+  },
+  expressFlagText: {
+    fontSize: 10.5,
+    fontWeight: '800',
+    color: EXPRESS_PRIORITY_COLORS.badgeText,
+    letterSpacing: 0.3,
+  },
+  expressGroupRow: {
+    backgroundColor: EXPRESS_PRIORITY_COLORS.rowBackground,
+    borderColor: EXPRESS_PRIORITY_COLORS.rowBorder,
+    borderLeftWidth: 3,
+    borderLeftColor: EXPRESS_PRIORITY_COLORS.cardLeftAccent,
+  },
+  groupCodeRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    flexWrap: 'wrap',
+  },
+  expressCompactPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 999,
+    backgroundColor: EXPRESS_PRIORITY_COLORS.badgeBackground,
+    borderWidth: 1,
+    borderColor: EXPRESS_PRIORITY_COLORS.badgeBorder,
+  },
+  expressCompactText: {
+    fontSize: 9.5,
+    fontWeight: '800',
+    color: EXPRESS_PRIORITY_COLORS.badgeText,
   },
 });

@@ -1,7 +1,8 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { authStore } from '../../store/authStore';
 import { appEnv } from '../../utils/env';
 
-export type HttpMethod = 'GET' | 'POST' | 'PATCH' | 'DELETE';
+export type HttpMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
 
 export interface RequestOptions {
   method?: HttpMethod;
@@ -158,8 +159,19 @@ export class CustomerApiClient {
       const payload = text ? safeParseJson(text) : null;
 
       if (!response.ok) {
+        const errorMessage = extractErrorMessage(payload, response.status);
+        if (
+          response.status === 401 &&
+          options.accessToken &&
+          !normalizedPath.includes('/auth/login')
+        ) {
+          const activeToken = authStore.getAccessToken();
+          if (activeToken && activeToken === options.accessToken) {
+            authStore.logout(errorMessage);
+          }
+        }
         throw new ApiClientError({
-          message: extractErrorMessage(payload, response.status),
+          message: errorMessage,
           status: response.status,
           details: payload,
         });

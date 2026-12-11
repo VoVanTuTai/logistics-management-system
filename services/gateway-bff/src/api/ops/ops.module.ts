@@ -2,6 +2,7 @@ import {
   All,
   BadGatewayException,
   Controller,
+  ForbiddenException,
   Get,
   Module,
   Query,
@@ -56,6 +57,60 @@ class OpsController {
       'attachment; filename="admin-audit-logs.csv"',
     );
     response.send(toAuditCsv(page.items));
+  }
+
+  @Get('admin/ai-models/monitoring')
+  async getAiModelsMonitoring(
+    @Query('probe') probe: string | undefined,
+    @Req() request: Request,
+  ): Promise<unknown> {
+    if (process.env.GATEWAY_AUTH_ENABLED === 'true') {
+      const rolesHeader = String(request.headers['x-user-roles'] ?? '');
+      const roles = rolesHeader
+        .split(',')
+        .map((r) => r.trim().toUpperCase())
+        .filter(Boolean);
+      if (!roles.includes('SYSTEM_ADMIN')) {
+        throw new ForbiddenException(
+          'Chỉ tài khoản SYSTEM_ADMIN mới được xem màn hình giám sát Model AI.',
+        );
+      }
+    }
+
+    let chatbotBaseUrl: string;
+    try {
+      chatbotBaseUrl = this.serviceRegistryClient.resolveServiceUrl('chatbot');
+    } catch {
+      chatbotBaseUrl = process.env.CHATBOT_SERVICE_URL || 'http://localhost:3013';
+    }
+
+    const shouldProbe = probe === 'true' || probe === '1';
+    const upstreamUrl = `${chatbotBaseUrl.replace(/\/+$/, '')}/api/v1/chat/monitoring/overview${
+      shouldProbe ? '?probe=true' : ''
+    }`;
+
+    try {
+      const response = await fetch(upstreamUrl, {
+        method: 'GET',
+        headers: { Accept: 'application/json' },
+        signal: AbortSignal.timeout(shouldProbe ? 15000 : 5000),
+      });
+      if (!response.ok) {
+        const text = await response.text().catch(() => '');
+        throw new BadGatewayException(
+          `Không thể tải trạng thái giám sát AI (${response.status}): ${text || 'Upstream error'}`,
+        );
+      }
+      return await response.json();
+    } catch (error) {
+      if (error instanceof BadGatewayException || error instanceof ForbiddenException) {
+        throw error;
+      }
+      const message = error instanceof Error ? error.message : 'Unknown error';
+      throw new BadGatewayException(
+        `Chatbot AI Service hiện không phản hồi tại ${chatbotBaseUrl}: ${message}`,
+      );
+    }
   }
 
   @All()

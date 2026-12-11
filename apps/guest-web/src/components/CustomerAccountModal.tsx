@@ -21,13 +21,15 @@ import {
   Home,
 } from 'lucide-react';
 import { Link as RouterLink } from 'react-router-dom';
-import { CustomerUser } from '../store/useAuthStore';
+import { CustomerUser, useAuthStore } from '../store/useAuthStore';
 import {
   CustomerBankAccount,
   POPULAR_BANKS,
   getCustomerBankAccount,
   saveCustomerBankAccount,
   deleteCustomerBankAccount,
+  fetchCustomerBankAccountFromBackend,
+  syncCustomerBankAccountToBackend,
 } from '../utils/bankAccountService';
 import {
   SavedAddress,
@@ -82,19 +84,32 @@ export const CustomerAccountModal: React.FC<CustomerAccountModalProps> = ({
   // Load bank account and addresses when modal opens
   useEffect(() => {
     if (isOpen && identifier) {
-      const savedBank = getCustomerBankAccount(identifier);
-      setBankAccount(savedBank);
-      if (savedBank) {
-        setSelectedBankCode(savedBank.bankCode);
-        setAccountNumber(savedBank.accountNumber);
-        setAccountHolder(savedBank.accountHolder);
-        setIsEditingBank(false);
-      } else {
-        setSelectedBankCode(POPULAR_BANKS[0].code);
-        setAccountNumber('');
-        setAccountHolder(user?.displayName ? user.displayName.toUpperCase() : '');
-        setIsEditingBank(false);
-      }
+      let active = true;
+      const applyBank = (savedBank: CustomerBankAccount | null) => {
+        if (!active) return;
+        setBankAccount(savedBank);
+        if (savedBank) {
+          setSelectedBankCode(savedBank.bankCode);
+          setAccountNumber(savedBank.accountNumber);
+          setAccountHolder(savedBank.accountHolder);
+          setIsEditingBank(false);
+        } else {
+          setSelectedBankCode(POPULAR_BANKS[0].code);
+          setAccountNumber('');
+          setAccountHolder(user?.displayName ? user.displayName.toUpperCase() : '');
+          setIsEditingBank(false);
+        }
+      };
+
+      applyBank(getCustomerBankAccount(identifier));
+      void fetchCustomerBankAccountFromBackend(
+        useAuthStore.getState().token,
+        user?.id || user?.username || identifier,
+        phone || identifier,
+      ).then((remoteBank) => {
+        if (remoteBank) applyBank(remoteBank);
+      });
+
       setBankFormError(null);
       setBankFormSuccess(null);
 
@@ -104,8 +119,12 @@ export const CustomerAccountModal: React.FC<CustomerAccountModalProps> = ({
       setIsEditingAddress(false);
       setAddressFormError(null);
       setAddressFormSuccess(null);
+
+      return () => {
+        active = false;
+      };
     }
-  }, [isOpen, identifier, user?.displayName]);
+  }, [isOpen, identifier, phone, user?.id, user?.username, user?.displayName]);
 
   // Handle ESC key to close
   useEffect(() => {
@@ -146,16 +165,35 @@ export const CustomerAccountModal: React.FC<CustomerAccountModalProps> = ({
       accountHolder: accountHolder.trim().toUpperCase(),
     });
 
+    void syncCustomerBankAccountToBackend(
+      useAuthStore.getState().token,
+      {
+        userId: user?.id || user?.username || identifier,
+        fullName: user?.displayName || accountHolder.trim(),
+        phone: phone || user?.phone || identifier,
+      },
+      saved,
+    );
+
     setBankAccount(saved);
     setIsEditingBank(false);
     setBankFormError(null);
-    setBankFormSuccess('Đã lưu thông tin tài khoản ngân hàng thành công!');
+    setBankFormSuccess('Đã lưu và đồng bộ tài khoản ngân hàng nhận tiền lên hệ thống!');
     setTimeout(() => setBankFormSuccess(null), 3000);
   };
 
   const handleDeleteBank = () => {
     if (window.confirm('Bạn có chắc chắn muốn gỡ thông tin tài khoản ngân hàng này?')) {
       deleteCustomerBankAccount(identifier);
+      void syncCustomerBankAccountToBackend(
+        useAuthStore.getState().token,
+        {
+          userId: user?.id || user?.username || identifier,
+          fullName: user?.displayName || identifier,
+          phone: phone || user?.phone || identifier,
+        },
+        null,
+      );
       setBankAccount(null);
       setAccountNumber('');
       setAccountHolder('');

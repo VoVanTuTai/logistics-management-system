@@ -8,6 +8,7 @@ datasource db {
 }
 
 enum ShipmentCurrentStatus {
+  AWAITING_PAYMENT
   CREATED
   UPDATED
   PICKUP_COMPLETED
@@ -281,6 +282,11 @@ model CompensationClaim {
   packageDescription         String
   damageDescription          String?
   evidencePhotos             Json?
+  beneficiaryBankName        String?
+  beneficiaryBankCode        String?
+  beneficiaryAccountNumber   String?
+  beneficiaryAccountHolder   String?
+  payoutTransactionRef       String?
   merchantPaidAt             DateTime?
   hubDeductedAt              DateTime?
   createdAt                  DateTime             @default(now())

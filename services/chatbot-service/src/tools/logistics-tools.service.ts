@@ -1,7 +1,9 @@
 import { Injectable, Logger } from '@nestjs/common';
 import type { OrderDataDto } from '../chat/dto/chat-request.dto';
+import type { OrderPaymentQrDto } from '../rag/rag.types';
 import { FALLBACK_ROUTING_HUBS, parseRoutingHub, resolveRoutingHub, type RoutingHub } from './hub-routing';
 import { resolveCskhRoutingFromTracking, type ChatbotTicketRoutingPreview } from './cskh-routing';
+import { calculateDeliveryEta } from './delivery-eta.util';
 
 export interface TrackingResult {
   found: boolean;
@@ -228,6 +230,14 @@ export class LogisticsToolsService {
   private shipmentServiceUrl: string;
   private deliveryServiceUrl: string;
   private dispatchServiceUrl: string;
+  private paymentServiceUrl: string;
+  private companyBankInfoCache: {
+    bankName: string;
+    accountNumber: string;
+    accountName: string;
+    bin: string;
+  } | null = null;
+  private companyBankInfoExpiresAt = 0;
   private hubCatalog: RoutingHub[] = [];
   private hubCatalogExpiresAt = 0;
   private readonly createdShipmentsMap = new Map<string, TrackingResult>();
@@ -238,6 +248,88 @@ export class LogisticsToolsService {
     this.shipmentServiceUrl = process.env.SHIPMENT_SERVICE_URL || 'http://localhost:3002';
     this.deliveryServiceUrl = process.env.DELIVERY_SERVICE_URL || 'http://localhost:3007';
     this.dispatchServiceUrl = process.env.DISPATCH_SERVICE_URL || 'http://localhost:3004';
+    this.paymentServiceUrl = process.env.PAYMENT_SERVICE_URL || 'http://localhost:3011';
+  }
+
+  public async getCompanyBankInfo(): Promise<{
+    bankName: string;
+    accountNumber: string;
+    accountName: string;
+    bin: string;
+  }> {
+    const fallback = {
+      bankName: process.env.COMPANY_BANK_NAME || 'MBBank',
+      accountNumber: process.env.COMPANY_BANK_ACCOUNT_NUMBER || '0869500573',
+      accountName: process.env.COMPANY_BANK_ACCOUNT_NAME || 'VO VAN TU TAI',
+      bin: process.env.COMPANY_BANK_BIN || '970422',
+    };
+
+    if (this.companyBankInfoCache && Date.now() < this.companyBankInfoExpiresAt) {
+      return this.companyBankInfoCache;
+    }
+
+    try {
+      const response = await fetch(`${this.paymentServiceUrl}/cod/bank-info`, {
+        signal: AbortSignal.timeout(2000),
+      });
+      if (response.ok) {
+        const data: any = await response.json();
+        if (data?.accountNumber && data?.bin) {
+          this.companyBankInfoCache = {
+            bankName: String(data.bankName || fallback.bankName),
+            accountNumber: String(data.accountNumber),
+            accountName: String(data.accountName || fallback.accountName),
+            bin: String(data.bin),
+          };
+          this.companyBankInfoExpiresAt = Date.now() + 5 * 60_000;
+          return this.companyBankInfoCache;
+        }
+      }
+    } catch {
+      // Fallback to default NEXUS company bank info when payment-service is unavailable
+    }
+
+    return fallback;
+  }
+
+  public async buildOrderPaymentQr(order: OrderDataDto, shippingFee: number): Promise<OrderPaymentQrDto> {
+    const bankInfo = await this.getCompanyBankInfo();
+    const safeAmount = Math.max(0, Math.round(Number(shippingFee) || 0));
+    const suffix = `${Date.now().toString(36).toUpperCase().slice(-5)}${Math.floor(100 + Math.random() * 900)}`;
+    const paymentRef = `CB${suffix}`;
+    const transferMemo = `NEXUS CUOC ${paymentRef}`;
+    const query = new URLSearchParams({
+      amount: String(safeAmount),
+      addInfo: transferMemo,
+      accountName: bankInfo.accountName,
+    });
+    const qrUrl = `https://img.vietqr.io/image/${bankInfo.bin}-${bankInfo.accountNumber}-compact2.png?${query.toString()}`;
+    const expiresAt = new Date(Date.now() + 15 * 60 * 1000).toISOString();
+
+    return {
+      paymentRef,
+      transferMemo,
+      amount: safeAmount,
+      codAmount: Math.max(0, Math.round(Number(order.codAmount) || 0)),
+      bankName: bankInfo.bankName,
+      accountNumber: bankInfo.accountNumber,
+      accountName: bankInfo.accountName,
+      bin: bankInfo.bin,
+      qrUrl,
+      expiresAt,
+      orderSummary: {
+        senderName: order.senderName,
+        senderPhone: order.senderPhone,
+        receiverName: order.receiverName,
+        receiverPhone: order.receiverPhone,
+        itemName: order.itemName,
+        weightKg: order.weightKg,
+        senderHubCode: order.senderHubCode,
+        senderHubName: order.senderHubName,
+        receiverHubCode: order.receiverHubCode,
+        receiverHubName: order.receiverHubName,
+      },
+    };
   }
 
   private async getHubCatalog(): Promise<RoutingHub[]> {
@@ -303,6 +395,10 @@ export class LogisticsToolsService {
     codAmount?: number;
     payer?: 'SENDER' | 'RECEIVER';
     shippingFee?: number;
+    shippingPaymentMethod?: 'VIETQR' | 'CASH' | 'RECEIVER_COD';
+    shippingPaymentStatus?: 'PAID' | 'UNPAID' | 'PAY_AT_DELIVERY';
+    shippingPaidAt?: string;
+    shippingPaymentRef?: string;
     notes?: string;
   }): Promise<{
     trackingNumber: string;
@@ -320,6 +416,14 @@ export class LogisticsToolsService {
     const code = '333' + Math.floor(100000000 + Math.random() * 900000000).toString();
     const payer = input.payer || 'SENDER';
     const shippingFee = input.shippingFee || 32000;
+    const shippingPaymentMethod =
+      input.shippingPaymentMethod || (payer === 'SENDER' ? 'VIETQR' : 'RECEIVER_COD');
+    const shippingPaymentStatus =
+      input.shippingPaymentStatus || (payer === 'SENDER' ? 'PAID' : 'PAY_AT_DELIVERY');
+    const shippingPaidAt =
+      shippingPaymentStatus === 'PAID' ? input.shippingPaidAt || new Date().toISOString() : null;
+    const shippingPaymentRef =
+      shippingPaymentStatus === 'PAID' ? input.shippingPaymentRef || `NEXUS CUOC ${code}` : null;
     const nowTime = new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' });
     const nowDate = new Date().toLocaleDateString('vi-VN');
 
@@ -386,7 +490,17 @@ export class LogisticsToolsService {
       weightKg: input.weightKg || 1.5,
       codAmount: input.codAmount || 0,
       currentLocation: `${input.senderHubName || 'Bưu cục An Nhơn'} [${originHub}]`,
-      estimatedDelivery: '18:00 Ngày mai',
+      estimatedDelivery: calculateDeliveryEta({
+        status: 'TASK_ASSIGNED',
+        serviceType: (input as any).serviceType || 'STANDARD',
+        originProvince: input.senderCity || 'TP. Hồ Chí Minh',
+        originAddress: composedSenderAddress,
+        originHubCode: originHub,
+        destinationProvince: input.receiverCity || 'Thành phố Hà Nội',
+        destinationAddress: composedReceiverAddress,
+        destinationHubCode: destHub,
+        createdAt: new Date(),
+      }).estimatedDelivery,
       createdAt: `${nowDate} ${nowTime}`,
       timeline: [
         {
@@ -397,7 +511,7 @@ export class LogisticsToolsService {
         {
           time: `${nowDate} ${nowTime}`,
           status: 'CREATED',
-          description: `Tạo đơn bưu phẩm thành công qua Giao dịch viên AI Nexus. Trọng lượng tính cước: ${chargeableWeightKg} kg (Kích thước: ${lengthCm}x${widthCm}x${heightCm} cm - Quy đổi IATA: ${volumetricWeightKg} kg). Cước: ${shippingFee.toLocaleString('vi-VN')} VNĐ (${payer === 'SENDER' ? 'Người gửi thanh toán' : 'Người nhận thanh toán'}). Bưu cục nhận: [${originHub}] - Bưu cục phát: [${destHub}].`,
+          description: `Tạo đơn bưu phẩm thành công qua Giao dịch viên AI Nexus. Trọng lượng tính cước: ${chargeableWeightKg} kg (Kích thước: ${lengthCm}x${widthCm}x${heightCm} cm - Quy đổi IATA: ${volumetricWeightKg} kg). Cước: ${shippingFee.toLocaleString('vi-VN')} VNĐ (${payer === 'SENDER' ? `Người gửi đã thanh toán qua VietQR${shippingPaymentRef ? ` - Mã GD: ${shippingPaymentRef}` : ''}` : 'Người nhận thanh toán khi nhận hàng'}). Bưu cục nhận: [${originHub}] - Bưu cục phát: [${destHub}].`,
         },
       ],
       isMasked: false,
@@ -466,10 +580,25 @@ export class LogisticsToolsService {
               chargeableWeightKg: chargeableWeightKg,
               codAmount: trackingResult.codAmount,
             },
+            payerType: payer,
+            payer,
+            shippingFee,
+            estimatedFee: shippingFee,
+            codAmount: trackingResult.codAmount,
+            shippingPaymentMethod,
+            shippingPaymentStatus,
+            ...(shippingPaidAt ? { shippingPaidAt } : {}),
+            ...(shippingPaymentRef ? { shippingPaymentRef } : {}),
             payment: {
               shippingFee,
               codAmount: trackingResult.codAmount,
               payer,
+              shippingPaymentMethod,
+              shippingPaymentStatus,
+              ...(shippingPaidAt ? { shippingPaidAt } : {}),
+              ...(shippingPaymentRef ? { shippingPaymentRef } : {}),
+              receiverPayableAmount:
+                (trackingResult.codAmount ?? 0) + (payer === 'RECEIVER' ? shippingFee : 0),
             },
             assignedCourier: {
               name: 'Nguyễn Văn Tuấn',
@@ -830,6 +959,52 @@ export class LogisticsToolsService {
           (currentHubCode === destinationHubCode ? destinationHubName : undefined);
 
         const realItemName = pkg.itemName || pkg.itemType || meta.package?.itemName || meta.package?.itemType || 'Kiện hàng bưu gửi';
+        const serviceType =
+          shipData?.serviceType ||
+          meta.serviceType ||
+          payload.serviceType ||
+          pkg.serviceType ||
+          'STANDARD';
+
+        // Resolve most recent event timestamp & pickup timestamp from live events for accurate SLA ETA
+        const rawTimelineTimestamps: Array<{ at: string | Date; st: string }> = [];
+        if (payload.timeline && Array.isArray(payload.timeline)) {
+          for (const t of payload.timeline) {
+            if (t?.time) rawTimelineTimestamps.push({ at: t.time, st: String(t.type || '').toUpperCase() });
+          }
+        }
+        if (timelineEvents.length > 0) {
+          for (const t of timelineEvents) {
+            if (t?.occurredAt) {
+              rawTimelineTimestamps.push({
+                at: t.occurredAt,
+                st: String(t.statusAfterEventCode || t.eventTypeCode || '').toUpperCase(),
+              });
+            }
+          }
+        }
+        const sortedEvents = rawTimelineTimestamps
+          .map((e) => ({ ms: new Date(e.at).getTime(), at: e.at, st: e.st }))
+          .filter((e) => !Number.isNaN(e.ms))
+          .sort((a, b) => b.ms - a.ms);
+        const lastEventAt = sortedEvents[0]?.at || currentTracking?.updatedAt || shipData?.updatedAt || shipData?.createdAt;
+        const pickedUpAt = sortedEvents.find((e) =>
+          ['PICKED_UP', 'PICKUP_COMPLETED', 'RECEIVED_ORIGIN_HUB', 'HUB_IN'].includes(e.st),
+        )?.at;
+
+        const etaResult = calculateDeliveryEta({
+          status,
+          serviceType,
+          originProvince: senderProvince,
+          originAddress: senderAddress,
+          originHubCode,
+          destinationProvince: receiverProvince,
+          destinationAddress: receiverAddress,
+          destinationHubCode,
+          createdAt: shipData?.createdAt,
+          lastEventAt,
+          pickedUpAt,
+        });
 
         return {
           found: true,
@@ -864,7 +1039,7 @@ export class LogisticsToolsService {
           shippingFee: resolveShippingFee(payload, meta, shipData),
           codAmount: payload.codAmount ?? meta.codAmount ?? pkg.codAmount ?? shipData?.codAmount ?? 0,
           currentLocation,
-          estimatedDelivery: '18:00 Ngày mai',
+          estimatedDelivery: etaResult.estimatedDelivery,
           createdAt: shipData?.createdAt
             ? new Date(shipData.createdAt).toLocaleString('vi-VN')
             : undefined,
@@ -902,7 +1077,14 @@ export class LogisticsToolsService {
         weightKg: 1.2,
         codAmount: 250000,
         currentLocation: 'Hub miền Nam (Đang phân loại chuyển xe trục Bắc - Nam)',
-        estimatedDelivery: '18:00 Ngày mai',
+        estimatedDelivery: calculateDeliveryEta({
+          status: 'IN_TRANSIT',
+          serviceType: 'STANDARD',
+          originProvince: 'TP. Hồ Chí Minh',
+          destinationProvince: 'Hà Nội',
+          originHubCode: '07913W001',
+          destinationHubCode: '00103W001',
+        }).estimatedDelivery,
         timeline: [
           { time: 'Hôm qua 14:00', status: 'PICKED_UP', description: 'Bưu tá đã lấy hàng thành công tại Shop', locationCode: '07913W001' },
           { time: 'Hôm qua 18:30', status: 'HUB_IN', description: 'Nhập kho Hub miền Nam, TP. Hồ Chí Minh', locationCode: '003S001' },
@@ -1011,7 +1193,13 @@ export class LogisticsToolsService {
         itemName: 'Áo khoác gió cao cấp',
         codAmount: 250000,
         currentLocation: 'Hub Đà Nẵng (Quận Liên Chiểu)',
-        estimatedDelivery: '18:00 Ngày mai',
+        estimatedDelivery: calculateDeliveryEta({
+          status: 'IN_TRANSIT',
+          serviceType: 'STANDARD',
+          originProvince: 'TP. Hồ Chí Minh',
+          destinationProvince: 'Hà Nội',
+          destinationHubCode: '00103W001',
+        }).estimatedDelivery,
         timeline: [
           { time: '14/09 09:30', status: 'PICKED_UP', description: 'Bưu tá đã lấy hàng tại Shop' },
           { time: '14/09 14:00', status: 'HUB_IN', description: 'Đã nhập Hub Tân Bình' },
@@ -1896,6 +2084,8 @@ export class LogisticsToolsService {
   public async scheduleRedelivery(input: {
     trackingNumber: string;
     preferredTime: string;
+    scheduledDate?: string;
+    timeSlot?: string;
     notes?: string;
   }): Promise<{
     success: boolean;
@@ -1916,10 +2106,25 @@ export class LogisticsToolsService {
 
     // 1. Đồng bộ API sang delivery-service (NDR Reschedule)
     try {
-      const tomorrow = new Date();
-      tomorrow.setDate(tomorrow.getDate() + 1);
-      tomorrow.setHours(9, 0, 0, 0);
-      const rescheduleAtIso = tomorrow.toISOString();
+      const resolveRescheduleIso = (): string => {
+        const slotLower = `${input.timeSlot || ''} ${input.preferredTime || ''}`.toLowerCase();
+        const hourStr = slotLower.includes('tối') || slotLower.includes('18:')
+          ? '18:30:00'
+          : slotLower.includes('chiều') || slotLower.includes('13:') || slotLower.includes('14:')
+          ? '14:00:00'
+          : '09:00:00';
+        if (input.scheduledDate && /^\d{4}-\d{2}-\d{2}$/.test(input.scheduledDate)) {
+          const parsed = new Date(`${input.scheduledDate}T${hourStr}+07:00`);
+          if (!Number.isNaN(parsed.getTime())) {
+            return parsed.toISOString();
+          }
+        }
+        const tomorrow = new Date();
+        tomorrow.setDate(tomorrow.getDate() + 1);
+        tomorrow.setHours(9, 0, 0, 0);
+        return tomorrow.toISOString();
+      };
+      const rescheduleAtIso = resolveRescheduleIso();
 
       const ndrListResp = await fetch(
         `${this.deliveryServiceUrl}/ndr?shipmentCode=${encodeURIComponent(cleanTracking)}`,
@@ -2078,7 +2283,7 @@ export class LogisticsToolsService {
   /**
    * Khách yêu cầu "Giữ tại Bưu cục & Tự đến lấy" (Hold at Hub / PUDO - Customer Self-Pickup)
    * Kích hoạt tự động chuyển đổi hình thức giao hàng sang nhận tại quầy (PUDO),
-   * giải phóng bưu tá khỏi lệnh phát tận nhà, cấp mã PIN 6 số và đồng bộ API điều phối
+   * giải phóng bưu tá khỏi lệnh phát tận nhà và đồng bộ API điều phối (nhận tại quầy chỉ cần đọc/đưa xem mã vận đơn, không cần mã OTP/PIN)
    */
   public async holdAtHubForPickup(input: {
     trackingNumber: string;
@@ -2087,7 +2292,6 @@ export class LogisticsToolsService {
   }): Promise<{
     success: boolean;
     trackingNumber: string;
-    pickupOtpPin: string;
     destinationHub: {
       name: string;
       address: string;
@@ -2107,11 +2311,9 @@ export class LogisticsToolsService {
     message: string;
   }> {
     const cleanTracking = input.trackingNumber.trim().toUpperCase();
-    const pickupTimeStr = input.pickupTime || 'Tối nay khoảng 19:30';
+    const pickupTimeStr = input.pickupTime || 'Trong giờ mở cửa quầy giao dịch';
     this.logger.log(`Tool holdAtHubForPickup invoked for: ${cleanTracking}, pickupTime: ${pickupTimeStr}`);
 
-    // Sinh mã PIN bảo mật 6 chữ số ngẫu nhiên phục vụ giao nhận tại quầy
-    const pickupOtpPin = Math.floor(100000 + Math.random() * 900000).toString();
     let apiSynced = false;
 
     // 1. Đồng bộ API sang delivery-service (NDR Case / PUDO Mode)
@@ -2129,7 +2331,7 @@ export class LogisticsToolsService {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
-              note: `Khách đăng ký giữ tại bưu cục & tự đến lấy (PUDO). Mã PIN nhận hàng: ${pickupOtpPin}. Khách dự kiến ghé: ${pickupTimeStr}. Bưu tá không đi phát, OPS giao tại quầy COUNTER_PICKUP_POD. ${input.notes || ''}`.trim(),
+              note: `Khách đăng ký giữ tại bưu cục & tự đến lấy (PUDO). Khách dự kiến ghé: ${pickupTimeStr}. Khi đến quầy chỉ cần đọc/đưa xem mã vận đơn ${cleanTracking}. Bưu tá không đi phát, OPS giao tại quầy COUNTER_PICKUP_POD. ${input.notes || ''}`.trim(),
             }),
             signal: AbortSignal.timeout(2000),
           });
@@ -2144,7 +2346,7 @@ export class LogisticsToolsService {
               issueType: 'CUSTOMER_REQUEST',
               issueCategory: 'HOLD_FOR_PICKUP',
               reportedBy: 'CHATBOT_AI',
-              note: `Khách đăng ký tự đến lấy hàng tại quầy bưu cục (PUDO). Mã PIN: ${pickupOtpPin}. Dự kiến ghé: ${pickupTimeStr}. ${input.notes || ''}`.trim(),
+              note: `Khách đăng ký tự đến lấy hàng tại quầy bưu cục (PUDO). Dự kiến ghé: ${pickupTimeStr}. Nhận hàng bằng mã vận đơn ${cleanTracking}. ${input.notes || ''}`.trim(),
               status: 'RESCHEDULED',
             }),
             signal: AbortSignal.timeout(2000),
@@ -2239,14 +2441,14 @@ export class LogisticsToolsService {
     inMem.timeline.unshift({
       time: new Date().toLocaleString('vi-VN'),
       status: 'INVENTORY_CHECK',
-      description: `Khách đăng ký giữ hàng tại bưu cục phát & tự đến lấy (PUDO). Mã PIN nhận hàng bảo mật: ${pickupOtpPin}. Kiện hàng lưu an toàn tại khu vực quầy giao dịch bưu cục.`,
+      description: `Khách đăng ký giữ hàng tại bưu cục phát & tự đến lấy (PUDO). Kiện hàng lưu an toàn tại quầy giao dịch; khách đến chỉ cần đọc hoặc đưa xem mã vận đơn ${cleanTracking}.`,
     });
     this.createdShipmentsMap.set(cleanTracking, inMem);
 
     const carrierSop = {
       shipperInstruction: 'Bưu tá không cần đi phát tận nhà. Kiện hàng được bàn giao lưu giữ tại quầy giao dịch bưu cục phát.',
       opsInstruction: 'Bộ phận OPS quét tồn kho (INVENTORY_CHECK) tại bưu cục phát, phân loại kiện vào khu vực lưu giữ PUDO tại quầy.',
-      podMethod: `COUNTER_PICKUP_POD: Đối chiếu Số điện thoại và Mã PIN ${pickupOtpPin} để xuất hàng và ký nhận.`,
+      podMethod: `COUNTER_PICKUP_POD: Khách đến quầy chỉ cần đọc hoặc đưa xem mã vận đơn ${cleanTracking} (không cần mã OTP/PIN) để nhận hàng và ký nhận.`,
       feePolicy: 'Miễn phí lưu giữ tại bưu cục tối đa 05 ngày làm việc (0 VNĐ).',
       codPolicy: inMem.codAmount
         ? `Thu hộ COD: ${inMem.codAmount.toLocaleString('vi-VN')} VNĐ (Hỗ trợ tiền mặt hoặc quét mã VietQR tại quầy).`
@@ -2256,7 +2458,6 @@ export class LogisticsToolsService {
     return {
       success: true,
       trackingNumber: cleanTracking,
-      pickupOtpPin,
       destinationHub: {
         name: hubName,
         address: hubAddress,
@@ -2267,7 +2468,7 @@ export class LogisticsToolsService {
       freeHoldDays: 5,
       apiSynced,
       carrierSop,
-      message: `Đã tự động chuyển đổi hình thức sang "Giữ tại Bưu cục & Tự đến lấy" (PUDO) cho vận đơn ${cleanTracking}. Mã PIN nhận hàng bảo mật của Quý khách là ${pickupOtpPin}. Kiện hàng được lưu giữ an toàn tại ${hubName} (${hubAddress}). Quý khách chỉ cần đọc Số điện thoại và cung cấp Mã PIN này tại quầy để nhận hàng nhanh chóng!`,
+      message: `Đã chuyển đổi hình thức sang "Giữ tại Bưu cục & Tự đến lấy" (PUDO) cho vận đơn ${cleanTracking}. Kiện hàng được lưu giữ miễn phí tối đa 05 ngày tại ${hubName} (${hubAddress}). Khi đến quầy, Quý khách chỉ cần đưa xem hoặc đọc mã vận đơn ${cleanTracking} là có thể nhận hàng ngay, không cần mã OTP ạ!`,
     };
   }
 

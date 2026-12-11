@@ -11,7 +11,23 @@ import { AuthServiceClient } from '../../infrastructure/clients/auth-service.cli
 
 type GatewayRoleGroup = 'OPS' | 'COURIER' | 'MERCHANT' | 'CUSTOMER';
 
-const OPS_ALLOWED_ROLES = new Set(['SYSTEM_ADMIN', 'OPS_ADMIN', 'OPS_VIEWER']);
+const OPS_ALLOWED_ROLES = new Set([
+  'SYSTEM_ADMIN',
+  'ADMIN',
+  'OPS',
+  'OPS_ADMIN',
+  'OPS_VIEWER',
+  'OPS_MANAGER',
+  'OPS_STAFF',
+  'HQ_OPS',
+  'REGIONAL_OPS',
+  'PROVINCIAL_OPS',
+  'HUB_OPS',
+  'DISPATCHER',
+  'SORTER',
+  'INVENTORY_CLERK',
+  'CUSTOMER_SERVICE_OPS',
+]);
 const COURIER_ALLOWED_ROLES = new Set([
   'SYSTEM_ADMIN',
   'OPS_ADMIN',
@@ -44,7 +60,9 @@ export class GatewayRoleGuard implements CanActivate {
 
     const introspection = await this.authServiceClient.introspect(accessToken);
     if (!introspection.active || !introspection.user) {
-      throw new UnauthorizedException('Invalid or expired access token.');
+      throw new UnauthorizedException(
+        introspection.message || 'Phiên đăng nhập không hợp lệ hoặc đã hết hạn. Vui lòng đăng nhập lại.',
+      );
     }
 
     const roles = normalizeStringList(introspection.user.roles);

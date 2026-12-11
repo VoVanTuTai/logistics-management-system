@@ -295,14 +295,28 @@ export class TrackingProjectionStore {
         ['shipment', 'metadata', 'receiverHubCode'],
         ['shipment', 'metadata', 'destinationHubCode'],
       ]) ??
-      this.getFirstNormalizedString(event.data, [
-        ['pickup', 'hubCode'],
-        ['pickupRequest', 'hubCode'],
-        ['pickup_request', 'hubCode'],
-        ['manifest', 'currentHubCode'],
-        ['manifest', 'originHubCode'],
-        ['manifest', 'destinationHubCode'],
-      ]) ??
+      this.getFirstNormalizedString(
+        event.data,
+        event.event_type === 'manifest.received' || event.event_type === 'manifest.unsealed'
+          ? [
+              ['receive', 'processingHubCode'],
+              ['receive', 'locationCode'],
+              ['unseal', 'processingHubCode'],
+              ['unseal', 'locationCode'],
+              ['manifest', 'destinationHubCode'],
+              ['manifest', 'currentHubCode'],
+              ['manifest', 'originHubCode'],
+            ]
+          : [
+              ['seal', 'processingHubCode'],
+              ['pickup', 'hubCode'],
+              ['pickupRequest', 'hubCode'],
+              ['pickup_request', 'hubCode'],
+              ['manifest', 'currentHubCode'],
+              ['manifest', 'originHubCode'],
+              ['manifest', 'destinationHubCode'],
+            ],
+      ) ??
       null
     );
   }

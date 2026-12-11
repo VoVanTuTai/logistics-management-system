@@ -46,6 +46,7 @@ export interface DeliveryFailPayload {
   startReturn?: boolean;
   rescheduleAt?: string | null;
   nextDeliveryAt?: string | null;
+  attachments?: IssueAttachmentPayload[];
 }
 
 export interface IssueAttachmentPayload {

@@ -33,10 +33,18 @@ const OPS_ROLE_HINTS = new Set([
   'OPS_ADMIN',
   'OPS_VIEWER',
   'OPS_MANAGER',
+  'OPS_STAFF',
+  'HQ_OPS',
+  'REGIONAL_OPS',
+  'PROVINCIAL_OPS',
+  'HUB_OPS',
   'ADMIN',
   'SYSTEM_ADMIN',
   'HUB',
   'DISPATCHER',
+  'SORTER',
+  'INVENTORY_CLERK',
+  'CUSTOMER_SERVICE_OPS',
   'SUPERVISOR',
 ]);
 
@@ -111,7 +119,9 @@ export class ChatService implements OnModuleInit, OnModuleDestroy {
     if (accessToken) {
       const introspection = await this.authServiceClient.introspect(accessToken);
       if (!introspection.active || !introspection.user) {
-        throw new UnauthorizedException('Chat access token is inactive.');
+        throw new UnauthorizedException(
+          introspection.message || 'Phiên đăng nhập không hợp lệ hoặc đã hết hạn.',
+        );
       }
 
       const inferredRole = inferRoleFromUser(introspection.user);
@@ -1433,7 +1443,10 @@ function isOpsRole(role: string): boolean {
 }
 
 function canUserAccessAllHubs(user: AuthenticatedUserView): boolean {
-  return user.roles.some((role) => role.trim().toUpperCase() === 'SYSTEM_ADMIN');
+  return user.roles.some((role) => {
+    const normalized = role.trim().toUpperCase();
+    return normalized === 'SYSTEM_ADMIN' || normalized === 'HQ_OPS';
+  });
 }
 
 function canAccessHub(actor: ChatActor, hubCode: string | null): boolean {
@@ -1466,11 +1479,21 @@ function normalizeHubCode(value?: string | null): string {
 }
 
 function isSameHubOrScopedLocation(targetCode: string, assignedHubCode: string): boolean {
+  const target = targetCode.trim().toUpperCase();
+  const assigned = assignedHubCode.trim().toUpperCase();
+  if (assigned === '000HQ001' || /^\d{3}HQ\d+$/.test(assigned)) {
+    return true;
+  }
+  if (/^\d{6}B\d+$/.test(assigned) && /^\d{5}W\d+$/.test(target)) {
+    if (assigned.slice(3, 6) === target.slice(0, 3)) {
+      return true;
+    }
+  }
   return (
-    targetCode === assignedHubCode ||
-    targetCode.startsWith(`${assignedHubCode}-`) ||
-    targetCode.startsWith(`${assignedHubCode}_`) ||
-    targetCode.startsWith(`${assignedHubCode}.`)
+    target === assigned ||
+    target.startsWith(`${assigned}-`) ||
+    target.startsWith(`${assigned}_`) ||
+    target.startsWith(`${assigned}.`)
   );
 }
 

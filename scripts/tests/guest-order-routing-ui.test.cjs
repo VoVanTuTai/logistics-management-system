@@ -77,3 +77,68 @@ test('actual web create form preserves AI wards, reacts to ward changes and subm
     dom.window.close();
   }
 });
+
+test('web create form distinguishes duplicate ward names across districts (Phường 13 Quận 3 vs Quận Tân Bình)', async () => {
+  const dom = new JSDOM('<div id="root"></div>', { url: 'http://localhost/create' });
+  Object.assign(globalThis, { window: dom.window, document: dom.window.document, IS_REACT_ACT_ENVIRONMENT: true });
+  let submitted;
+  const adminData = loadSource('apps/guest-web/src/utils/vietnamAdministrativeData.ts');
+  const matching = loadSource('apps/guest-web/src/utils/hubMatching.ts');
+  const dupHubs = [
+    ...hubs,
+    { code: '07903W001', name: 'Bưu cục Phường 13 - Quận 3', province: 'Thành phố Hồ Chí Minh', ward: 'Phường 13', district: 'Quận 3' },
+    { code: '07913W001', name: 'Bưu cục Phường 13 - Tân Bình', province: 'Thành phố Hồ Chí Minh', ward: 'Phường 13', district: 'Quận Tân Bình' },
+    { code: '003079B001', name: 'Bưu cục Hồ Chí Minh', province: 'Thành phố Hồ Chí Minh' },
+  ];
+  const dupUnits = [
+    {
+      name: 'Thành phố Hồ Chí Minh',
+      wards: [
+        { code: 1, name: 'Phường 13 (Quận 3)' },
+        { code: 2, name: 'Phường 13 (Quận Tân Bình)' },
+        { code: 3, name: 'Phường 13 (Quận 10)' },
+      ],
+    },
+  ];
+  const state = { originProvince: 'Thành phố Hồ Chí Minh', destProvince: 'Thành phố Hồ Chí Minh', senderWard: 'Phường 13', senderDistrict: 'Quận 3', receiverWard: 'Phường 13', receiverDistrict: 'Quận Tân Bình', senderAddress: '78 Lê Văn Sỹ', receiverAddress: '789 Cộng Hòa', receiverName: 'Trần Thị B', receiverPhone: '0912345678' };
+  const auth = { token: 'test-token', phone: '0909123456', user: { id: 'test-user', displayName: 'Nguyễn Văn A' } };
+  const noComponent = () => null;
+  const otherExports = new Proxy({ __esModule: true, default: noComponent }, { get: (obj, key) => key in obj ? obj[key] : noComponent });
+  const module = loadSource('apps/guest-web/src/App.tsx', (name) => {
+    if (name === 'react') return { ...React, default: React };
+    if (name === 'react-router-dom') return { useNavigate: () => () => {}, useLocation: () => ({ state }) };
+    if (name.includes('utils/vietnamAdministrativeData')) return adminData;
+    if (name.includes('utils/hubMatching')) return matching;
+    if (name.includes('store/useAuthStore')) return { useAuthStore: () => auth };
+    if (name.includes('services/api/masterdata.api')) return { masterdataApi: { getHubs: async () => dupHubs, getAdministrativeUnits: async () => dupUnits } };
+    if (name.includes('services/api/pricing.api')) return { pricingApi: { calculateQuote: async () => ({ totalFee: 22000 }) } };
+    if (name.includes('services/api/shipment.api')) return { shipmentApi: { createShipment: async (_token, metadata) => { submitted = metadata; return { code: '333123456790', metadata }; } } };
+    if (name.includes('utils/savedAddressService')) return { getSavedAddresses: () => [], getDefaultAddress: () => null };
+    return otherExports;
+  }, { window: dom.window, document: dom.window.document, navigator: dom.window.navigator, localStorage: dom.window.localStorage, sessionStorage: dom.window.sessionStorage });
+  const root = createRoot(document.getElementById('root'));
+  try {
+    await act(async () => { root.render(React.createElement(module.CreateOrderPage)); });
+    const selects = [...document.querySelectorAll('select')];
+    const wardSelects = selects.filter((el) => [...el.options].some((o) => o.value === 'Phường 13 (Quận Tân Bình)'));
+    assert.equal(wardSelects.length, 2);
+    assert.ok(document.body.textContent.includes('Hub gửi: 07903W001'));
+    assert.ok(document.body.textContent.includes('Hub nhận: 07913W001'));
+    await act(async () => {
+      wardSelects[0].value = 'Phường 13 (Quận Tân Bình)';
+      wardSelects[0].dispatchEvent(new dom.window.Event('change', { bubbles: true }));
+      wardSelects[1].value = 'Phường 13 (Quận 10)';
+      wardSelects[1].dispatchEvent(new dom.window.Event('change', { bubbles: true }));
+    });
+    assert.ok(document.body.textContent.includes('Hub gửi: 07913W001'));
+    assert.ok(document.body.textContent.includes('Hub nhận: 003079B001'));
+    await act(async () => { document.querySelector('form').dispatchEvent(new dom.window.Event('submit', { bubbles: true, cancelable: true })); });
+    assert.equal(submitted.sender.district, 'Quận Tân Bình');
+    assert.equal(submitted.sender.hubCode, '07913W001');
+    assert.equal(submitted.receiver.district, 'Quận 10');
+    assert.equal(submitted.receiver.hubCode, '003079B001');
+  } finally {
+    await act(async () => root.unmount());
+    dom.window.close();
+  }
+});

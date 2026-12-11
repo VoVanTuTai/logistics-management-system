@@ -10,6 +10,7 @@ import {
   KeyboardAvoidingView,
   Platform,
   ActivityIndicator,
+  Image,
   Keyboard,
   Linking,
 } from 'react-native';
@@ -30,6 +31,7 @@ import { appEnv } from '../utils/env';
 import { ClaimTicketForm, type ClaimTicketData, type ClaimFormDefaults } from './ClaimTicketForm';
 import { CustomerComplaintsModal } from './CustomerComplaintsModal';
 import { cskhApi } from '../services/api/cskh.api';
+import { copyToClipboard } from '../utils/clipboard';
 import { colors, spacing, shadows, borderRadius } from '../theme';
 
 export interface ShipmentCard {
@@ -49,9 +51,24 @@ export interface ActionChip {
   icon?: string;
 }
 
+export interface RedeliveryDateOptionMobile {
+  isoDate: string;
+  label: string;
+  shortLabel: string;
+  weekday: string;
+}
+
 export interface RedeliveryConfirmationMobile {
   trackingCode: string;
   preferredTime: string;
+  selectedDate?: string;
+  selectedTimeSlot?: string;
+  minDate?: string;
+  maxDate?: string;
+  maxHoldDays?: number;
+  allowedDates?: RedeliveryDateOptionMobile[];
+  timeSlots?: string[];
+  holdPolicyText?: string;
   itemName?: string;
   receiverName?: string;
   receiverPhone?: string;
@@ -60,6 +77,439 @@ export interface RedeliveryConfirmationMobile {
   currentStatusText?: string;
   feePolicy: string;
 }
+
+export interface RedeliverySubmitPayloadMobile {
+  trackingCode: string;
+  selectedDate: string;
+  timeSlot: string;
+  preferredTime: string;
+}
+
+export interface OrderPaymentQrMobile {
+  paymentRef: string;
+  transferMemo: string;
+  amount: number;
+  codAmount: number;
+  bankName: string;
+  accountNumber: string;
+  accountName: string;
+  bin: string;
+  qrUrl: string;
+  expiresAt: string;
+}
+
+const DEFAULT_REDELIVERY_SLOTS_MOBILE = [
+  'Sáng (08:30 - 11:30)',
+  'Chiều (13:30 - 17:30)',
+  'Tối (18:00 - 20:30)',
+  'Trong giờ hành chính',
+];
+
+function formatIsoDateViMobile(iso?: string): string {
+  if (!iso || !/^\d{4}-\d{2}-\d{2}$/.test(iso)) return iso || '';
+  const [y, m, d] = iso.split('-');
+  return `${d}/${m}/${y}`;
+}
+
+function buildFallbackRedeliveryDatesMobile(maxHoldDays = 5): RedeliveryDateOptionMobile[] {
+  const now = new Date();
+  const startOffset = now.getHours() < 17 ? 0 : 1;
+  const wdShort = ['CN', 'T2', 'T3', 'T4', 'T5', 'T6', 'T7'];
+  const wdFull = ['Chủ nhật', 'Thứ 2', 'Thứ 3', 'Thứ 4', 'Thứ 5', 'Thứ 6', 'Thứ 7'];
+  const out: RedeliveryDateOptionMobile[] = [];
+  for (let offset = startOffset; offset <= maxHoldDays; offset++) {
+    const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() + offset);
+    const yyyy = d.getFullYear();
+    const mm = String(d.getMonth() + 1).padStart(2, '0');
+    const dd = String(d.getDate()).padStart(2, '0');
+    const isoDate = `${yyyy}-${mm}-${dd}`;
+    const shortLabel = `${dd}/${mm}`;
+    const prefix = offset === 0 ? 'Hôm nay' : offset === 1 ? 'Ngày mai' : wdFull[d.getDay()];
+    out.push({
+      isoDate,
+      label: `${prefix} (${shortLabel})`,
+      shortLabel,
+      weekday: offset === 0 ? 'Hôm nay' : offset === 1 ? 'Ngày mai' : wdShort[d.getDay()],
+    });
+  }
+  return out;
+}
+
+const InlineRedeliveryCalendarFormMobile: React.FC<{
+  conf: RedeliveryConfirmationMobile;
+  resolved?: 'CONFIRMED' | 'CANCELLED';
+  confirmedSummary?: string;
+  disabled?: boolean;
+  onConfirm: (payload: RedeliverySubmitPayloadMobile) => void;
+  onCancel: () => void;
+}> = ({ conf, resolved, confirmedSummary, disabled, onConfirm, onCancel }) => {
+  const maxHoldDays = conf.maxHoldDays || 5;
+  const allowedDates =
+    conf.allowedDates && conf.allowedDates.length > 0
+      ? conf.allowedDates
+      : buildFallbackRedeliveryDatesMobile(maxHoldDays);
+  const minDate = conf.minDate || allowedDates[0]?.isoDate || '';
+  const maxDate = conf.maxDate || allowedDates[allowedDates.length - 1]?.isoDate || '';
+  const timeSlots =
+    conf.timeSlots && conf.timeSlots.length > 0 ? conf.timeSlots : DEFAULT_REDELIVERY_SLOTS_MOBILE;
+
+  const initialDate =
+    conf.selectedDate && conf.selectedDate >= minDate && conf.selectedDate <= maxDate
+      ? conf.selectedDate
+      : allowedDates.find((d) => d.weekday === 'Ngày mai')?.isoDate || minDate;
+
+  const [selectedDate, setSelectedDate] = useState<string>(initialDate);
+  const [selectedTimeSlot, setSelectedTimeSlot] = useState<string>(
+    conf.selectedTimeSlot && timeSlots.includes(conf.selectedTimeSlot)
+      ? conf.selectedTimeSlot
+      : timeSlots[0],
+  );
+
+  const isDateInRange = Boolean(selectedDate) && selectedDate >= minDate && selectedDate <= maxDate;
+  const selectedFormatted = `${selectedTimeSlot} - Ngày ${formatIsoDateViMobile(selectedDate)}`;
+  const policyText =
+    conf.holdPolicyText ||
+    `Bưu cục phát giữ đơn miễn phí tối đa 0${maxHoldDays} ngày (từ ${formatIsoDateViMobile(minDate)} đến ${formatIsoDateViMobile(maxDate)}), hỗ trợ tối đa 03 lần phát miễn phí (0 VNĐ).`;
+
+  return (
+    <View style={formStyles.confirmationCard}>
+      <View style={formStyles.confHeader}>
+        <Text style={formStyles.confTitle}>Chọn lịch &amp; xác nhận hẹn giao lại</Text>
+        <View
+          style={[
+            formStyles.confBadge,
+            resolved === 'CONFIRMED' && { backgroundColor: '#DCFCE7' },
+            resolved === 'CANCELLED' && { backgroundColor: '#F1F5F9' },
+          ]}
+        >
+          <Text
+            style={[
+              formStyles.confBadgeText,
+              resolved === 'CONFIRMED' && { color: '#15803D' },
+              resolved === 'CANCELLED' && { color: '#64748B' },
+            ]}
+          >
+            {resolved === 'CONFIRMED' ? 'Đã xác nhận' : resolved === 'CANCELLED' ? 'Đã hủy' : 'Chờ chọn lịch'}
+          </Text>
+        </View>
+      </View>
+
+      <View
+        style={{
+          backgroundColor: '#FFFBEB',
+          borderColor: '#FDE68A',
+          borderWidth: 1,
+          borderRadius: 8,
+          padding: 7,
+          marginBottom: 8,
+        }}
+      >
+        <Text style={{ fontSize: 10.5, color: '#92400E', lineHeight: 15 }}>
+          <Text style={{ fontWeight: '700' }}>Chính sách giữ đơn: </Text>
+          {policyText}
+        </Text>
+      </View>
+
+      <View style={formStyles.confBody}>
+        <Text style={formStyles.confLine}>
+          Mã vận đơn: <Text style={formStyles.confBold}>{conf.trackingCode}</Text>
+        </Text>
+        {conf.itemName ? (
+          <Text style={formStyles.confLine}>
+            Hàng hóa: <Text style={formStyles.confBold}>{conf.itemName}</Text>
+          </Text>
+        ) : null}
+        {conf.receiverName ? (
+          <Text style={formStyles.confLine}>
+            Người nhận:{' '}
+            <Text style={formStyles.confBold}>
+              {conf.receiverName}
+              {conf.receiverPhone ? ` (${conf.receiverPhone})` : ''}
+            </Text>
+          </Text>
+        ) : null}
+        {conf.receiverAddress ? (
+          <Text style={formStyles.confLine}>
+            Địa chỉ giao: <Text style={formStyles.confBold}>{conf.receiverAddress}</Text>
+          </Text>
+        ) : null}
+      </View>
+
+      {resolved ? (
+        <View style={{ marginTop: 6, paddingTop: 6, borderTopWidth: 1, borderTopColor: '#DBEAFE' }}>
+          <Text style={formStyles.confLine}>
+            Lịch hẹn: <Text style={formStyles.confBold}>{confirmedSummary || conf.preferredTime}</Text>
+          </Text>
+          <Text style={[formStyles.confFee, { marginTop: 3, color: '#15803D' }]}>
+            Phí phát lại: {conf.feePolicy}
+          </Text>
+        </View>
+      ) : (
+        <View style={{ marginTop: 8, paddingTop: 8, borderTopWidth: 1, borderTopColor: '#DBEAFE' }}>
+          <Text style={{ fontSize: 11, fontWeight: '700', color: '#1E293B', marginBottom: 6 }}>
+            1. Chọn ngày giao lại ({formatIsoDateViMobile(minDate)} – {formatIsoDateViMobile(maxDate)})
+          </Text>
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginBottom: 10 }}>
+            {allowedDates.map((d) => {
+              const active = selectedDate === d.isoDate;
+              return (
+                <TouchableOpacity
+                  key={d.isoDate}
+                  disabled={disabled}
+                  onPress={() => setSelectedDate(d.isoDate)}
+                  style={{
+                    width: '31%',
+                    paddingVertical: 6,
+                    paddingHorizontal: 4,
+                    borderRadius: 8,
+                    borderWidth: 1,
+                    borderColor: active ? '#2563EB' : '#CBD5E1',
+                    backgroundColor: active ? '#2563EB' : '#FFFFFF',
+                    alignItems: 'center',
+                  }}
+                >
+                  <Text style={{ fontSize: 9.5, color: active ? '#DBEAFE' : '#64748B', fontWeight: '600' }}>
+                    {d.weekday}
+                  </Text>
+                  <Text style={{ fontSize: 11, color: active ? '#FFFFFF' : '#0F172A', fontWeight: '700' }}>
+                    {d.shortLabel}
+                  </Text>
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+
+          <Text style={{ fontSize: 11, fontWeight: '700', color: '#1E293B', marginBottom: 6 }}>
+            2. Chọn khung giờ nhận hàng
+          </Text>
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginBottom: 8 }}>
+            {timeSlots.map((slot) => {
+              const active = selectedTimeSlot === slot;
+              return (
+                <TouchableOpacity
+                  key={slot}
+                  disabled={disabled}
+                  onPress={() => setSelectedTimeSlot(slot)}
+                  style={{
+                    width: '48%',
+                    paddingVertical: 6,
+                    paddingHorizontal: 8,
+                    borderRadius: 8,
+                    borderWidth: 1,
+                    borderColor: active ? '#2563EB' : '#CBD5E1',
+                    backgroundColor: active ? '#2563EB' : '#FFFFFF',
+                  }}
+                >
+                  <Text
+                    style={{
+                      fontSize: 10.5,
+                      color: active ? '#FFFFFF' : '#334155',
+                      fontWeight: active ? '700' : '500',
+                    }}
+                  >
+                    {slot}
+                  </Text>
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+
+          <View
+            style={{
+              backgroundColor: '#FFFFFF',
+              borderColor: '#DBEAFE',
+              borderWidth: 1,
+              borderRadius: 8,
+              padding: 7,
+              marginBottom: 8,
+            }}
+          >
+            <Text style={{ fontSize: 10.5, color: '#475569' }}>
+              Lịch đã chọn:{' '}
+              <Text style={{ fontWeight: '700', color: '#1D4ED8' }}>{selectedFormatted}</Text>
+            </Text>
+            <Text style={{ fontSize: 10.5, fontWeight: '700', color: '#15803D', marginTop: 2 }}>
+              Phí phát lại: {conf.feePolicy}
+            </Text>
+          </View>
+
+          <View style={formStyles.confBtnRow}>
+            <TouchableOpacity
+              style={[formStyles.confConfirmBtn, (disabled || !isDateInRange) && { opacity: 0.55 }]}
+              disabled={disabled || !isDateInRange}
+              onPress={() =>
+                onConfirm({
+                  trackingCode: conf.trackingCode,
+                  selectedDate,
+                  timeSlot: selectedTimeSlot,
+                  preferredTime: selectedFormatted,
+                })
+              }
+            >
+              <Text style={formStyles.confConfirmText}>Xác nhận hẹn giao lại</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={[formStyles.confCancelBtn, disabled && { opacity: 0.6 }]}
+              disabled={disabled}
+              onPress={onCancel}
+            >
+              <Text style={formStyles.confCancelText}>Hủy</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      )}
+    </View>
+  );
+};
+
+const InlineOrderPaymentQrCardMobile: React.FC<{
+  qr: OrderPaymentQrMobile;
+  resolved?: 'PAID' | 'CANCELLED';
+  disabled?: boolean;
+  onConfirmPaid: () => void;
+  onCancel: () => void;
+}> = ({ qr, resolved, disabled, onConfirmPaid, onCancel }) => {
+  const [copiedField, setCopiedField] = useState<'acc' | 'memo' | null>(null);
+
+  const handleCopy = (value: string, field: 'acc' | 'memo', label: string) => {
+    copyToClipboard(value, label);
+    setCopiedField(field);
+    setTimeout(() => setCopiedField(null), 1800);
+  };
+
+  return (
+    <View style={formStyles.qrCard}>
+      <View style={formStyles.confHeader}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
+          <Ionicons name="qr-code-outline" size={15} color="#1D4ED8" />
+          <Text style={formStyles.confTitle}>Thanh toán cước VietQR</Text>
+        </View>
+        <View
+          style={[
+            formStyles.confBadge,
+            resolved === 'PAID'
+              ? { backgroundColor: '#D1FAE5' }
+              : resolved === 'CANCELLED'
+                ? { backgroundColor: '#E2E8F0' }
+                : undefined,
+          ]}
+        >
+          <Text
+            style={[
+              formStyles.confBadgeText,
+              resolved === 'PAID'
+                ? { color: '#065F46' }
+                : resolved === 'CANCELLED'
+                  ? { color: '#475569' }
+                  : undefined,
+            ]}
+          >
+            {resolved === 'PAID'
+              ? 'Đã thanh toán'
+              : resolved === 'CANCELLED'
+                ? 'Đã hủy'
+                : 'Chưa tạo đơn'}
+          </Text>
+        </View>
+      </View>
+
+      <View style={formStyles.qrAmountBanner}>
+        <View>
+          <Text style={formStyles.qrAmountLabel}>CƯỚC NGƯỜI GỬI THANH TOÁN</Text>
+          <Text style={formStyles.qrAmountValue}>
+            {Number(qr.amount || 0).toLocaleString('vi-VN')} đ
+          </Text>
+        </View>
+        <View style={{ alignItems: 'flex-end' }}>
+          <Text style={formStyles.qrAmountLabel}>NGƯỜI NHẬN TRẢ</Text>
+          <Text style={formStyles.qrCodValue}>
+            {Number(qr.codAmount || 0) > 0
+              ? `${Number(qr.codAmount).toLocaleString('vi-VN')} đ`
+              : '0 đ'}
+          </Text>
+        </View>
+      </View>
+
+      {!resolved && (
+        <>
+          <View style={formStyles.qrImageWrap}>
+            <Image
+              source={{ uri: qr.qrUrl }}
+              style={formStyles.qrImage}
+              resizeMode="contain"
+            />
+            <Text style={formStyles.qrImageHint}>
+              Mở App Ngân hàng bất kỳ để quét mã VietQR
+            </Text>
+          </View>
+
+          <View style={formStyles.qrBankBox}>
+            <View style={formStyles.qrBankRow}>
+              <Text style={formStyles.qrBankLabel}>Ngân hàng</Text>
+              <Text style={formStyles.qrBankVal}>{qr.bankName}</Text>
+            </View>
+            <View style={formStyles.qrBankRow}>
+              <Text style={formStyles.qrBankLabel}>Số tài khoản</Text>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                <Text style={formStyles.qrBankMono}>{qr.accountNumber}</Text>
+                <TouchableOpacity
+                  style={formStyles.qrCopyChip}
+                  onPress={() => handleCopy(qr.accountNumber, 'acc', 'số tài khoản')}
+                >
+                  <Text style={formStyles.qrCopyChipText}>
+                    {copiedField === 'acc' ? 'Đã chép' : 'Chép'}
+                  </Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+            <View style={formStyles.qrBankRow}>
+              <Text style={formStyles.qrBankLabel}>Chủ tài khoản</Text>
+              <Text style={formStyles.qrBankVal}>{qr.accountName}</Text>
+            </View>
+            <View style={formStyles.qrMemoBox}>
+              <Text style={formStyles.qrMemoTitle}>NỘI DUNG CHUYỂN KHOẢN</Text>
+              <View style={formStyles.qrMemoRow}>
+                <Text style={formStyles.qrMemoCode}>{qr.transferMemo}</Text>
+                <TouchableOpacity
+                  style={formStyles.qrCopyChip}
+                  onPress={() => handleCopy(qr.transferMemo, 'memo', 'nội dung chuyển khoản')}
+                >
+                  <Text style={formStyles.qrCopyChipText}>
+                    {copiedField === 'memo' ? 'Đã chép' : 'Chép'}
+                  </Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+          </View>
+
+          <View style={formStyles.qrNoticeBox}>
+            <Ionicons name="shield-checkmark-outline" size={14} color="#B45309" />
+            <Text style={formStyles.qrNoticeText}>
+              Đơn hàng chưa được tạo. Vui lòng chuyển khoản theo mã QR trên rồi bấm nút xác nhận bên dưới để cấp mã vận đơn.
+            </Text>
+          </View>
+
+          <View style={formStyles.confBtnRow}>
+            <TouchableOpacity
+              style={[formStyles.qrPaidBtn, disabled && { opacity: 0.6 }]}
+              disabled={disabled}
+              onPress={onConfirmPaid}
+            >
+              <Text style={formStyles.confConfirmText}>Tôi đã thanh toán — Tạo đơn</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={[formStyles.confCancelBtn, disabled && { opacity: 0.6 }]}
+              disabled={disabled}
+              onPress={onCancel}
+            >
+              <Text style={formStyles.confCancelText}>Hủy</Text>
+            </TouchableOpacity>
+          </View>
+        </>
+      )}
+    </View>
+  );
+};
 
 interface ChatMessage {
   id: string;
@@ -73,10 +523,14 @@ interface ChatMessage {
   orderFormRequested?: boolean;
   orderFormData?: any;
   orderConfirmation?: any;
+  orderConfirmationResolved?: 'CONFIRMED' | 'CANCELLED';
+  orderPaymentQr?: OrderPaymentQrMobile;
+  orderPaymentResolved?: 'PAID' | 'CANCELLED';
   claimFormRequested?: boolean;
   claimFormData?: ClaimFormDefaults;
   redeliveryConfirmation?: RedeliveryConfirmationMobile;
   redeliveryConfirmationResolved?: 'CONFIRMED' | 'CANCELLED';
+  redeliveryConfirmedSummary?: string;
 }
 
 const QUICK_SUGGESTIONS = [
@@ -1698,6 +2152,154 @@ const formStyles = StyleSheet.create({
     fontSize: 11,
     fontWeight: '500',
   },
+  qrCard: {
+    marginTop: 8,
+    padding: 10,
+    backgroundColor: '#F8FAFF',
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#BFDBFE',
+  },
+  qrAmountBanner: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    backgroundColor: '#1D4ED8',
+    borderRadius: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    marginBottom: 8,
+  },
+  qrAmountLabel: {
+    fontSize: 9,
+    fontWeight: '700',
+    color: '#DBEAFE',
+  },
+  qrAmountValue: {
+    fontSize: 15,
+    fontWeight: '800',
+    color: '#FFFFFF',
+    marginTop: 2,
+  },
+  qrCodValue: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#FFFFFF',
+    marginTop: 2,
+  },
+  qrImageWrap: {
+    alignItems: 'center',
+    backgroundColor: '#FFFFFF',
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    padding: 8,
+    marginBottom: 8,
+  },
+  qrImage: {
+    width: 176,
+    height: 176,
+  },
+  qrImageHint: {
+    fontSize: 10,
+    color: '#64748B',
+    marginTop: 4,
+    textAlign: 'center',
+  },
+  qrBankBox: {
+    backgroundColor: '#F8FAFC',
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    padding: 8,
+    gap: 5,
+    marginBottom: 8,
+  },
+  qrBankRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  qrBankLabel: {
+    fontSize: 10.5,
+    color: '#64748B',
+  },
+  qrBankVal: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: '#0F172A',
+  },
+  qrBankMono: {
+    fontSize: 11,
+    fontWeight: '800',
+    color: '#0F172A',
+  },
+  qrCopyChip: {
+    backgroundColor: '#EFF6FF',
+    borderWidth: 1,
+    borderColor: '#BFDBFE',
+    borderRadius: 6,
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+  },
+  qrCopyChipText: {
+    fontSize: 10,
+    fontWeight: '700',
+    color: '#1D4ED8',
+  },
+  qrMemoBox: {
+    borderTopWidth: 1,
+    borderTopColor: '#E2E8F0',
+    paddingTop: 6,
+    marginTop: 2,
+  },
+  qrMemoTitle: {
+    fontSize: 9,
+    fontWeight: '700',
+    color: '#64748B',
+    marginBottom: 4,
+  },
+  qrMemoRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#BFDBFE',
+    borderRadius: 8,
+    paddingHorizontal: 8,
+    paddingVertical: 5,
+  },
+  qrMemoCode: {
+    fontSize: 11,
+    fontWeight: '800',
+    color: '#1D4ED8',
+    flex: 1,
+    marginRight: 6,
+  },
+  qrNoticeBox: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 6,
+    backgroundColor: '#FFFBEB',
+    borderWidth: 1,
+    borderColor: '#FDE68A',
+    borderRadius: 8,
+    padding: 7,
+  },
+  qrNoticeText: {
+    flex: 1,
+    fontSize: 10.5,
+    color: '#92400E',
+    lineHeight: 15,
+  },
+  qrPaidBtn: {
+    flex: 1,
+    backgroundColor: '#059669',
+    paddingVertical: 8,
+    borderRadius: 8,
+    alignItems: 'center',
+  },
 });
 
 export function FloatingAiChatModal({ visible, onClose }: FloatingAiChatModalProps): React.JSX.Element {
@@ -1801,7 +2403,16 @@ export function FloatingAiChatModal({ visible, onClose }: FloatingAiChatModalPro
     }
   }, [visible, messages]);
 
-  const handleSendMessage = async (textToSend?: string, options?: { action?: string; orderData?: any; claimData?: ClaimTicketData }): Promise<boolean> => {
+  const handleSendMessage = async (
+    textToSend?: string,
+    options?: {
+      action?: string;
+      paymentRef?: string;
+      orderData?: any;
+      claimData?: ClaimTicketData;
+      redeliveryData?: RedeliverySubmitPayloadMobile;
+    },
+  ): Promise<boolean> => {
     const query = (textToSend || inputMessage).trim();
     if (!query || isLoading) return false;
 
@@ -1836,8 +2447,10 @@ export function FloatingAiChatModal({ visible, onClose }: FloatingAiChatModalPro
         message: query,
         history: recentHistory,
         action: options?.action,
+        paymentRef: options?.paymentRef,
         orderData: options?.orderData,
         claimData: options?.claimData,
+        redeliveryData: options?.redeliveryData,
         userId: currentUser?.id || currentUser?.phone || undefined,
         userPhone: currentUser?.phone || currentUser?.username || undefined,
         userName: currentUser?.displayName || currentUser?.username || undefined,
@@ -1918,6 +2531,7 @@ export function FloatingAiChatModal({ visible, onClose }: FloatingAiChatModalPro
           orderFormRequested: answerData.orderFormRequested,
           orderFormData: answerData.orderFormData,
           orderConfirmation: answerData.orderConfirmation,
+          orderPaymentQr: answerData.orderPaymentQr,
           claimFormRequested: answerData.claimFormRequested,
           claimFormData: answerData.claimFormData,
           redeliveryConfirmation: answerData.redeliveryConfirmation,
@@ -2204,99 +2818,44 @@ export function FloatingAiChatModal({ visible, onClose }: FloatingAiChatModalPro
                       />
                     )}
 
-                    {/* Redelivery Confirmation Card (Human-in-the-Loop) */}
+                    {/* Redelivery Interactive Calendar & Confirmation Form (Human-in-the-Loop) */}
                     {msg.redeliveryConfirmation && (
-                      <View style={formStyles.confirmationCard}>
-                        <View style={formStyles.confHeader}>
-                          <Text style={formStyles.confTitle}>Xác nhận lịch hẹn giao lại</Text>
-                          <View
-                            style={[
-                              formStyles.confBadge,
-                              msg.redeliveryConfirmationResolved === 'CONFIRMED' && { backgroundColor: '#DCFCE7' },
-                              msg.redeliveryConfirmationResolved === 'CANCELLED' && { backgroundColor: '#F1F5F9' },
-                            ]}
-                          >
-                            <Text
-                              style={[
-                                formStyles.confBadgeText,
-                                msg.redeliveryConfirmationResolved === 'CONFIRMED' && { color: '#15803D' },
-                                msg.redeliveryConfirmationResolved === 'CANCELLED' && { color: '#64748B' },
-                              ]}
-                            >
-                              {msg.redeliveryConfirmationResolved === 'CONFIRMED'
-                                ? 'Đã xác nhận'
-                                : msg.redeliveryConfirmationResolved === 'CANCELLED'
-                                ? 'Đã hủy'
-                                : 'Chờ xác nhận'}
-                            </Text>
-                          </View>
-                        </View>
-                        <View style={formStyles.confBody}>
-                          <Text style={formStyles.confLine}>
-                            Mã vận đơn: <Text style={formStyles.confBold}>{msg.redeliveryConfirmation.trackingCode}</Text>
-                          </Text>
-                          <Text style={formStyles.confLine}>
-                            Thời gian hẹn mới: <Text style={formStyles.confBold}>{msg.redeliveryConfirmation.preferredTime}</Text>
-                          </Text>
-                          {msg.redeliveryConfirmation.itemName ? (
-                            <Text style={formStyles.confLine}>
-                              Hàng hóa: <Text style={formStyles.confBold}>{msg.redeliveryConfirmation.itemName}</Text>
-                            </Text>
-                          ) : null}
-                          {msg.redeliveryConfirmation.receiverName ? (
-                            <Text style={formStyles.confLine}>
-                              Người nhận: <Text style={formStyles.confBold}>{msg.redeliveryConfirmation.receiverName}{msg.redeliveryConfirmation.receiverPhone ? ` (${msg.redeliveryConfirmation.receiverPhone})` : ''}</Text>
-                            </Text>
-                          ) : null}
-                          {msg.redeliveryConfirmation.receiverAddress ? (
-                            <Text style={formStyles.confLine}>
-                              Địa chỉ giao: <Text style={formStyles.confBold}>{msg.redeliveryConfirmation.receiverAddress}</Text>
-                            </Text>
-                          ) : null}
-                          <View style={formStyles.confFeeRow}>
-                            <Text style={formStyles.confFee}>Phí phát lại: {msg.redeliveryConfirmation.feePolicy}</Text>
-                          </View>
-                        </View>
-                        {!msg.redeliveryConfirmationResolved && (
-                          <View style={formStyles.confBtnRow}>
-                            <TouchableOpacity
-                              style={[formStyles.confConfirmBtn, isLoading && { opacity: 0.6 }]}
-                              disabled={isLoading}
-                              onPress={() => {
-                                const conf = msg.redeliveryConfirmation!;
-                                setMessages((prev) =>
-                                  prev.map((item) =>
-                                    item.id === msg.id ? { ...item, redeliveryConfirmationResolved: 'CONFIRMED' } : item,
-                                  ),
-                                );
-                                handleSendMessage(
-                                  `Xác nhận hẹn giao lại đơn ${conf.trackingCode} vào ${conf.preferredTime}`,
-                                  { action: 'CONFIRM_REDELIVERY' },
-                                );
-                              }}
-                            >
-                              <Text style={formStyles.confConfirmText}>Xác nhận hẹn giao lại</Text>
-                            </TouchableOpacity>
-                            <TouchableOpacity
-                              style={[formStyles.confCancelBtn, isLoading && { opacity: 0.6 }]}
-                              disabled={isLoading}
-                              onPress={() => {
-                                const conf = msg.redeliveryConfirmation!;
-                                setMessages((prev) =>
-                                  prev.map((item) =>
-                                    item.id === msg.id ? { ...item, redeliveryConfirmationResolved: 'CANCELLED' } : item,
-                                  ),
-                                );
-                                handleSendMessage(`Hủy yêu cầu hẹn giao lại đơn ${conf.trackingCode}`, {
-                                  action: 'CANCEL_REDELIVERY',
-                                });
-                              }}
-                            >
-                              <Text style={formStyles.confCancelText}>Hủy</Text>
-                            </TouchableOpacity>
-                          </View>
-                        )}
-                      </View>
+                      <InlineRedeliveryCalendarFormMobile
+                        conf={msg.redeliveryConfirmation}
+                        resolved={msg.redeliveryConfirmationResolved}
+                        confirmedSummary={msg.redeliveryConfirmedSummary}
+                        disabled={isLoading}
+                        onConfirm={(payload) => {
+                          setMessages((prev) =>
+                            prev.map((item) =>
+                              item.id === msg.id
+                                ? {
+                                    ...item,
+                                    redeliveryConfirmationResolved: 'CONFIRMED',
+                                    redeliveryConfirmedSummary: payload.preferredTime,
+                                  }
+                                : item,
+                            ),
+                          );
+                          handleSendMessage(
+                            `Xác nhận hẹn giao lại đơn ${payload.trackingCode} vào ${payload.preferredTime}`,
+                            { action: 'CONFIRM_REDELIVERY', redeliveryData: payload },
+                          );
+                        }}
+                        onCancel={() => {
+                          const conf = msg.redeliveryConfirmation!;
+                          setMessages((prev) =>
+                            prev.map((item) =>
+                              item.id === msg.id
+                                ? { ...item, redeliveryConfirmationResolved: 'CANCELLED' }
+                                : item,
+                            ),
+                          );
+                          handleSendMessage(`Hủy yêu cầu hẹn giao lại đơn ${conf.trackingCode}`, {
+                            action: 'CANCEL_REDELIVERY',
+                          });
+                        }}
+                      />
                     )}
 
                     {/* Order Confirmation Card */}
@@ -2319,22 +2878,99 @@ export function FloatingAiChatModal({ visible, onClose }: FloatingAiChatModalPro
                             <Text style={formStyles.confFee}>COD: {Number(msg.orderConfirmation.codAmount || 0).toLocaleString('vi-VN')} đ</Text>
                             <Text style={formStyles.confFee}>Cước: {Number(msg.orderConfirmation.shippingFee || 21500).toLocaleString('vi-VN')} đ</Text>
                           </View>
+                          <Text style={[formStyles.confLine, { marginTop: 4 }]}>
+                            Người trả cước:{' '}
+                            <Text style={[formStyles.confBold, msg.orderConfirmation.payer === 'SENDER' ? { color: '#B45309' } : undefined]}>
+                              {msg.orderConfirmation.payer === 'SENDER'
+                                ? 'Người gửi trả trước (VietQR)'
+                                : 'Người nhận trả khi giao'}
+                            </Text>
+                          </Text>
+                          {msg.orderConfirmation.payer === 'SENDER' && (
+                            <Text style={[formStyles.confLine, { fontSize: 10, color: '#92400E', marginTop: 2 }]}>
+                              Đơn hàng chỉ được tạo sau khi người gửi thanh toán cước qua mã VietQR.
+                            </Text>
+                          )}
                         </View>
-                        <View style={formStyles.confBtnRow}>
-                          <TouchableOpacity
-                            style={formStyles.confConfirmBtn}
-                            onPress={() => handleSendMessage('Xác nhận tạo đơn', { action: 'CONFIRM_ORDER' })}
-                          >
-                            <Text style={formStyles.confConfirmText}>Xác nhận tạo đơn</Text>
-                          </TouchableOpacity>
-                          <TouchableOpacity
-                            style={formStyles.confCancelBtn}
-                            onPress={() => handleSendMessage('Hủy tạo đơn', { action: 'CANCEL_ORDER' })}
-                          >
-                            <Text style={formStyles.confCancelText}>Hủy</Text>
-                          </TouchableOpacity>
-                        </View>
+                        {!msg.orderConfirmationResolved ? (
+                          <View style={formStyles.confBtnRow}>
+                            <TouchableOpacity
+                              style={[formStyles.confConfirmBtn, isLoading && { opacity: 0.6 }]}
+                              disabled={isLoading}
+                              onPress={() => {
+                                setMessages((prev) =>
+                                  prev.map((item) =>
+                                    item.id === msg.id ? { ...item, orderConfirmationResolved: 'CONFIRMED' } : item,
+                                  ),
+                                );
+                                handleSendMessage(
+                                  msg.orderConfirmation.payer === 'SENDER'
+                                    ? 'Xác nhận và lấy mã QR thanh toán'
+                                    : 'Xác nhận tạo đơn',
+                                  { action: 'CONFIRM_ORDER' },
+                                );
+                              }}
+                            >
+                              <Text style={formStyles.confConfirmText}>
+                                {msg.orderConfirmation.payer === 'SENDER'
+                                  ? 'Xác nhận & Lấy mã QR'
+                                  : 'Xác nhận tạo đơn'}
+                              </Text>
+                            </TouchableOpacity>
+                            <TouchableOpacity
+                              style={[formStyles.confCancelBtn, isLoading && { opacity: 0.6 }]}
+                              disabled={isLoading}
+                              onPress={() => {
+                                setMessages((prev) =>
+                                  prev.map((item) =>
+                                    item.id === msg.id ? { ...item, orderConfirmationResolved: 'CANCELLED' } : item,
+                                  ),
+                                );
+                                handleSendMessage('Hủy tạo đơn', { action: 'CANCEL_ORDER' });
+                              }}
+                            >
+                              <Text style={formStyles.confCancelText}>Hủy</Text>
+                            </TouchableOpacity>
+                          </View>
+                        ) : (
+                          <Text style={[formStyles.confLine, { marginTop: 6, fontWeight: '600', color: '#475569' }]}>
+                            {msg.orderConfirmationResolved === 'CONFIRMED'
+                              ? msg.orderConfirmation.payer === 'SENDER'
+                                ? 'Đã xác nhận — Chuyển sang thanh toán VietQR'
+                                : 'Đã xác nhận tạo đơn'
+                              : 'Đã hủy tạo đơn'}
+                          </Text>
+                        )}
                       </View>
+                    )}
+
+                    {/* Mandatory Sender-Pays VietQR Payment Card */}
+                    {msg.orderPaymentQr && (
+                      <InlineOrderPaymentQrCardMobile
+                        qr={msg.orderPaymentQr}
+                        resolved={msg.orderPaymentResolved}
+                        disabled={isLoading}
+                        onConfirmPaid={() => {
+                          const paymentRef = msg.orderPaymentQr!.paymentRef;
+                          setMessages((prev) =>
+                            prev.map((item) =>
+                              item.id === msg.id ? { ...item, orderPaymentResolved: 'PAID' } : item,
+                            ),
+                          );
+                          handleSendMessage('Tôi đã thanh toán cước, xác nhận tạo đơn', {
+                            action: 'CONFIRM_ORDER_PAYMENT',
+                            paymentRef,
+                          });
+                        }}
+                        onCancel={() => {
+                          setMessages((prev) =>
+                            prev.map((item) =>
+                              item.id === msg.id ? { ...item, orderPaymentResolved: 'CANCELLED' } : item,
+                            ),
+                          );
+                          handleSendMessage('Hủy tạo đơn', { action: 'CANCEL_ORDER' });
+                        }}
+                      />
                     )}
 
                     {/* Interactive Shipment Cards */}
@@ -2400,11 +3036,29 @@ export function FloatingAiChatModal({ visible, onClose }: FloatingAiChatModalPro
                             key={cIdx}
                             style={styles.actionChipItem}
                             onPress={() => {
-                              if (chip.label === 'Xác nhận tạo đơn' || chip.query === 'Xác nhận tạo đơn') {
-                                handleSendMessage('Xác nhận tạo đơn', { action: 'CONFIRM_ORDER' });
+                              if (
+                                chip.label === 'Xác nhận tạo đơn' ||
+                                chip.query === 'Xác nhận tạo đơn' ||
+                                chip.label === 'Xác nhận & Lấy mã QR thanh toán' ||
+                                chip.query === 'Xác nhận và lấy mã QR thanh toán'
+                              ) {
+                                handleSendMessage(chip.query || 'Xác nhận tạo đơn', { action: 'CONFIRM_ORDER' });
+                              } else if (
+                                chip.label === 'Tôi đã thanh toán — Tạo đơn' ||
+                                chip.query === 'Tôi đã thanh toán cước, xác nhận tạo đơn'
+                              ) {
+                                const latestQr = [...messages].reverse().find((m) => m.orderPaymentQr)?.orderPaymentQr;
+                                handleSendMessage('Tôi đã thanh toán cước, xác nhận tạo đơn', {
+                                  action: 'CONFIRM_ORDER_PAYMENT',
+                                  paymentRef: latestQr?.paymentRef,
+                                });
                               } else if (chip.label === 'Tạo đơn ngay' || chip.query === 'Tạo đơn ngay') {
                                 handleSendMessage('Tạo đơn ngay', { action: 'OPEN_ORDER_FORM' });
-                              } else if (chip.label === 'Hủy tạo đơn' || chip.query === 'Hủy tạo đơn') {
+                              } else if (
+                                chip.label === 'Hủy tạo đơn' ||
+                                chip.label === 'Hủy thanh toán' ||
+                                chip.query === 'Hủy tạo đơn'
+                              ) {
                                 handleSendMessage('Hủy tạo đơn', { action: 'CANCEL_ORDER' });
                               } else if (chip.label === 'Xác nhận hẹn giao lại') {
                                 handleSendMessage(chip.query, { action: 'CONFIRM_REDELIVERY' });

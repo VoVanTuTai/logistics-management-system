@@ -1646,7 +1646,9 @@ function MerchantApp(): React.JSX.Element {
     (async () => {
       try {
         if (stored && isClientSessionExpired(stored.storedAt)) {
-          throw new Error('Phiên đăng nhập đã quá 24 giờ. Vui lòng đăng nhập lại.');
+          throw new Error(
+            'Phiên làm việc trong ngày đã kết thúc (00:00). Vui lòng đăng nhập lại cho ngày làm việc mới.',
+          );
         }
 
         let nextSession = shouldRefreshAccessToken(storedSession)
@@ -1679,9 +1681,10 @@ function MerchantApp(): React.JSX.Element {
         await refreshAllData(nextSession.accessToken, nextSession.user).catch((error) => {
           setDataError(extractErrorMessage(error));
         });
-      } catch {
+      } catch (error) {
         window.localStorage.removeItem(STORAGE_KEY_SESSION);
         setSession(null);
+        setLoginError(extractErrorMessage(error));
       } finally {
         setBooting(false);
       }
@@ -1716,9 +1719,10 @@ function MerchantApp(): React.JSX.Element {
         .then((nextSession) => {
           setSession(nextSession);
         })
-        .catch(() => {
+        .catch((error) => {
           window.localStorage.removeItem(STORAGE_KEY_SESSION);
           setSession(null);
+          setLoginError(extractErrorMessage(error));
         });
     }, delayMs);
 
@@ -1726,6 +1730,23 @@ function MerchantApp(): React.JSX.Element {
       window.clearTimeout(timeoutId);
     };
   }, [session]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    const handleUnauthorized = (event: Event) => {
+      const customEvent = event as CustomEvent<{ message?: string }>;
+      const reason =
+        customEvent.detail?.message?.trim() ||
+        'Phiên đăng nhập đã hết hiệu lực. Vui lòng đăng nhập lại.';
+      window.localStorage.removeItem(STORAGE_KEY_SESSION);
+      setSession(null);
+      setLoginError(reason);
+    };
+    window.addEventListener('nexus:merchant-unauthorized', handleUnauthorized);
+    return () => {
+      window.removeEventListener('nexus:merchant-unauthorized', handleUnauthorized);
+    };
+  }, []);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
