@@ -231,6 +231,17 @@ export class InvestigationsService {
     const now = new Date();
     const claimCode = `CLM-202609-${String(Date.now()).slice(-3)}`;
 
+    const shipment = await this.prisma.shipment.findUnique({
+      where: { code: item.shipmentCode },
+      select: { metadata: true },
+    });
+    const shipmentMeta = (shipment?.metadata as Record<string, any>) || {};
+    const metaBank =
+      shipmentMeta?.senderBankAccount ??
+      shipmentMeta?.bankAccount ??
+      shipmentMeta?.sender?.bankAccount ??
+      null;
+
     // 1. Create corresponding claim
     await this.prisma.compensationClaim.create({
       data: {
@@ -260,6 +271,14 @@ export class InvestigationsService {
         declaredWeightKg: item.declaredWeightKg,
         packageDescription: item.packageDescription,
         damageDescription: 'Kiện hàng thất lạc, kết thúc 24h giải trình không tìm thấy.',
+        beneficiaryBankName: metaBank?.bankName ? String(metaBank.bankName).trim() : null,
+        beneficiaryBankCode: metaBank?.bankCode ? String(metaBank.bankCode).trim().toUpperCase() : null,
+        beneficiaryAccountNumber: metaBank?.accountNumber
+          ? String(metaBank.accountNumber).trim().replace(/\s+/g, '')
+          : null,
+        beneficiaryAccountHolder: metaBank?.accountHolder
+          ? String(metaBank.accountHolder).trim().toUpperCase()
+          : null,
       },
     });
 

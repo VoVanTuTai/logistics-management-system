@@ -5,6 +5,10 @@ export interface CustomerProfile {
   phone: string | null;
   email: string | null;
   defaultAddress: string | null;
+  bankName: string | null;
+  bankCode: string | null;
+  bankAccountNumber: string | null;
+  bankAccountHolder: string | null;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -17,8 +21,12 @@ export interface CustomerProfileListFilters {
 
 export interface CustomerProfileWriteInput {
   userId: string;
-  fullName: string;
+  fullName?: string;
   phone?: string | null;
   email?: string | null;
   defaultAddress?: string | null;
+  bankName?: string | null;
+  bankCode?: string | null;
+  bankAccountNumber?: string | null;
+  bankAccountHolder?: string | null;
 }

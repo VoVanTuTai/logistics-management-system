@@ -23,7 +23,7 @@ export const CLAIM_STATUS_LABELS: Record<ClaimStatus, string> = {
   PENDING_INSPECTION: 'Chờ giám định',
   LIABILITY_DETERMINED: 'Đã quy trách nhiệm',
   APPROVED_COMPENSATION: 'Đã duyệt bồi thường',
-  SETTLED: 'Đã khấu trừ & Hoàn tất',
+  SETTLED: 'Đã bồi thường',
   REJECTED: 'Từ chối đền bù',
 };
 
@@ -566,11 +566,18 @@ export function settleClaimDeduction(claimId: string): CompensationClaim[] {
     return list;
   }
 
+  const now = new Date().toISOString();
+  const existing = list[index];
   list[index] = {
-    ...list[index],
+    ...existing,
     status: 'SETTLED',
-    hubDeductedAt: new Date().toISOString(),
-    updatedAt: new Date().toISOString(),
+    approvedCompensationAmount:
+      existing.approvedCompensationAmount > 0
+        ? existing.approvedCompensationAmount
+        : existing.claimRequestedAmount,
+    merchantPaidAt: existing.merchantPaidAt ?? now,
+    hubDeductedAt: existing.hubDeductedAt ?? now,
+    updatedAt: now,
   };
 
   writeClaims(list);
@@ -757,6 +764,10 @@ export async function createClaimApi(input: {
   declaredWeightKg?: number;
   packageDescription: string;
   damageDescription?: string;
+  beneficiaryBankName?: string | null;
+  beneficiaryBankCode?: string | null;
+  beneficiaryAccountNumber?: string | null;
+  beneficiaryAccountHolder?: string | null;
 }): Promise<CompensationClaim> {
   try {
     const created = await opsApiClient.request<CompensationClaim>(opsEndpoints.claims.create, {
@@ -859,6 +870,47 @@ export async function settleDeductionApi(id: string): Promise<CompensationClaim>
     const item = readClaims().find((c) => c.id === id);
     if (!item) throw err;
     return item;
+  }
+}
+
+export async function updateClaimBeneficiaryBankApi(
+  id: string,
+  input: {
+    beneficiaryBankName?: string | null;
+    beneficiaryBankCode?: string | null;
+    beneficiaryAccountNumber?: string | null;
+    beneficiaryAccountHolder?: string | null;
+    payoutTransactionRef?: string | null;
+  },
+): Promise<CompensationClaim> {
+  try {
+    const updated = await opsApiClient.request<CompensationClaim>(
+      opsEndpoints.claims.updateBeneficiaryBank(id),
+      {
+        method: 'PATCH',
+        body: input,
+      },
+    );
+    const current = readClaims();
+    writeClaims(current.map((c) => (c.id === id ? updated : c)));
+    return updated;
+  } catch (err) {
+    console.warn('[claimsApi] updateBeneficiaryBank failed, falling back to local', err);
+    const current = readClaims();
+    const index = current.findIndex((c) => c.id === id);
+    if (index === -1) throw err;
+    const updated: CompensationClaim = {
+      ...current[index],
+      beneficiaryBankName: input.beneficiaryBankName?.trim() || null,
+      beneficiaryBankCode: input.beneficiaryBankCode?.trim().toUpperCase() || null,
+      beneficiaryAccountNumber: input.beneficiaryAccountNumber?.trim().replace(/\s+/g, '') || null,
+      beneficiaryAccountHolder: input.beneficiaryAccountHolder?.trim().toUpperCase() || null,
+      payoutTransactionRef: input.payoutTransactionRef?.trim() || null,
+      updatedAt: new Date().toISOString(),
+    };
+    current[index] = updated;
+    writeClaims(current);
+    return updated;
   }
 }
 
