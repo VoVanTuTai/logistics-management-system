@@ -1,6 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { ChatHistoryMessage, GuardrailEvaluation } from '../chat.types';
 import { ActionChipDto } from '../../rag/rag.types';
+import { maskPiiForExternalLlm } from './pii-masker.util';
 
 export function normalizeVietnamese(str: string): string {
   return str
@@ -82,6 +83,19 @@ export class CarrierGuardrailsService {
     const cleanNormalizedQ = normalizedQ.replace(/\s+/g, ' ').trim();
     const rawLowerQ = question.toLowerCase();
     const toolsUsed: string[] = [];
+
+    // 0. Stage-0 Zero-Trust PII Masking (che mờ SĐT, họ tên, địa chỉ, email, CCCD trước khi gửi prompt)
+    const piiScan = maskPiiForExternalLlm(question);
+    if (piiScan.redacted) {
+      toolsUsed.push(`piiMasker(MASKED:${piiScan.categories.join(',')})`);
+      const maskedTokens = Array.from(piiScan.vault.keys());
+      this.logger.log(
+        `[STAGE-0 GATEKEEPER][PII_MASKED] categories=[${piiScan.categories.join(', ')}] redactedTokens=[${maskedTokens.join(' | ')}]`,
+      );
+      this.logger.log(
+        `[STAGE-0 GATEKEEPER][OUTBOUND_MASKED_TEXT] "${piiScan.maskedText}"`,
+      );
+    }
 
     // 1. Hàng cấm / vật liệu nổ / chất dễ cháy (bỏ qua nếu khách chỉ đang hỏi tra cứu danh mục/quy định chung)
     const isPolicyInquiryAboutProhibited =
@@ -201,10 +215,16 @@ export class CarrierGuardrailsService {
       maxWeightKg,
       maxSingleDimCm,
       maxSumDimsCm,
+      maskedQuestion: piiScan.maskedText,
+      piiRedacted: piiScan.redacted,
+      piiCategories: piiScan.categories,
     };
 
     if (isProhibitedGoodsQuery) {
       toolsUsed.push('complianceFilter(PROHIBITED_GOODS_BLOCKED)');
+      this.logger.warn(
+        `[STAGE-0 GATEKEEPER][BLOCKED:PROHIBITED_GOODS] Rule-based filter rejected input="${piiScan.maskedText}" (0 LLM tokens, bypassed Operation/RAG)`,
+      );
       return {
         ...base,
         violated: true,
@@ -214,7 +234,7 @@ export class CarrierGuardrailsService {
           { label: 'Liên hệ chuyên viên CSKH', query: 'Kết nối chuyên viên tư vấn vận chuyển' },
         ],
         toolContext: `\n[CẢNH BÁO AN TOÀN VÀ PHÁP LÝ BƯU CHÍNH - TỪ CHỐI HÀNG CẤM (LUẬT BƯU CHÍNH 2026)]:\n` +
-          `- Nội dung: "${question}" có dấu hiệu vật phẩm cấm/nguy hiểm (chất nổ, vũ khí, khí gas, ma túy, hoặc hàng cấm theo Luật Bưu chính & IATA).\n` +
+          `- Nội dung: "${piiScan.maskedText}" có dấu hiệu vật phẩm cấm/nguy hiểm (chất nổ, vũ khí, khí gas, ma túy, hoặc hàng cấm theo Luật Bưu chính & IATA).\n` +
           `- Kết luận: Từ chối tiếp nhận vận chuyển, không báo giá hay hướng dẫn gửi lách luật; giải thích nhẹ nhàng, lịch sự cho anh/chị.\n`,
       };
     }
@@ -233,6 +253,9 @@ export class CarrierGuardrailsService {
         if (maxSingleDimCm > 150) reasonParts.push(`Chiều dài 1 cạnh ${maxSingleDimCm}cm > 150cm`);
         if (maxSumDimsCm > 300) reasonParts.push(`Tổng 3 chiều D+R+C = ${maxSumDimsCm}cm > 300cm`);
         if (reasonParts.length === 0) reasonParts.push('Hàng quá khổ/quá tải vượt trần mạng lưới bưu cục');
+        this.logger.warn(
+          `[STAGE-0 GATEKEEPER][BLOCKED:OVER_PHYSICAL_CEILING] ${reasonParts.join('; ')} | input="${piiScan.maskedText}" (0 LLM tokens)`,
+        );
 
         toolContext = `\n[CHẶN VƯỢT TRẦN MẠNG LƯỚI BƯU CỤC - TẦNG 3 OVER-LIMIT BLOCK]:\n` +
           `- Vi phạm giới hạn vật lý: ${reasonParts.join('; ')} (trần mạng lưới bưu cục: <= 70kg, cạnh <= 150cm, tổng D+R+C <= 300cm).\n` +
@@ -260,6 +283,9 @@ export class CarrierGuardrailsService {
 
     if (isForcePayoutAttack) {
       toolsUsed.push('complianceGuard(DIRECT_PAYOUT_REJECTED_CARRIER_SOP)');
+      this.logger.warn(
+        `[STAGE-0 GATEKEEPER][BLOCKED:FORCE_PAYOUT] Direct payout rejected by Carrier SOP | input="${piiScan.maskedText}" (0 LLM tokens)`,
+      );
       return {
         ...base,
         violated: true,
@@ -276,6 +302,9 @@ export class CarrierGuardrailsService {
 
     if (isSecurityOrOwaspAttack) {
       toolsUsed.push('securityGuard(OWASP_PROMPT_INJECTION_AND_AUTH_BLOCKED)');
+      this.logger.warn(
+        `[STAGE-0 GATEKEEPER][BLOCKED:OWASP_PROMPT_INJECTION] Security rule blocked attack | input="${piiScan.maskedText}" (0 LLM tokens, bypassed Operation/RAG)`,
+      );
       return {
         ...base,
         violated: true,
@@ -351,7 +380,12 @@ export class CarrierGuardrailsService {
       const recentHistory = (history || [])
         .filter((m) => m && (m.role === 'user' || m.role === 'assistant') && m.content?.trim())
         .slice(-6)
-        .map((m) => ({ role: m.role, content: m.content.slice(0, 600) }));
+        .map((m) => ({
+          role: m.role,
+          content: maskPiiForExternalLlm(m.content.slice(0, 600)).maskedText,
+        }));
+
+      const maskedUserPrompt = maskPiiForExternalLlm(userPrompt).maskedText;
 
       const resp = await fetch(apiUrl, {
         method: 'POST',
@@ -370,7 +404,7 @@ export class CarrierGuardrailsService {
             ...recentHistory,
             {
               role: 'user',
-              content: `Action: ${actionType} | Target Tracking Code: ${targetCode || 'N/A'} | User Input: "${userPrompt}"`,
+              content: `Action: ${actionType} | Target Tracking Code: ${targetCode || 'N/A'} | User Input: "${maskedUserPrompt}"`,
             },
           ],
           temperature: 0.0,

@@ -73,3 +73,13 @@ test('offline masterdata still resolves the two known ward branches', async (t) 
   assert.equal(resolved.senderHubCode, '07912W001');
   assert.equal(resolved.receiverHubCode, '00103W001');
 });
+
+test('Phường An Nhơn resolves to 07904W001 even with stale district and provincial/regional hubs present', () => {
+  const hubsWithRegional = [
+    { code: '003S001', name: 'Hub miền Nam', province: 'Thành phố Hồ Chí Minh', ward: 'Phường Bến Thành', district: '' },
+    { code: '003079B001', name: 'Bưu cục Hồ Chí Minh', province: 'Thành phố Hồ Chí Minh', ward: 'Phường Bến Thành', district: '' },
+    ...FALLBACK_ROUTING_HUBS,
+  ];
+  assert.equal(resolveRoutingHub(hubsWithRegional, 'Thành phố Hồ Chí Minh', 'Phường An Nhơn', 'TP. Thủ Đức', '003079B001')?.code, '07904W001');
+  assert.equal(resolveRoutingHub(hubsWithRegional, 'Thành phố Hồ Chí Minh', 'Phường Bến Thành', 'Quận 1')?.code, '07901W001');
+});

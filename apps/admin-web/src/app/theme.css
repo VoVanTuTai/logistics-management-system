@@ -9,22 +9,22 @@
   --admin-font-weight-bold: 700;
   --admin-font-weight-black: 800;
 
-  /* Modern Harmonized Palette (Aligned with Ops & Merchant Web) */
-  --admin-bg: #faf9ff;
+  /* Clean Neutral Enterprise Palette */
+  --admin-bg: #f8fafc;
   --admin-surface: #ffffff;
-  --admin-surface-soft: #f1f4ff;
-  --admin-surface-muted: #e9edff;
+  --admin-surface-soft: #f8fafc;
+  --admin-surface-muted: #f1f5f9;
   --admin-surface-card: #ffffff;
-  --admin-hover-bg: rgba(233, 237, 255, 0.54);
-  --admin-text: #102548;
-  --admin-muted: #5b6b86;
-  --admin-faint: #7c8aa2;
-  --admin-border: #dbe2f0;
-  --admin-border-strong: #c3cde3;
-  --admin-primary: #0052cc;
-  --admin-primary-dark: #003d9b;
-  --admin-primary-light: #2b6fe3;
-  --admin-primary-soft: #e7efff;
+  --admin-hover-bg: #f1f5f9;
+  --admin-text: #0f172a;
+  --admin-muted: #475569;
+  --admin-faint: #64748b;
+  --admin-border: #e2e8f0;
+  --admin-border-strong: #cbd5e1;
+  --admin-primary: #1d4ed8;
+  --admin-primary-dark: #1e40af;
+  --admin-primary-light: #2563eb;
+  --admin-primary-soft: #eff6ff;
   --admin-success: #127a56;
   --admin-success-soft: #e8f7f0;
   --admin-warning: #8b5f07;
@@ -327,9 +327,9 @@ tr:hover td {
 
 .admin-user-card {
   border: 1px solid var(--admin-border);
-  border-radius: 12px;
+  border-radius: 10px;
   padding: 10px 12px;
-  background: linear-gradient(135deg, #f8faff 0%, #edf3ff 100%);
+  background: #f8fafc;
   display: flex;
   align-items: center;
   gap: 10px;
@@ -861,9 +861,8 @@ tr:hover td {
 
 .admin-dashboard-hero {
   border: 1px solid var(--admin-border);
-  border-left: 4px solid var(--admin-primary);
-  border-radius: 14px;
-  background: linear-gradient(135deg, #ffffff 0%, #f8faff 100%);
+  border-radius: 10px;
+  background: #ffffff;
   color: var(--admin-text);
   padding: 16px 20px;
   display: flex;

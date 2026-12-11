@@ -1,4 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
+import { maskPiiForExternalLlm } from '../chat/guardrails/pii-masker.util';
 
 export function cosineSimilarity(vecA: number[], vecB: number[]): number {
   if (!vecA || !vecB || vecA.length !== vecB.length) return 0;
@@ -65,6 +66,8 @@ export class EmbeddingService {
   }
 
   public async getEmbedding(text: string): Promise<{ embedding: number[]; isMock: boolean }> {
+    const safeText = maskPiiForExternalLlm(text).maskedText;
+
     // 1. Ưu tiên Google Gemini Embedding API
     if (this.geminiApiKey) {
       try {
@@ -74,7 +77,7 @@ export class EmbeddingService {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             model: this.geminiEmbeddingModel,
-            content: { parts: [{ text }] },
+            content: { parts: [{ text: safeText }] },
           }),
           signal: AbortSignal.timeout(10000),
         });
@@ -107,7 +110,7 @@ export class EmbeddingService {
           },
           body: JSON.stringify({
             model: this.model,
-            input: text,
+            input: safeText,
           }),
         });
 

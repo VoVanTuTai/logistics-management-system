@@ -15,7 +15,7 @@ Nexus Logistics từ chối tiếp nhận và vận chuyển các mặt hàng sa
 - **Pin, sạc dự phòng, thiết bị có chứa pin Lithium:** Bắt buộc vận chuyển bằng đường bộ (Linehaul Road), tuyệt đối không gửi đường hàng không.
 - **Chất lỏng, mỹ phẩm dạng lỏng, tinh dầu:** Phải đóng nắp có dán băng dính chống rò rỉ, bọc màng co nilon và đóng trong hộp có vật liệu hút ẩm/hút nước.
 - **Thực phẩm khô & Nông sản:** Phải có nhãn mác xuất xứ rõ ràng, hạn sử dụng trên 30 ngày và đóng gói hút chân không.
-- **Hoa quả tươi sống, nông sản mau hỏng:** Bắt buộc gửi bằng dịch vụ Hỏa tốc đường bay có bao bì bảo quản thích hợp, không được gửi qua đường chuyển phát chậm hoặc gói tiết kiệm vì nguy cơ thối hỏng.
+- **Hoa quả tươi sống, nông sản mau hỏng:** Chỉ hỗ trợ gửi bằng dịch vụ **Hỏa tốc 24h Nội thành** có bao bì bảo quản thích hợp; không nhận gửi liên tỉnh đường dài qua gói tiêu chuẩn đường bộ vì nguy cơ thối hỏng.
 
 ## 3. Trách Nhiệm Của Giao Dịch Viên Bưu Cục & Quy Trình Đồng Kiểm
 - **Trách nhiệm kiểm tra ngoại quan trước khi nhận gửi:** Giao dịch viên tại bưu cục có trách nhiệm bắt buộc phải kiểm tra ngoại quan bên ngoài của kiện hàng, tính nguyên vẹn của vỏ bọc, quy cách đóng gói và tem nhãn trước khi ký nhận gửi bưu phẩm từ khách hàng. Nếu phát hiện bao bì rách thủng hoặc nghi vấn hàng cấm, giao dịch viên có quyền từ chối nhận gửi.

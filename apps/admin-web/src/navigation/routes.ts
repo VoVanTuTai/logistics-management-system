@@ -15,6 +15,7 @@ export const routePaths = {
   masterdataNdrReasons: '/app/masterdata/ndr-reasons',
   masterdataConfigs: '/app/masterdata/configs',
   policies: '/app/policies',
+  aiModels: '/app/ai-models',
   dashboardLeaf: 'dashboard',
   opsUsersLeaf: 'users/ops',
   shipperUsersLeaf: 'users/shippers',
@@ -29,5 +30,6 @@ export const routePaths = {
   masterdataNdrReasonsLeaf: 'masterdata/ndr-reasons',
   masterdataConfigsLeaf: 'masterdata/configs',
   policiesLeaf: 'policies',
+  aiModelsLeaf: 'ai-models',
 } as const;
 

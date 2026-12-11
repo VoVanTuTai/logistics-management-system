@@ -285,6 +285,7 @@ module.exports = {
       env: {
         ...commonEnv,
         PORT: 3013,
+        CHATBOT_REDIS_URL: 'redis://localhost:6379',
         TRACKING_SERVICE_URL: 'http://localhost:3008',
         PRICING_SERVICE_URL: 'http://localhost:3012',
         KNOWLEDGE_BASE_DIR: path.join(ROOT_DIR, 'docs/knowledge-base'),
