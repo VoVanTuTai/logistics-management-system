@@ -23,6 +23,8 @@ export type IntrospectResponse = {
   sessionId: string | null;
   user: AuthenticatedUserView | null;
   accessTokenExpiresAt: string | null;
+  revokeReason?: string | null;
+  message?: string | null;
 };
 
 export type MobilePermissionFeature =

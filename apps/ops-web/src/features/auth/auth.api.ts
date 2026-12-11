@@ -6,7 +6,23 @@ import { authClient } from './auth.client';
 import { clearAuthSession, persistAuthSession } from './auth.session';
 import type { LoginFormValues } from './auth.types';
 
-const OPS_ALLOWED_ROLES = new Set(['SYSTEM_ADMIN', 'OPS_ADMIN', 'OPS_VIEWER', 'OPS_MANAGER']);
+const OPS_ALLOWED_ROLES = new Set([
+  'SYSTEM_ADMIN',
+  'ADMIN',
+  'OPS',
+  'OPS_ADMIN',
+  'OPS_VIEWER',
+  'OPS_MANAGER',
+  'OPS_STAFF',
+  'HQ_OPS',
+  'REGIONAL_OPS',
+  'PROVINCIAL_OPS',
+  'HUB_OPS',
+  'DISPATCHER',
+  'SORTER',
+  'INVENTORY_CLERK',
+  'CUSTOMER_SERVICE_OPS',
+]);
 
 export const authApi = {
   login: authClient.login,

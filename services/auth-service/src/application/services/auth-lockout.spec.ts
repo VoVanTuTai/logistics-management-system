@@ -30,6 +30,7 @@ function createAuthServiceFixture() {
   } as never;
 
   const authSessionRepository = {
+    revokeAllActiveByUserId: async () => 0,
     create: async (data: Record<string, unknown>) => ({
       id: 'sess_01',
       ...data,

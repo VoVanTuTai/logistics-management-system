@@ -1,4 +1,6 @@
 import type { ApiProblem } from '../../types/api';
+import { clearAuthSession } from '../../features/auth/auth.session';
+import { useAppStore } from '../../store/appStore';
 import { appEnv } from '../../utils/env';
 
 export type HttpMethod = 'GET' | 'POST' | 'PATCH';
@@ -133,8 +135,20 @@ export class CourierApiClient {
       const payload = text ? safeParseJson(text) : null;
 
       if (!response.ok) {
+        const errorMessage = extractErrorMessage(payload, response.status);
+        if (
+          response.status === 401 &&
+          options.accessToken &&
+          !path.includes('/auth/login')
+        ) {
+          const currentToken = useAppStore.getState().session?.tokens.accessToken;
+          if (currentToken && currentToken === options.accessToken) {
+            void clearAuthSession();
+            useAppStore.getState().setGlobalError(errorMessage);
+          }
+        }
         throw new ApiClientError({
-          message: extractErrorMessage(payload, response.status),
+          message: errorMessage,
           status: response.status,
           details: payload,
         });

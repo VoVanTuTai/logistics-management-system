@@ -116,7 +116,9 @@ export class OpsHubScopeGuard implements CanActivate {
         return true;
       }
 
-      throw new UnauthorizedException('Invalid or expired access token.');
+      throw new UnauthorizedException(
+        introspection.message || 'Phiên đăng nhập không hợp lệ hoặc đã hết hạn. Vui lòng đăng nhập lại.',
+      );
     }
 
     const roles = normalizeStringList(user.roles);
@@ -133,6 +135,7 @@ export class OpsHubScopeGuard implements CanActivate {
 
     if (
       roles.includes('SYSTEM_ADMIN') ||
+      roles.includes('HQ_OPS') ||
       user.id === '30000000' ||
       user.username === '30000000'
     ) {
@@ -633,18 +636,32 @@ function getShipmentOperationBlockReason(
 }
 
 function isSameHubOrScopedLocation(targetCode: string, assignedHubCode: string): boolean {
-  const targetPrefixes = getBranchHubProvinceScopePrefixes(targetCode);
-  const assignedPrefixes = getBranchHubProvinceScopePrefixes(assignedHubCode);
+  const normalizedTarget = targetCode.trim().toUpperCase();
+  const normalizedAssigned = assignedHubCode.trim().toUpperCase();
+
+  if (normalizedAssigned === '000HQ001' || /^\d{3}HQ\d+$/.test(normalizedAssigned)) {
+    return true;
+  }
+
+  // Provincial Branch Hub (e.g. 003079B001) governs child Ward Hubs in the same 3-digit province (e.g. 07904W001)
+  if (/^\d{6}B\d+$/.test(normalizedAssigned) && /^\d{5}W\d+$/.test(normalizedTarget)) {
+    if (normalizedAssigned.slice(3, 6) === normalizedTarget.slice(0, 3)) {
+      return true;
+    }
+  }
+
+  const targetPrefixes = getBranchHubProvinceScopePrefixes(normalizedTarget);
+  const assignedPrefixes = getBranchHubProvinceScopePrefixes(normalizedAssigned);
 
   const hasCommonPrefix = targetPrefixes.some((tp) =>
     assignedPrefixes.some((ap) => tp === ap || tp.startsWith(ap) || ap.startsWith(tp)),
   );
 
   return (
-    targetCode === assignedHubCode ||
-    targetCode.startsWith(`${assignedHubCode}-`) ||
-    targetCode.startsWith(`${assignedHubCode}_`) ||
-    targetCode.startsWith(`${assignedHubCode}.`) ||
+    normalizedTarget === normalizedAssigned ||
+    normalizedTarget.startsWith(`${normalizedAssigned}-`) ||
+    normalizedTarget.startsWith(`${normalizedAssigned}_`) ||
+    normalizedTarget.startsWith(`${normalizedAssigned}.`) ||
     hasCommonPrefix
   );
 }

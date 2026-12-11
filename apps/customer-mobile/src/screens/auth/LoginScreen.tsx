@@ -18,7 +18,7 @@ import { PrimaryButton } from '../../components/PrimaryButton';
 import type { RootStackParamList } from '../../navigation/types';
 import { authApi } from '../../services/api/auth.api';
 import { ApiClientError } from '../../services/api/client';
-import { authStore } from '../../store/authStore';
+import { authStore, useSessionNotice } from '../../store/authStore';
 import { colors, spacing } from '../../theme';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'Login'>;
@@ -69,6 +69,7 @@ function getErrorContent(error: unknown): { title: string; message: string } {
 }
 
 export function LoginScreen({ navigation }: Props): React.JSX.Element {
+  const sessionNotice = useSessionNotice();
   const [phone, setPhone] = useState('');
   const [password, setPassword] = useState('');
   const [rememberMe, setRememberMe] = useState(true);
@@ -196,6 +197,27 @@ export function LoginScreen({ navigation }: Props): React.JSX.Element {
         <View style={styles.card}>
           <Text style={styles.cardTitle}>Đăng nhập</Text>
           <Text style={styles.cardSub}>Nhập số điện thoại để tiếp tục</Text>
+
+          {sessionNotice ? (
+            <View
+              style={{
+                flexDirection: 'row',
+                alignItems: 'center',
+                gap: 8,
+                backgroundColor: '#FEF3C7',
+                borderColor: '#F59E0B',
+                borderWidth: 1,
+                borderRadius: 10,
+                padding: 10,
+                marginBottom: 12,
+              }}
+            >
+              <Ionicons name="warning-outline" size={18} color="#B45309" />
+              <Text style={{ flex: 1, color: '#92400E', fontSize: 12, lineHeight: 17 }}>
+                {sessionNotice}
+              </Text>
+            </View>
+          ) : null}
 
           <InputField
             label="Số điện thoại / Tên đăng nhập"
