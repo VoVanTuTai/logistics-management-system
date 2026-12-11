@@ -2,18 +2,27 @@ import { ApiClientError, courierApiClient } from '../../services/api/client';
 import { courierEndpoints } from '../../services/api/endpoints';
 import type { DeliveryFailPayload, DeliveryFailResultDto } from './delivery.types';
 import type { DeliveryFailMutationResult } from './delivery-fail.types';
+import { resolveIssueAttachments } from './shipment-exception.api';
 
 export async function submitDeliveryFailAction(
   accessToken: string,
   payload: DeliveryFailPayload,
 ): Promise<DeliveryFailMutationResult> {
   try {
+    const resolvedAttachments = await resolveIssueAttachments(
+      accessToken,
+      payload.shipmentCode,
+      payload.attachments,
+    );
     const result = await courierApiClient.request<DeliveryFailResultDto>(
       courierEndpoints.delivery.fail,
       {
         method: 'POST',
         accessToken,
-        body: payload,
+        body: {
+          ...payload,
+          ...(resolvedAttachments ? { attachments: resolvedAttachments } : {}),
+        },
         headers: { 'Idempotency-Key': payload.idempotencyKey },
       },
     );

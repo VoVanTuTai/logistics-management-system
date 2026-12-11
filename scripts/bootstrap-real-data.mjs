@@ -66,10 +66,22 @@ const HUBS = [
 ];
 
 const NDR_REASONS = [
-  { code: 'CUS_NOT_HOME', description: ndrDescription('Khách không có nhà', 'CUSTOMER', 'Người nhận không có mặt tại địa chỉ giao hàng.', true, false, 10), isActive: true },
-  { code: 'ADDR_WRONG', description: ndrDescription('Sai địa chỉ', 'ADDRESS', 'Địa chỉ giao hàng sai hoặc thiếu thông tin định vị.', true, true, 20), isActive: true },
-  { code: 'CUS_REFUSED', description: ndrDescription('Khách từ chối nhận', 'CUSTOMER', 'Người nhận từ chối nhận hàng tại thời điểm giao.', false, true, 30), isActive: true },
-  { code: 'DAMAGED_PACKAGE', description: ndrDescription('Hàng có dấu hiệu hư hỏng', 'QUALITY', 'Kiện hàng móp, rách hoặc cần kiểm tra lại trước khi giao.', false, true, 40), isActive: true },
+  { code: 'CANNOT_CONTACT', description: ndrDescription('Không liên lạc được với khách hàng', 'CUSTOMER', 'Bưu tá gọi điện hoặc nhắn tin nhưng không liên hệ được người nhận (thuê bao / không nhấc máy).', true, true, 10), isActive: true },
+  { code: 'CUSTOMER_RESCHEDULE', description: ndrDescription('Khách hẹn lại ngày giao', 'CUSTOMER', 'Người nhận bận và hẹn giao lại vào ngày hoặc khung giờ khác.', true, false, 20), isActive: true },
+  { code: 'CUSTOMER_REFUSED', description: ndrDescription('Khách từ chối lấy hàng', 'CUSTOMER', 'Người nhận từ chối nhận hàng tại thời điểm giao (đổi ý / không muốn nhận).', false, true, 30), isActive: true },
+  { code: 'CUSTOMER_REFUSED_NOT_ORDERED', description: ndrDescription('Khách báo không đặt hàng / Đặt nhầm', 'CUSTOMER', 'Người nhận khẳng định không đặt đơn hàng này hoặc đặt nhầm sản phẩm.', false, true, 40), isActive: true },
+  { code: 'CUSTOMER_REFUSED_WRONG_ITEM', description: ndrDescription('Khách từ chối do sai hàng / thiếu hàng', 'CUSTOMER', 'Khi kiểm tra ngoại quan/đồng kiểm, người nhận báo sai mẫu, sai kích cỡ hoặc thiếu hàng.', false, true, 50), isActive: true },
+  { code: 'REJECTED_DAMAGED', description: ndrDescription('Khách từ chối do hàng hư hỏng / móp rách', 'CUSTOMER', 'Người nhận từ chối lấy hàng vì kiện hàng bị móp méo, rách, ướt hoặc bể vỡ.', false, true, 60), isActive: true },
+  { code: 'COD_REFUSED', description: ndrDescription('Khách từ chối thanh toán COD / phí', 'CUSTOMER', 'Người nhận không đồng ý thanh toán tiền thu hộ (COD) hoặc phí phát sinh.', true, true, 70), isActive: true },
+  { code: 'WRONG_PHONE', description: ndrDescription('Sai số điện thoại', 'CUSTOMER', 'Thông tin số điện thoại người nhận không đúng hoặc không thể liên hệ được.', true, true, 80), isActive: true },
+  { code: 'ADDRESS_NOT_FOUND', description: ndrDescription('Không tìm thấy địa chỉ giao', 'ADDRESS', 'Địa chỉ giao hàng sai, thiếu thông tin định vị hoặc bưu tá không thể xác định điểm giao.', true, true, 90), isActive: true },
+  { code: 'SECURITY_CHECKPOINT_BLOCKED', description: ndrDescription('Khu vực phong tỏa / Không tiếp cận được', 'ADDRESS', 'Điểm giao nằm trong khu vực hạn chế ra vào, chốt kiểm soát hoặc không thể tiếp cận.', true, true, 100), isActive: true },
+  { code: 'OUT_OF_DELIVERY_TIME', description: ndrDescription('Hết giờ giao hàng trong ngày', 'COURIER', 'Quá khung giờ giao nhận trong ngày hoặc quá giờ hành chính tại địa chỉ nhận.', true, false, 110), isActive: true },
+  { code: 'PHYSICAL_DAMAGE', description: ndrDescription('Hư hỏng ngoại quan', 'COURIER', 'Bưu kiện bị móp méo, bể vỡ hoặc có dấu hiệu hư hỏng vật lý trong quá trình vận chuyển.', false, true, 120), isActive: true },
+  { code: 'TORN', description: ndrDescription('Rách bao bì niêm phong', 'COURIER', 'Bao bì bị rách, bung mép hoặc mất tính nguyên vẹn niêm phong.', false, true, 130), isActive: true },
+  { code: 'WET', description: ndrDescription('Ướt hàng', 'COURIER', 'Bưu kiện bị ướt hoặc có dấu hiệu thấm nước.', false, true, 140), isActive: true },
+  { code: 'WRONG_HUB_ROUTE', description: ndrDescription('Sai tuyến hub', 'SYSTEM', 'Bưu kiện đang ở sai bưu cục (hub) hoặc bị phân sai tuyến trung chuyển.', true, false, 150), isActive: true },
+  { code: 'WEATHER_FORCE_MAJEURE', description: ndrDescription('Thời tiết xấu / Mưa ngập', 'OTHER', 'Không thể giao hàng do mưa lớn, ngập lụt, bão hoặc sự cố bất khả kháng.', true, false, 160), isActive: true },
 ];
 
 const MERCHANT_PROFILES = [
@@ -126,14 +138,14 @@ const FULL_FLOW_SHIPMENTS = [
 ];
 
 const HCM_COURIER_INVENTORY_SHIPMENTS = [
-  courierInventoryShipment('SHPHCMRET260522001', 1, '30000001', 'RETURN_RECORDED', 'Lâm Hồng Phúc', '0935001001', '18 Nguyễn Du, Quận 1', 'Máy ảnh compact', 1.3, 2250000, 'CUS_REFUSED'),
-  courierInventoryShipment('SHPHCMRET260522002', 1, '30000001', 'INVENTORY_CHECKED', 'Trương Gia Linh', '0935001002', '41 Pasteur, Quận 1', 'Bộ sạc laptop', 0.9, 780000, 'DAMAGED_PACKAGE'),
-  courierInventoryShipment('SHPHCMRET260522003', 0, '30000004', 'RETURN_RECORDED', 'Nguyễn Khánh Vy', '0935001003', '72 Lý Tự Trọng, Quận 1', 'Túi da nữ', 1.1, 1650000, 'CUS_NOT_HOME'),
-  courierInventoryShipment('SHPHCMRET260522004', 0, '30000004', 'INVENTORY_CHECKED', 'Hoàng Tuấn Kiệt', '0935001004', '19 Tôn Đức Thắng, Quận 1', 'Tai nghe gaming', 0.7, 1290000, 'ADDR_WRONG'),
-  courierInventoryShipment('SHPHCMRET260522005', 2, '30000005', 'PENDING_RETURN', 'Phan Thảo My', '0935001005', '88 Hai Bà Trưng, Quận 1', 'Bình pha cà phê', 1.8, 920000, 'CUS_NOT_HOME'),
-  courierInventoryShipment('SHPHCMRET260522006', 0, '30000005', 'RETURN_RECORDED', 'Đỗ Minh Quân', '0935001006', '102 Nam Kỳ Khởi Nghĩa, Quận 1', 'Đồng hồ treo tường', 1.4, 540000, 'CUS_REFUSED'),
-  courierInventoryShipment('SHPHCMRET260522007', 1, '30000006', 'INVENTORY_CHECKED', 'Bùi Thu Hương', '0935001007', '12 Lê Thánh Tôn, Quận 1', 'Máy xông tinh dầu', 0.8, 690000, 'DAMAGED_PACKAGE'),
-  courierInventoryShipment('SHPHCMRET260522008', 0, '30000006', 'PENDING_RETURN', 'Vũ Nhật Anh', '0935001008', '59 Nguyễn Thị Minh Khai, Quận 1', 'Giày thể thao', 1.5, 1180000, 'ADDR_WRONG'),
+  courierInventoryShipment('SHPHCMRET260522001', 1, '30000001', 'RETURN_RECORDED', 'Lâm Hồng Phúc', '0935001001', '18 Nguyễn Du, Quận 1', 'Máy ảnh compact', 1.3, 2250000, 'CUSTOMER_REFUSED'),
+  courierInventoryShipment('SHPHCMRET260522002', 1, '30000001', 'INVENTORY_CHECKED', 'Trương Gia Linh', '0935001002', '41 Pasteur, Quận 1', 'Bộ sạc laptop', 0.9, 780000, 'PHYSICAL_DAMAGE'),
+  courierInventoryShipment('SHPHCMRET260522003', 0, '30000004', 'RETURN_RECORDED', 'Nguyễn Khánh Vy', '0935001003', '72 Lý Tự Trọng, Quận 1', 'Túi da nữ', 1.1, 1650000, 'CANNOT_CONTACT'),
+  courierInventoryShipment('SHPHCMRET260522004', 0, '30000004', 'INVENTORY_CHECKED', 'Hoàng Tuấn Kiệt', '0935001004', '19 Tôn Đức Thắng, Quận 1', 'Tai nghe gaming', 0.7, 1290000, 'ADDRESS_NOT_FOUND'),
+  courierInventoryShipment('SHPHCMRET260522005', 2, '30000005', 'PENDING_RETURN', 'Phan Thảo My', '0935001005', '88 Hai Bà Trưng, Quận 1', 'Bình pha cà phê', 1.8, 920000, 'CANNOT_CONTACT'),
+  courierInventoryShipment('SHPHCMRET260522006', 0, '30000005', 'RETURN_RECORDED', 'Đỗ Minh Quân', '0935001006', '102 Nam Kỳ Khởi Nghĩa, Quận 1', 'Đồng hồ treo tường', 1.4, 540000, 'CUSTOMER_REFUSED'),
+  courierInventoryShipment('SHPHCMRET260522007', 1, '30000006', 'INVENTORY_CHECKED', 'Bùi Thu Hương', '0935001007', '12 Lê Thánh Tôn, Quận 1', 'Máy xông tinh dầu', 0.8, 690000, 'PHYSICAL_DAMAGE'),
+  courierInventoryShipment('SHPHCMRET260522008', 0, '30000006', 'PENDING_RETURN', 'Vũ Nhật Anh', '0935001008', '59 Nguyễn Thị Minh Khai, Quận 1', 'Giày thể thao', 1.5, 1180000, 'ADDRESS_NOT_FOUND'),
 ];
 
 const ALL_SHIPMENTS = [...SHIPMENTS, ...FULL_FLOW_SHIPMENTS, ...HCM_COURIER_INVENTORY_SHIPMENTS];
@@ -594,7 +606,7 @@ async function deliverFailReturn(
   locationCode,
   courierId,
   occurredAt,
-  failReasonCode = 'CUS_REFUSED',
+  failReasonCode = 'CUSTOMER_REFUSED',
   startReturn = true,
 ) {
   await request('POST', `${BASE.delivery}/deliveries/fail`, {

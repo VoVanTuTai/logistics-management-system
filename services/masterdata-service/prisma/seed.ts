@@ -44,9 +44,11 @@ function hubAddress(input: {
 
 function ndrDescription(input: {
   name: string;
-  category: 'CUSTOMER' | 'OPERATIONS' | 'FORCE_MAJEURE';
+  category: 'CUSTOMER' | 'ADDRESS' | 'COURIER' | 'SYSTEM' | 'OTHER';
   description: string;
-  actionHint?: string;
+  allowReschedule: boolean;
+  allowReturn: boolean;
+  sortOrder: number;
 }): string {
   return JSON.stringify(input);
 }
@@ -319,40 +321,212 @@ async function seedHubs(provinces: VietnamProvinceSeed[]) {
 }
 
 async function seedNdrReasons() {
+  const legacyCodes = ['CUS_NOT_HOME', 'ADDR_WRONG', 'CUS_REFUSED', 'DAMAGED_PACKAGE'];
+  await prisma.ndrReason.deleteMany({
+    where: {
+      code: { in: legacyCodes },
+    },
+  });
+
   const reasons = [
+    // Nhóm 1: Giao không thành công (DELIVERY_FAIL)
     {
-      code: 'CUS_NOT_HOME',
+      code: 'CANNOT_CONTACT',
       description: ndrDescription({
-        name: 'Khách không có nhà',
+        name: 'Không liên lạc được với khách hàng',
         category: 'CUSTOMER',
-        description: 'Người nhận không có mặt tại địa chỉ giao hàng.',
+        description: 'Bưu tá gọi điện hoặc nhắn tin nhưng không liên hệ được người nhận (thuê bao / không nhấc máy).',
         allowReschedule: true,
-        allowReturn: false,
+        allowReturn: true,
         sortOrder: 10,
       }),
       isActive: true,
     },
     {
-      code: 'ADDR_WRONG',
+      code: 'CUSTOMER_RESCHEDULE',
       description: ndrDescription({
-        name: 'Sai địa chỉ',
-        category: 'ADDRESS',
-        description: 'Địa chỉ giao hàng sai hoặc thiếu thông tin định vị.',
+        name: 'Khách hẹn lại ngày giao',
+        category: 'CUSTOMER',
+        description: 'Người nhận bận và hẹn giao lại vào ngày hoặc khung giờ khác.',
         allowReschedule: true,
-        allowReturn: true,
+        allowReturn: false,
         sortOrder: 20,
       }),
       isActive: true,
     },
     {
-      code: 'CUS_REFUSED',
+      code: 'CUSTOMER_REFUSED',
       description: ndrDescription({
-        name: 'Khách từ chối nhận',
+        name: 'Khách từ chối lấy hàng',
         category: 'CUSTOMER',
-        description: 'Người nhận từ chối nhận hàng tại thời điểm giao.',
+        description: 'Người nhận từ chối nhận hàng tại thời điểm giao (đổi ý / không muốn nhận).',
         allowReschedule: false,
         allowReturn: true,
         sortOrder: 30,
+      }),
+      isActive: true,
+    },
+    {
+      code: 'CUSTOMER_REFUSED_NOT_ORDERED',
+      description: ndrDescription({
+        name: 'Khách báo không đặt hàng / Đặt nhầm',
+        category: 'CUSTOMER',
+        description: 'Người nhận khẳng định không đặt đơn hàng này hoặc đặt nhầm sản phẩm.',
+        allowReschedule: false,
+        allowReturn: true,
+        sortOrder: 40,
+      }),
+      isActive: true,
+    },
+    {
+      code: 'CUSTOMER_REFUSED_WRONG_ITEM',
+      description: ndrDescription({
+        name: 'Khách từ chối do sai hàng / thiếu hàng',
+        category: 'CUSTOMER',
+        description: 'Khi kiểm tra ngoại quan/đồng kiểm, người nhận báo sai mẫu, sai kích cỡ hoặc thiếu hàng.',
+        allowReschedule: false,
+        allowReturn: true,
+        sortOrder: 50,
+      }),
+      isActive: true,
+    },
+    {
+      code: 'REJECTED_DAMAGED',
+      description: ndrDescription({
+        name: 'Khách từ chối do hàng hư hỏng / móp rách',
+        category: 'CUSTOMER',
+        description: 'Người nhận từ chối lấy hàng vì kiện hàng bị móp méo, rách, ướt hoặc bể vỡ.',
+        allowReschedule: false,
+        allowReturn: true,
+        sortOrder: 60,
+      }),
+      isActive: true,
+    },
+    {
+      code: 'COD_REFUSED',
+      description: ndrDescription({
+        name: 'Khách từ chối thanh toán COD / phí',
+        category: 'CUSTOMER',
+        description: 'Người nhận không đồng ý thanh toán tiền thu hộ (COD) hoặc phí phát sinh.',
+        allowReschedule: true,
+        allowReturn: true,
+        sortOrder: 70,
+      }),
+      isActive: true,
+    },
+    {
+      code: 'WRONG_PHONE',
+      description: ndrDescription({
+        name: 'Sai số điện thoại',
+        category: 'CUSTOMER',
+        description: 'Thông tin số điện thoại người nhận không đúng hoặc không thể liên hệ được.',
+        allowReschedule: true,
+        allowReturn: true,
+        sortOrder: 80,
+      }),
+      isActive: true,
+    },
+
+    // Nhóm 2: Địa chỉ & Tiếp cận
+    {
+      code: 'ADDRESS_NOT_FOUND',
+      description: ndrDescription({
+        name: 'Không tìm thấy địa chỉ giao',
+        category: 'ADDRESS',
+        description: 'Địa chỉ giao hàng sai, thiếu thông tin định vị hoặc bưu tá không thể xác định điểm giao.',
+        allowReschedule: true,
+        allowReturn: true,
+        sortOrder: 90,
+      }),
+      isActive: true,
+    },
+    {
+      code: 'SECURITY_CHECKPOINT_BLOCKED',
+      description: ndrDescription({
+        name: 'Khu vực phong tỏa / Không tiếp cận được',
+        category: 'ADDRESS',
+        description: 'Điểm giao nằm trong khu vực hạn chế ra vào, chốt kiểm soát hoặc không thể tiếp cận.',
+        allowReschedule: true,
+        allowReturn: true,
+        sortOrder: 100,
+      }),
+      isActive: true,
+    },
+
+    // Nhóm 3: Vận hành / Ngoại quan bưu kiện
+    {
+      code: 'OUT_OF_DELIVERY_TIME',
+      description: ndrDescription({
+        name: 'Hết giờ giao hàng trong ngày',
+        category: 'COURIER',
+        description: 'Quá khung giờ giao nhận trong ngày hoặc quá giờ hành chính tại địa chỉ nhận.',
+        allowReschedule: true,
+        allowReturn: false,
+        sortOrder: 110,
+      }),
+      isActive: true,
+    },
+    {
+      code: 'PHYSICAL_DAMAGE',
+      description: ndrDescription({
+        name: 'Hư hỏng ngoại quan',
+        category: 'COURIER',
+        description: 'Bưu kiện bị móp méo, bể vỡ hoặc có dấu hiệu hư hỏng vật lý trong quá trình vận chuyển.',
+        allowReschedule: false,
+        allowReturn: true,
+        sortOrder: 120,
+      }),
+      isActive: true,
+    },
+    {
+      code: 'TORN',
+      description: ndrDescription({
+        name: 'Rách bao bì niêm phong',
+        category: 'COURIER',
+        description: 'Bao bì bị rách, bung mép hoặc mất tính nguyên vẹn niêm phong.',
+        allowReschedule: false,
+        allowReturn: true,
+        sortOrder: 130,
+      }),
+      isActive: true,
+    },
+    {
+      code: 'WET',
+      description: ndrDescription({
+        name: 'Ướt hàng',
+        category: 'COURIER',
+        description: 'Bưu kiện bị ướt hoặc có dấu hiệu thấm nước.',
+        allowReschedule: false,
+        allowReturn: true,
+        sortOrder: 140,
+      }),
+      isActive: true,
+    },
+
+    // Nhóm 4: Hệ thống & Phân tuyến
+    {
+      code: 'WRONG_HUB_ROUTE',
+      description: ndrDescription({
+        name: 'Sai tuyến hub',
+        category: 'SYSTEM',
+        description: 'Bưu kiện đang ở sai bưu cục (hub) hoặc bị phân sai tuyến trung chuyển.',
+        allowReschedule: true,
+        allowReturn: false,
+        sortOrder: 150,
+      }),
+      isActive: true,
+    },
+
+    // Nhóm 5: Bất khả kháng / Khác
+    {
+      code: 'WEATHER_FORCE_MAJEURE',
+      description: ndrDescription({
+        name: 'Thời tiết xấu / Mưa ngập',
+        category: 'OTHER',
+        description: 'Không thể giao hàng do mưa lớn, ngập lụt, bão hoặc sự cố bất khả kháng.',
+        allowReschedule: true,
+        allowReturn: false,
+        sortOrder: 160,
       }),
       isActive: true,
     },
@@ -368,6 +542,8 @@ async function seedNdrReasons() {
       },
     });
   }
+
+  console.log(`Đã seed thành công ${reasons.length} lý do NDR chuẩn hóa.`);
 }
 
 async function seedConfigs(provinces: VietnamProvinceSeed[]) {

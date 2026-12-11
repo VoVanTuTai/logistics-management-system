@@ -58,6 +58,13 @@ import { playScanSuccessSound, playScanWarningSound } from '../../utils/scanSoun
 
 type VehicleInboundStep = 'VEHICLE' | 'PROOF' | 'SEAL';
 
+interface VehicleProofPhoto {
+  id: string;
+  uri: string;
+}
+
+const MAX_VEHICLE_PROOF_PHOTOS = 6;
+
 function normalizeCode(value: string): string {
   return value.trim().toUpperCase();
 }
@@ -199,7 +206,8 @@ export function VehicleInboundScreen(): React.JSX.Element {
   const [departureRecord, setDepartureRecord] =
     React.useState<VehicleDepartureRecord | null>(null);
   const [manifestSealCodes, setManifestSealCodes] = React.useState<string[]>([]);
-  const [proofPhotoUri, setProofPhotoUri] = React.useState<string | null>(null);
+  const [proofPhotos, setProofPhotos] = React.useState<VehicleProofPhoto[]>([]);
+  const [activeCameraAction, setActiveCameraAction] = React.useState<'PROOF' | 'SEAL'>('PROOF');
   const [sealCodes, setSealCodes] = React.useState<VehicleDepartureSeal[]>([]);
   const [selectedSealCodes, setSelectedSealCodes] = React.useState<Set<string>>(
     () => new Set(),
@@ -226,14 +234,17 @@ export function VehicleInboundScreen(): React.JSX.Element {
   const selectedCount = selectedSealCodes.size;
   const currentStep: VehicleInboundStep = !vehicleInfo
     ? 'VEHICLE'
-    : proofPhotoUri
+    : proofPhotos.length > 0 && activeCameraAction === 'SEAL'
       ? 'SEAL'
       : 'PROOF';
   const expectedSealCodes =
     departureRecord?.sealCodes.map((item) => item.code) ?? manifestSealCodes;
   const scannedSealCodes = sealCodes.map((item) => item.code);
   const sealMatched = compareSealCodes(scannedSealCodes, expectedSealCodes);
-  const canConfirm = Boolean(accessToken && vehicleInfo && proofPhotoUri && sealCodes.length > 0);
+  const canAddMoreProofPhotos = proofPhotos.length < MAX_VEHICLE_PROOF_PHOTOS;
+  const canConfirm = Boolean(
+    accessToken && vehicleInfo && proofPhotos.length > 0 && sealCodes.length > 0,
+  );
 
   React.useEffect(() => {
     return () => {
@@ -260,7 +271,8 @@ export function VehicleInboundScreen(): React.JSX.Element {
     setVehicleLoadRecord(null);
     setDepartureRecord(null);
     setManifestSealCodes([]);
-    setProofPhotoUri(null);
+    setProofPhotos([]);
+    setActiveCameraAction('PROOF');
     setSealCodes([]);
     setSelectedSealCodes(new Set());
     setIsCameraCollapsed(false);
@@ -385,6 +397,7 @@ export function VehicleInboundScreen(): React.JSX.Element {
     setVehicleLoadRecord(nextLoadRecord);
     setDepartureRecord(nextDepartureRecord);
     setManifestSealCodes(nextManifestSealCodes);
+    setActiveCameraAction('PROOF');
     setManualVehicleInput('');
     playScanSuccessSound();
 
@@ -430,12 +443,49 @@ export function VehicleInboundScreen(): React.JSX.Element {
 
   const captureProof = React.useCallback(async () => {
     if (!vehicleInfo) {
-      setScreenMessage('Vui lòng quét tem xe trước khi chụp minh chứng.');
+      setScreenMessage('Vui lòng quét tem xe trước khi chụp ảnh hiện trường.');
       return;
     }
 
+    if (proofPhotos.length >= MAX_VEHICLE_PROOF_PHOTOS) {
+      setScreenMessage(`Đã chụp tối đa ${MAX_VEHICLE_PROOF_PHOTOS} ảnh hiện trường.`);
+      return;
+    }
+
+    if (isCameraCollapsed) {
+      setIsCameraCollapsed(false);
+      setActiveCameraAction('PROOF');
+      setScreenMessage('Đã bật camera. Bấm chụp để thêm ảnh hiện trường.');
+      return;
+    }
+
+    setActiveCameraAction('PROOF');
     setIsCapturing(true);
     setScreenMessage(null);
+
+    const appendCapturedPhoto = (uri: string) => {
+      const nextPhoto: VehicleProofPhoto = {
+        id: `inbound-proof-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        uri,
+      };
+      setProofPhotos((current) => {
+        if (current.length >= MAX_VEHICLE_PROOF_PHOTOS) {
+          return current;
+        }
+        return [...current, nextPhoto];
+      });
+      const nextCount = Math.min(proofPhotos.length + 1, MAX_VEHICLE_PROOF_PHOTOS);
+      if (nextCount >= MAX_VEHICLE_PROOF_PHOTOS) {
+        setActiveCameraAction('SEAL');
+        setScreenMessage(
+          `Đã chụp đủ ${MAX_VEHICLE_PROOF_PHOTOS}/${MAX_VEHICLE_PROOF_PHOTOS} ảnh hiện trường. Tiếp tục quét seal xe.`,
+        );
+      } else {
+        setScreenMessage(
+          `Đã chụp ảnh hiện trường (${nextCount}/${MAX_VEHICLE_PROOF_PHOTOS}). Bạn có thể chụp thêm hoặc chuyển sang quét seal xe.`,
+        );
+      }
+    };
 
     try {
       if (cameraRef.current && cameraIsReady) {
@@ -449,8 +499,7 @@ export function VehicleInboundScreen(): React.JSX.Element {
           : picture?.uri;
 
         if (capturedUri) {
-          setProofPhotoUri(capturedUri);
-          setScreenMessage('Đã chụp minh chứng seal xe còn nguyên. Tiếp tục quét seal xe.');
+          appendCapturedPhoto(capturedUri);
           return;
         }
       }
@@ -458,18 +507,26 @@ export function VehicleInboundScreen(): React.JSX.Element {
       // Fallback data URI if camera hardware is unavailable (e.g. simulator or camera error)
       const fallbackUri =
         'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
-      setProofPhotoUri(fallbackUri);
-      setScreenMessage('Đã ghi nhận minh chứng xe đến. Tiếp tục quét seal xe.');
+      appendCapturedPhoto(fallbackUri);
     } catch (error) {
       console.warn('[captureProof] Camera capture error, using fallback:', error);
       const fallbackUri =
         'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
-      setProofPhotoUri(fallbackUri);
-      setScreenMessage('Đã ghi nhận minh chứng xe đến. Tiếp tục quét seal xe.');
+      appendCapturedPhoto(fallbackUri);
     } finally {
       setIsCapturing(false);
     }
-  }, [vehicleInfo, cameraIsReady]);
+  }, [vehicleInfo, cameraIsReady, isCameraCollapsed, proofPhotos.length]);
+
+  const removeProofPhoto = React.useCallback((photoId: string) => {
+    setProofPhotos((current) => {
+      const next = current.filter((item) => item.id !== photoId);
+      if (next.length === 0) {
+        setActiveCameraAction('PROOF');
+      }
+      return next;
+    });
+  }, []);
 
   const toggleSelectedSeal = (sealCode: string) => {
     setSelectedSealCodes((current) => {
@@ -506,8 +563,8 @@ export function VehicleInboundScreen(): React.JSX.Element {
       return;
     }
 
-    if (!proofPhotoUri) {
-      setScreenMessage('Vui lòng chụp minh chứng seal xe còn nguyên.');
+    if (proofPhotos.length === 0) {
+      setScreenMessage('Vui lòng chụp ít nhất 1 ảnh hiện trường seal xe còn nguyên.');
       return;
     }
 
@@ -547,25 +604,32 @@ export function VehicleInboundScreen(): React.JSX.Element {
         return;
       }
 
-      let proofImageUrl: string = proofPhotoUri;
-      if (isLocalMediaUri(proofPhotoUri)) {
-        try {
-          proofImageUrl = await uploadCourierImage({
-            accessToken,
-            uri: proofPhotoUri,
-            filename: `${vehicleInfo.vehicleCode}-vehicle-inbound-proof.jpg`,
-          });
-        } catch (uploadErr) {
-          console.warn('[uploadCourierImage] Failed, falling back:', uploadErr);
-          proofImageUrl = '[Đã chụp ảnh minh chứng seal xe]';
-        }
-      }
-      const noteWithProof = `${note} | Minh chứng: ${proofImageUrl}`;
+      const uploadedUrls = await Promise.all(
+        proofPhotos.map(async (photo, index) => {
+          if (!isLocalMediaUri(photo.uri)) {
+            return photo.uri;
+          }
+          try {
+            return await uploadCourierImage({
+              accessToken,
+              uri: photo.uri,
+              filename: `${vehicleInfo.vehicleCode}-vehicle-inbound-proof-${index + 1}.jpg`,
+            });
+          } catch (uploadErr) {
+            console.warn('[uploadCourierImage] Failed, falling back:', uploadErr);
+            return `[Ảnh hiện trường xe đến #${index + 1}]`;
+          }
+        }),
+      );
+
+      const primaryProofUrl = uploadedUrls[0] ?? '[Đã chụp ảnh hiện trường xe đến]';
+      const noteWithProof = `${note} | Minh chứng (${uploadedUrls.length} ảnh): ${uploadedUrls.join(', ')}`;
 
       await saveVehicleArrivalRecord({
         id: createIdempotencyKey('vehicle-inbound'),
         vehicle: vehicleInfo,
-        proofPhotoUri: proofImageUrl,
+        proofPhotoUri: primaryProofUrl,
+        proofPhotoUris: uploadedUrls,
         scannedSealCodes: sealCodes,
         expectedSealCodes,
         sealMatched,
@@ -589,14 +653,15 @@ export function VehicleInboundScreen(): React.JSX.Element {
 
       setVehicleLoadRecord(nextLoadRecord ?? vehicleLoadRecord);
       setScreenMessage(
-        `Đã xác nhận xe đến ${vehicleInfo.vehicleCode}. Tem xe chuyển sang Đã đến hub.` +
+        `Đã xác nhận xe đến ${vehicleInfo.vehicleCode} với ${uploadedUrls.length} ảnh hiện trường. Tem xe chuyển sang Đã đến hub.` +
           (sealMatched ? ' Seal khớp.' : ' Seal cần kiểm tra.'),
       );
       setVehicleInfo(null);
       setVehicleLoadRecord(null);
       setDepartureRecord(null);
       setManifestSealCodes([]);
-      setProofPhotoUri(null);
+      setProofPhotos([]);
+      setActiveCameraAction('PROOF');
       setSealCodes([]);
       setSelectedSealCodes(new Set());
       setIsCameraCollapsed(false);
@@ -613,8 +678,8 @@ export function VehicleInboundScreen(): React.JSX.Element {
     currentStep === 'VEHICLE'
       ? 'Quét mã tem xe khi xe đến hub.'
       : currentStep === 'PROOF'
-        ? 'Chụp minh chứng seal xe còn nguyên trước khi quét seal.'
-        : 'Quét seal xe, mỗi mã hợp lệ sẽ tự động thêm vào danh sách.';
+        ? `Chụp nhiều ảnh hiện trường xe đến (${proofPhotos.length}/${MAX_VEHICLE_PROOF_PHOTOS} ảnh). Sau khi có ít nhất 1 ảnh, bấm Quét seal.`
+        : 'Đang ở chế độ quét seal xe. Có thể chuyển lại chụp thêm ảnh hiện trường nếu cần.';
 
   return (
     <View style={styles.container}>
@@ -688,28 +753,55 @@ export function VehicleInboundScreen(): React.JSX.Element {
                 />
               ) : null}
 
-              {proofPhotoUri && currentStep === 'SEAL' ? (
-                <Image source={{ uri: proofPhotoUri }} style={styles.proofThumb} />
+              {proofPhotos.length > 0 && currentStep === 'SEAL' ? (
+                <Pressable
+                  onPress={() => setActiveCameraAction('PROOF')}
+                  style={styles.proofThumbWrapper}
+                >
+                  <Image
+                    source={{ uri: proofPhotos[proofPhotos.length - 1].uri }}
+                    style={styles.proofThumbImage}
+                  />
+                  <View style={styles.proofThumbCountBadge}>
+                    <Text style={styles.proofThumbCountText}>
+                      {proofPhotos.length}/{MAX_VEHICLE_PROOF_PHOTOS}
+                    </Text>
+                  </View>
+                </Pressable>
               ) : null}
 
               {currentStep === 'PROOF' && cameraIsReady ? (
-                <View style={styles.captureBar}>
+                <View style={styles.captureBarRow}>
                   <Pressable
-                    disabled={isCapturing}
+                    disabled={isCapturing || !canAddMoreProofPhotos}
                     onPress={() => {
                       void captureProof();
                     }}
-                    style={[styles.captureButton, isCapturing && styles.buttonDisabled]}
+                    style={[
+                      styles.captureButton,
+                      (isCapturing || !canAddMoreProofPhotos) && styles.buttonDisabled,
+                    ]}
                   >
                     {isCapturing ? (
                       <ActivityIndicator size="small" color="#FFFFFF" />
                     ) : (
                       <>
                         <Ionicons name="camera-outline" size={18} color="#FFFFFF" />
-                        <Text style={styles.captureButtonText}>Chụp minh chứng</Text>
+                        <Text style={styles.captureButtonText}>
+                          Chụp ảnh ({proofPhotos.length}/{MAX_VEHICLE_PROOF_PHOTOS})
+                        </Text>
                       </>
                     )}
                   </Pressable>
+                  {proofPhotos.length > 0 ? (
+                    <Pressable
+                      onPress={() => setActiveCameraAction('SEAL')}
+                      style={styles.switchToSealButton}
+                    >
+                      <Ionicons name="barcode-outline" size={16} color="#FFFFFF" />
+                      <Text style={styles.captureButtonText}>Quét seal</Text>
+                    </Pressable>
+                  ) : null}
                 </View>
               ) : null}
 
@@ -813,20 +905,103 @@ export function VehicleInboundScreen(): React.JSX.Element {
             )}
           </View>
 
-          <View style={[styles.proofCard, proofPhotoUri && styles.proofCardReady]}>
+          <View style={[styles.proofCard, proofPhotos.length > 0 && styles.proofCardReady]}>
             <View style={styles.proofHeader}>
-              <Text style={styles.vehicleTitle}>Minh chứng</Text>
-              {proofPhotoUri ? (
-                <Pressable onPress={() => setProofPhotoUri(null)}>
-                  <Text style={styles.resetText}>Chụp lại</Text>
+              <Text style={styles.vehicleTitle}>
+                Ảnh hiện trường ({proofPhotos.length}/{MAX_VEHICLE_PROOF_PHOTOS})
+              </Text>
+              {vehicleInfo && proofPhotos.length > 0 ? (
+                <Pressable
+                  onPress={() =>
+                    setActiveCameraAction((prev) => (prev === 'SEAL' ? 'PROOF' : 'SEAL'))
+                  }
+                >
+                  <Text style={styles.resetText}>
+                    {currentStep === 'SEAL' ? 'Chụp thêm ảnh' : 'Chuyển quét seal'}
+                  </Text>
                 </Pressable>
               ) : null}
             </View>
-            {proofPhotoUri ? (
-              <Text style={styles.proofReadyText}>Đã chụp minh chứng seal xe còn nguyên.</Text>
+
+            {vehicleInfo ? (
+              <View style={styles.proofActionRow}>
+                <Pressable
+                  disabled={isCapturing || !canAddMoreProofPhotos}
+                  onPress={() => {
+                    void captureProof();
+                  }}
+                  style={[
+                    styles.directCaptureButton,
+                    styles.proofActionFlex,
+                    (isCapturing || !canAddMoreProofPhotos) && styles.buttonDisabled,
+                  ]}
+                >
+                  {isCapturing ? (
+                    <ActivityIndicator size="small" color="#FFFFFF" />
+                  ) : (
+                    <>
+                      <Ionicons name="camera" size={16} color="#FFFFFF" />
+                      <Text style={styles.directCaptureButtonText}>
+                        {canAddMoreProofPhotos
+                          ? `Chụp ảnh (${proofPhotos.length}/${MAX_VEHICLE_PROOF_PHOTOS})`
+                          : `Đã đủ ${MAX_VEHICLE_PROOF_PHOTOS} ảnh`}
+                      </Text>
+                    </>
+                  )}
+                </Pressable>
+                {proofPhotos.length > 0 ? (
+                  <Pressable
+                    onPress={() => {
+                      setIsCameraCollapsed(false);
+                      setActiveCameraAction('SEAL');
+                    }}
+                    style={[
+                      styles.sealModeButton,
+                      currentStep === 'SEAL' && styles.sealModeButtonActive,
+                    ]}
+                  >
+                    <Ionicons
+                      name="scan-outline"
+                      size={16}
+                      color={currentStep === 'SEAL' ? '#FFFFFF' : '#1D4ED8'}
+                    />
+                    <Text
+                      style={[
+                        styles.sealModeButtonText,
+                        currentStep === 'SEAL' && styles.sealModeButtonTextActive,
+                      ]}
+                    >
+                      Quét seal
+                    </Text>
+                  </Pressable>
+                ) : null}
+              </View>
             ) : (
-              <Text style={styles.emptyGuide}>Sau khi quét tem xe, bấm chụp minh chứng trên khung camera.</Text>
+              <Text style={styles.emptyGuide}>
+                Sau khi quét tem xe, có thể chụp tối đa {MAX_VEHICLE_PROOF_PHOTOS} ảnh hiện trường xe đến.
+              </Text>
             )}
+
+            {proofPhotos.length > 0 ? (
+              <View style={styles.proofPhotoGrid}>
+                {proofPhotos.map((photo, index) => (
+                  <View key={photo.id} style={styles.proofPhotoTile}>
+                    <Image source={{ uri: photo.uri }} style={styles.proofPhotoTileImage} />
+                    <View style={styles.proofPhotoIndexBadge}>
+                      <Text style={styles.proofPhotoIndexText}>Ảnh {index + 1}</Text>
+                    </View>
+                    <Pressable
+                      accessibilityLabel={`Xoá ảnh hiện trường ${index + 1}`}
+                      hitSlop={6}
+                      onPress={() => removeProofPhoto(photo.id)}
+                      style={styles.proofPhotoRemoveBtn}
+                    >
+                      <Ionicons name="close" size={14} color="#FFFFFF" />
+                    </Pressable>
+                  </View>
+                ))}
+              </View>
+            ) : null}
           </View>
 
           {screenMessage ? <Text style={styles.messageText}>{screenMessage}</Text> : null}
@@ -1047,6 +1222,150 @@ const styles = StyleSheet.create({
     right: 12,
     bottom: 12,
     alignItems: 'center',
+  },
+  captureBarRow: {
+    position: 'absolute',
+    left: 10,
+    right: 10,
+    bottom: 10,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+  },
+  switchToSealButton: {
+    minHeight: 40,
+    borderRadius: 999,
+    paddingHorizontal: 14,
+    backgroundColor: '#0F766E',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+  },
+  proofThumbWrapper: {
+    position: 'absolute',
+    right: 10,
+    top: 10,
+    width: 64,
+    height: 76,
+    borderRadius: 8,
+    overflow: 'hidden',
+    borderWidth: 2,
+    borderColor: '#FFFFFF',
+  },
+  proofThumbImage: {
+    width: '100%',
+    height: '100%',
+  },
+  proofThumbCountBadge: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 0,
+    backgroundColor: 'rgba(15, 23, 42, 0.78)',
+    paddingVertical: 2,
+    alignItems: 'center',
+  },
+  proofThumbCountText: {
+    color: '#FFFFFF',
+    fontSize: 10,
+    fontWeight: '800',
+  },
+  proofActionRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginTop: 4,
+  },
+  proofActionFlex: {
+    flex: 1,
+  },
+  directCaptureButton: {
+    minHeight: 38,
+    borderRadius: 8,
+    backgroundColor: theme.colors.primary,
+    paddingHorizontal: 12,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+  },
+  directCaptureButtonText: {
+    color: '#FFFFFF',
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  sealModeButton: {
+    minHeight: 38,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: '#93C5FD',
+    backgroundColor: '#FFFFFF',
+    paddingHorizontal: 12,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+  },
+  sealModeButtonActive: {
+    backgroundColor: '#0F766E',
+    borderColor: '#0F766E',
+  },
+  sealModeButtonText: {
+    color: '#1D4ED8',
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  sealModeButtonTextActive: {
+    color: '#FFFFFF',
+  },
+  proofPhotoGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+    marginTop: 8,
+  },
+  proofPhotoTile: {
+    width: 82,
+    height: 82,
+    borderRadius: 10,
+    overflow: 'hidden',
+    backgroundColor: '#E2E8F0',
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
+    position: 'relative',
+  },
+  proofPhotoTileImage: {
+    width: '100%',
+    height: '100%',
+  },
+  proofPhotoIndexBadge: {
+    position: 'absolute',
+    left: 4,
+    bottom: 4,
+    borderRadius: 4,
+    paddingHorizontal: 5,
+    paddingVertical: 1,
+    backgroundColor: 'rgba(15, 23, 42, 0.72)',
+  },
+  proofPhotoIndexText: {
+    color: '#FFFFFF',
+    fontSize: 10,
+    fontWeight: '700',
+  },
+  proofPhotoRemoveBtn: {
+    position: 'absolute',
+    top: 4,
+    right: 4,
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(220, 38, 38, 0.92)',
+    borderWidth: 1.5,
+    borderColor: '#FFFFFF',
   },
   captureButton: {
     minHeight: 44,

@@ -85,6 +85,61 @@ function writeDismissedIds(storageKey: string, ids: string[]): void {
   }
 }
 
+const SHIPMENT_STATUS_LABELS_VI: Record<string, string> = {
+  CREATED: 'Đã tạo',
+  PICKUP_REQUESTED: 'Chờ lấy hàng',
+  PICKUP_ASSIGNED: 'Chờ lấy hàng',
+  TASK_ASSIGNED: 'Chờ lấy hàng',
+  PICKED_UP: 'Đã nhận hàng',
+  PICKUP_COMPLETED: 'Đã nhận hàng',
+  BAGGED: 'Đóng bao',
+  MANIFEST_SEALED: 'Đang luân chuyển',
+  IN_TRANSIT: 'Đang luân chuyển',
+  MANIFEST_RECEIVED: 'Xe đến',
+  MANIFEST_UNSEALED: 'Gỡ bao',
+  SCAN_INBOUND: 'Hàng đến',
+  INBOUND_AT_HUB: 'Hàng đến',
+  SCAN_OUTBOUND: 'Gửi hàng',
+  OUTBOUND_FROM_HUB: 'Gửi hàng',
+  OUT_FOR_DELIVERY: 'Đang phát hàng',
+  DELIVERING: 'Đang phát hàng',
+  DELIVERED: 'Ký nhận',
+  DELIVERY_FAILED: 'Giao thất bại',
+  NDR_CREATED: 'Ghi nhận NDR',
+  EXCEPTION: 'Sự cố ngoại lệ',
+  RETURNING: 'Đang hoàn hàng',
+  RETURNED: 'Đã hoàn hàng',
+  CANCELLED: 'Đã hủy',
+};
+
+function formatShipmentStatusVi(status?: string | null): string {
+  if (!status) return '';
+  const key = status.trim().toUpperCase();
+  return SHIPMENT_STATUS_LABELS_VI[key] || status;
+}
+
+function hubCodeMatchesScope(targetHubCode?: string | null, scopedHubCodes?: string[]): boolean {
+  if (!scopedHubCodes || scopedHubCodes.length === 0) return true;
+  const target = (targetHubCode || '').trim().toUpperCase();
+  if (!target) return false;
+
+  return scopedHubCodes.some((rawAssigned) => {
+    const assigned = (rawAssigned || '').trim().toUpperCase();
+    if (!assigned) return false;
+    if (assigned === '000HQ001' || /^\d{3}HQ\d+$/.test(assigned)) return true;
+    if (target === assigned) return true;
+    // Provincial hub (003079B001) covers child ward hubs in same province (07904W001)
+    if (/^\d{6}B\d+$/.test(assigned) && /^\d{5}W\d+$/.test(target)) {
+      return assigned.slice(3, 6) === target.slice(0, 3);
+    }
+    // Regional hub (003S001) covers child provincial hubs in same region (003079B001)
+    if (/^\d{3}[A-Z]\d{3}$/.test(assigned) && /^\d{6}B\d+$/.test(target)) {
+      return assigned.slice(0, 3) === target.slice(0, 3);
+    }
+    return false;
+  });
+}
+
 export function useOpsTodayNotifications(params: {
   accessToken: string | null;
   userKey: string;
@@ -134,9 +189,12 @@ export function useOpsTodayNotifications(params: {
 
   const allTodayItems = useMemo<OpsNotificationItem[]>(() => {
     const items: OpsNotificationItem[] = [];
+    const hasHubScope = Boolean(scopedHubCodes && scopedHubCodes.length > 0);
+    const scopedShipmentCodes = new Set<string>();
 
     const shipments = Array.isArray(shipmentsQuery.data) ? shipmentsQuery.data : [];
     for (const s of shipments) {
+      if (s.shipmentCode) scopedShipmentCodes.add(s.shipmentCode.toUpperCase());
       if (!isSameLocalDay(s.createdAt, todayKey)) continue;
       const meta = (s.metadata && typeof s.metadata === 'object' ? s.metadata : {}) as Record<string, any>;
       const itemName = meta?.package?.itemName || meta?.itemName || s.parcelType || 'Bưu phẩm';
@@ -146,7 +204,7 @@ export function useOpsTodayNotifications(params: {
         id: `shipment:${s.shipmentCode}`,
         kind: 'SHIPMENT',
         title: `Đơn mới trong ngày · ${s.shipmentCode}`,
-        description: `${itemName}${receiverName ? ` • Người nhận: ${receiverName}` : ''} (${s.currentStatus})`,
+        description: `${itemName}${receiverName ? ` • Người nhận: ${receiverName}` : ''} (${formatShipmentStatusVi(s.currentStatus)})`,
         timestampMs: ts,
         timeLabel: formatTimeHm(s.createdAt),
         targetPath: routePaths.shipmentDetail(encodeURIComponent(s.shipmentCode)),
@@ -156,6 +214,9 @@ export function useOpsTodayNotifications(params: {
     const tickets = Array.isArray(cskhQuery.data) ? cskhQuery.data : [];
     for (const t of tickets) {
       if (!isSameLocalDay(t.createdAt, todayKey)) continue;
+      if (hasHubScope && t.assignedHubCode && !hubCodeMatchesScope(t.assignedHubCode, scopedHubCodes)) {
+        continue;
+      }
       const ts = new Date(t.createdAt).getTime() || Date.now();
       const ticketIdentifier = t.ticketCode || t.id;
       const summaryText = [
@@ -180,6 +241,13 @@ export function useOpsTodayNotifications(params: {
     for (const n of ndrCases) {
       const refTime = n.updatedAt || n.createdAt;
       if (!isSameLocalDay(refTime, todayKey)) continue;
+      if (
+        hasHubScope &&
+        !hubCodeMatchesScope(n.reportedHubCode, scopedHubCodes) &&
+        !scopedShipmentCodes.has((n.shipmentCode || '').toUpperCase())
+      ) {
+        continue;
+      }
       const ts = new Date(refTime).getTime() || Date.now();
       items.push({
         id: `ndr:${n.id}:${n.status}`,
@@ -194,7 +262,7 @@ export function useOpsTodayNotifications(params: {
 
     items.sort((a, b) => b.timestampMs - a.timestampMs);
     return items;
-  }, [shipmentsQuery.data, cskhQuery.data, ndrQuery.data, todayKey]);
+  }, [shipmentsQuery.data, cskhQuery.data, ndrQuery.data, scopedHubCodes, todayKey]);
 
   const dismissedSet = useMemo(() => new Set(dismissedIds), [dismissedIds]);
   const notifications = useMemo(
