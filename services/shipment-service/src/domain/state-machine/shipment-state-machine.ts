@@ -36,6 +36,9 @@ const EVENT_TO_STATUS: Record<ShipmentConsumedEventType, ShipmentCurrentStatus> 
  * limited outgoing transitions to prevent accidental rollback.
  */
 const VALID_TRANSITIONS: Record<ShipmentCurrentStatus, ReadonlySet<ShipmentCurrentStatus>> = {
+  AWAITING_PAYMENT: new Set([
+    'AWAITING_PAYMENT', 'CREATED', 'CANCELLED',
+  ]),
   CREATED: new Set([
     'CREATED', 'UPDATED', 'TASK_ASSIGNED', 'PICKUP_COMPLETED',
     'SCAN_OUTBOUND', 'SEND_GOODS', 'MANIFEST_SEALED', 'RETURN_STARTED',

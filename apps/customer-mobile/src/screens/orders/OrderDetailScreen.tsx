@@ -15,8 +15,10 @@ import { Ionicons } from '@expo/vector-icons';
 import { AppHeader } from '../../components/AppHeader';
 import { CourierRatingModal } from '../../components/CourierRatingModal';
 import { CustomerComplaintsModal } from '../../components/CustomerComplaintsModal';
+import { ShippingPaymentModal } from '../../components/ShippingPaymentModal';
 import { StatusBadge } from '../../components/StatusBadge';
 import { TrackingTimeline } from '../../components/TrackingTimeline';
+import { resolveOrderPayment } from '../../utils/shippingPayment';
 import type { RootStackParamList } from '../../navigation/types';
 import { trackingApi } from '../../services/api/tracking.api';
 import { shipmentApi } from '../../services/api/shipment.api';
@@ -52,8 +54,30 @@ export function OrderDetailScreen({ route, navigation }: Props): React.JSX.Eleme
   const [receiptStatus, setReceiptStatus] = useState<'UNCONFIRMED' | 'CONFIRMED' | 'REPORTED_NOT_RECEIVED'>('UNCONFIRMED');
   const [showRatingModal, setShowRatingModal] = useState<boolean>(false);
   const [showComplaintsModal, setShowComplaintsModal] = useState<boolean>(false);
+  const [showPaymentModal, setShowPaymentModal] = useState<boolean>(false);
+  const [localShippingPaid, setLocalShippingPaid] = useState<boolean>(false);
   const [hasRated, setHasRated] = useState<boolean>(false);
   const [cancelling, setCancelling] = useState<boolean>(false);
+
+  const resolvedPay = resolveOrderPayment(
+    (order.metadata as Record<string, any>) || {
+      payerType: order.payerType,
+      shippingPaymentMethod: order.shippingPaymentMethod,
+      shippingPaymentStatus: order.shippingPaymentStatus,
+      shippingFee: order.shippingFeeVnd,
+      codAmount: order.codAmountVnd,
+    },
+    order.shippingFeeVnd,
+    order.codAmountVnd,
+  );
+  const effectiveShippingPaymentStatus = localShippingPaid
+    ? 'PAID'
+    : resolvedPay.shippingPaymentStatus;
+  const showPayShippingButton =
+    order.category === 'SENT' &&
+    resolvedPay.payerType === 'SENDER' &&
+    effectiveShippingPaymentStatus === 'UNPAID' &&
+    String(liveStatus).toUpperCase() !== 'CANCELLED';
 
   const canCancel =
     order.category === 'SENT' &&
@@ -255,9 +279,11 @@ export function OrderDetailScreen({ route, navigation }: Props): React.JSX.Eleme
         title="Chi tiết đơn hàng"
         onBackPress={() => navigation.goBack()}
         rightAction={
-          <TouchableOpacity style={styles.shareBtn} onPress={handlePrintWaybill}>
-            <Ionicons name="print-outline" size={20} color={colors.primary} />
-          </TouchableOpacity>
+          String(liveStatus).toUpperCase() !== 'AWAITING_PAYMENT' ? (
+            <TouchableOpacity style={styles.shareBtn} onPress={handlePrintWaybill}>
+              <Ionicons name="print-outline" size={20} color={colors.primary} />
+            </TouchableOpacity>
+          ) : undefined
         }
       />
 
@@ -360,9 +386,15 @@ export function OrderDetailScreen({ route, navigation }: Props): React.JSX.Eleme
                 : 'Đơn hàng đang trong quy trình gom lấy & trung chuyển. Quý khách vui lòng chuẩn bị số tiền COD dự kiến khi nhận kiện:'}
             </Text>
             <View style={styles.receiverNoticeAmountRow}>
-              <Text style={styles.receiverNoticeAmountLabel}>Số tiền cần thanh toán (COD):</Text>
+              <Text style={styles.receiverNoticeAmountLabel}>
+                {resolvedPay.payerType === 'RECEIVER'
+                  ? 'Tổng tiền cần trả (COD + Cước):'
+                  : 'Số tiền cần thanh toán (COD):'}
+              </Text>
               <Text style={styles.receiverNoticeAmountVal}>
-                {order.codAmountVnd > 0 ? formatVnd(order.codAmountVnd) : '0đ (Không thu tiền)'}
+                {resolvedPay.receiverPayableAmount > 0
+                  ? formatVnd(resolvedPay.receiverPayableAmount)
+                  : '0đ (Không thu tiền)'}
               </Text>
             </View>
           </View>
@@ -607,15 +639,59 @@ export function OrderDetailScreen({ route, navigation }: Props): React.JSX.Eleme
             <View style={styles.infoRow}>
               <Text style={styles.infoLabel}>Tiền thu hộ (COD):</Text>
               <Text style={[styles.infoVal, { color: colors.primary }]}>
-                {formatVnd(order.codAmountVnd)}
+                {formatVnd(resolvedPay.codAmount)}
               </Text>
             </View>
             <View style={styles.infoRow}>
               <Text style={styles.infoLabel}>Cước vận chuyển:</Text>
               <Text style={styles.infoVal}>
-                {order.category === 'RECEIVED' ? 'Người gửi đã thanh toán' : formatVnd(order.shippingFeeVnd)}
+                {order.category === 'RECEIVED' && resolvedPay.payerType === 'SENDER'
+                  ? 'Người gửi đã thanh toán'
+                  : formatVnd(resolvedPay.shippingFee)}
               </Text>
             </View>
+            <View style={styles.infoRow}>
+              <Text style={styles.infoLabel}>Bên thanh toán cước:</Text>
+              <Text
+                style={[
+                  styles.infoVal,
+                  {
+                    color:
+                      resolvedPay.payerType === 'RECEIVER'
+                        ? '#B45309'
+                        : effectiveShippingPaymentStatus === 'PAID'
+                          ? '#047857'
+                          : '#B45309',
+                  },
+                ]}
+              >
+                {resolvedPay.payerType === 'RECEIVER'
+                  ? 'Người nhận trả khi nhận'
+                  : effectiveShippingPaymentStatus === 'PAID'
+                    ? 'Người gửi đã thanh toán'
+                    : 'Chờ người gửi thanh toán'}
+              </Text>
+            </View>
+            <View style={styles.infoRow}>
+              <Text style={styles.infoLabel}>Người nhận trả lúc giao:</Text>
+              <Text style={[styles.infoVal, { color: '#047857', fontWeight: '800' }]}>
+                {resolvedPay.receiverPayableAmount > 0
+                  ? formatVnd(resolvedPay.receiverPayableAmount)
+                  : '0đ (Không thu tiền)'}
+              </Text>
+            </View>
+            {showPayShippingButton ? (
+              <TouchableOpacity
+                activeOpacity={0.85}
+                style={styles.payShippingBtn}
+                onPress={() => setShowPaymentModal(true)}
+              >
+                <Ionicons name="qr-code-outline" size={18} color="#FFFFFF" />
+                <Text style={styles.payShippingBtnText}>
+                  Thanh toán cước VietQR ({formatVnd(resolvedPay.shippingFee)})
+                </Text>
+              </TouchableOpacity>
+            ) : null}
             {order.category === 'RECEIVED' ? (
               <View style={styles.privacyNoticeBox}>
                 <Text style={styles.privacyNoticeText}>
@@ -688,6 +764,21 @@ export function OrderDetailScreen({ route, navigation }: Props): React.JSX.Eleme
         visible={showComplaintsModal}
         onClose={() => setShowComplaintsModal(false)}
         prefilledShipmentCode={order.code}
+      />
+
+      <ShippingPaymentModal
+        visible={showPaymentModal}
+        orderCode={order.code}
+        shippingFee={resolvedPay.shippingFee}
+        codAmount={resolvedPay.codAmount}
+        onClose={() => setShowPaymentModal(false)}
+        onPaymentConfirmed={() => {
+          setLocalShippingPaid(true);
+          if (String(liveStatus).toUpperCase() === 'AWAITING_PAYMENT') {
+            setLiveStatus('CREATED');
+          }
+          void fetchLiveTracking();
+        }}
       />
     </View>
   );
@@ -1122,6 +1213,23 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '800',
     color: '#DC2626',
+  },
+  payShippingBtn: {
+    marginTop: 8,
+    backgroundColor: colors.primary,
+    borderRadius: 12,
+    paddingVertical: 12,
+    paddingHorizontal: 14,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    ...shadows.sm,
+  },
+  payShippingBtnText: {
+    color: '#FFFFFF',
+    fontSize: 13,
+    fontWeight: '800',
   },
 });
 

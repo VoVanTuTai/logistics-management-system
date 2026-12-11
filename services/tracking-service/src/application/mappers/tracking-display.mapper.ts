@@ -256,27 +256,41 @@ export function toTimelineTextVi(
 
 export function extractTimelineNote(event: TrackingEventEnvelope): string | null {
   if (event.event_type === 'manifest.sealed') {
-    const employeeName = readNestedString(event.data, ['seal', 'employeeName']) ?? 'N/A';
-    const employeeCode = readNestedString(event.data, ['seal', 'employeeCode']) ?? 'N/A';
-    const hubCode = readNestedString(event.data, ['seal', 'processingHubCode']) ?? 'N/A';
+    const employeeName = readNestedString(event.data, ['seal', 'employeeName']);
+    const employeeCode = readNestedString(event.data, ['seal', 'employeeCode']);
+    const hubCode =
+      readNestedString(event.data, ['seal', 'processingHubCode']) ??
+      readNestedString(event.data, ['manifest', 'originHubCode']);
     const note = readNestedString(event.data, ['seal', 'note']);
-    return joinTimelineNoteParts([`${employeeName} - ${employeeCode} - ${hubCode}`, note]);
+    const metaHeader = [employeeName, employeeCode, hubCode].filter(Boolean).join(' - ') || null;
+    return joinTimelineNoteParts([metaHeader, note]);
   }
   
   if (event.event_type === 'manifest.received') {
-    const employeeName = readNestedString(event.data, ['receive', 'receivedByName']) ?? 'N/A';
-    const employeeCode = readNestedString(event.data, ['receive', 'receivedBy']) ?? 'N/A';
-    const hubCode = readNestedString(event.data, ['receive', 'processingHubCode']) ?? 'N/A';
+    const employeeName = readNestedString(event.data, ['receive', 'receivedByName']);
+    const employeeCode = readNestedString(event.data, ['receive', 'receivedBy']);
+    const hubCode =
+      readNestedString(event.data, ['receive', 'processingHubCode']) ??
+      readNestedString(event.data, ['receive', 'locationCode']) ??
+      readNestedString(event.data, ['manifest', 'destinationHubCode']);
     const note = readNestedString(event.data, ['receive', 'note']);
-    return joinTimelineNoteParts([`${employeeName} - ${employeeCode} - ${hubCode}`, note]);
+    const metaHeader = [employeeName, employeeCode, hubCode].filter(Boolean).join(' - ') || null;
+    return joinTimelineNoteParts([metaHeader, note]);
   }
 
   if (event.event_type === 'manifest.unsealed') {
-    const employeeName = readNestedString(event.data, ['unseal', 'unsealedByName']) ?? readNestedString(event.data, ['unseal', 'employeeName']) ?? 'N/A';
-    const employeeCode = readNestedString(event.data, ['unseal', 'unsealedBy']) ?? readNestedString(event.data, ['unseal', 'employeeCode']) ?? 'N/A';
-    const hubCode = readNestedString(event.data, ['unseal', 'processingHubCode']) ?? 'N/A';
+    const employeeName =
+      readNestedString(event.data, ['unseal', 'unsealedByName']) ??
+      readNestedString(event.data, ['unseal', 'employeeName']);
+    const employeeCode =
+      readNestedString(event.data, ['unseal', 'unsealedBy']) ??
+      readNestedString(event.data, ['unseal', 'employeeCode']);
+    const hubCode =
+      readNestedString(event.data, ['unseal', 'processingHubCode']) ??
+      readNestedString(event.data, ['manifest', 'destinationHubCode']);
     const note = readNestedString(event.data, ['unseal', 'note']);
-    return joinTimelineNoteParts([`${employeeName} - ${employeeCode} - ${hubCode}`, note]);
+    const metaHeader = [employeeName, employeeCode, hubCode].filter(Boolean).join(' - ') || null;
+    return joinTimelineNoteParts([metaHeader, note]);
   }
 
   if (event.event_type === 'scan.outbound' || event.event_type === 'scan.inbound' || event.event_type === 'scan.pickup_confirmed') {

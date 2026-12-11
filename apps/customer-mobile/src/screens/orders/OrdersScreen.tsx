@@ -19,6 +19,7 @@ import { FilterBottomSheet, type FilterOptionItem } from '../../components/Filte
 import { OrderCard } from '../../components/OrderCard';
 import type { MainTabParamList, RootStackParamList } from '../../navigation/types';
 import { shipmentApi, type ShipmentResponse } from '../../services/api/shipment.api';
+import { resolveOrderPayment } from '../../utils/shippingPayment';
 import { authStore } from '../../store/authStore';
 import { colors, spacing } from '../../theme';
 import type { OrderCategory, OrderModel, OrderType, ShipmentStatus, TimeFilterOption } from '../../types';
@@ -41,6 +42,7 @@ const TIME_FILTER_OPTIONS: FilterOptionItem<TimeFilterOption>[] = [
 
 const STATUS_FILTER_OPTIONS: FilterOptionItem<string>[] = [
   { label: 'Tất cả trạng thái', value: 'ALL' },
+  { label: 'Chờ thanh toán (chưa tạo)', value: 'AWAITING_PAYMENT' },
   { label: 'Chờ lấy hàng', value: 'CREATED' },
   { label: 'Đã lấy hàng', value: 'PICKUP_COMPLETED' },
   { label: 'Đang vận chuyển', value: 'IN_TRANSIT' },
@@ -95,8 +97,22 @@ function mapShipmentToOrderModel(s: ShipmentResponse, targetCategory: OrderCateg
     itemName: pkg.itemName || pkg.itemType || 'Hàng hóa bưu gửi',
     weightKg: Number(pkg.weightKg) || 0.5,
     declaredValueVnd: Number(pkg.declaredValue) || 0,
-    codAmountVnd: Number(meta.codAmount || pkg.codAmount) || 0,
-    shippingFeeVnd: Number(meta.estimatedFee || meta.shippingFee || meta.pricing?.totalFee) || 18000,
+    ...(() => {
+      const pay = resolveOrderPayment(
+        meta,
+        Number(meta.estimatedFee || meta.shippingFee || meta.pricing?.totalFee) || 18000,
+        Number(meta.codAmount || pkg.codAmount) || 0,
+      );
+      return {
+        codAmountVnd: pay.codAmount,
+        shippingFeeVnd: pay.shippingFee,
+        payerType: pay.payerType,
+        shippingPaymentMethod: pay.shippingPaymentMethod,
+        shippingPaymentStatus: pay.shippingPaymentStatus,
+        receiverPayableVnd: pay.receiverPayableAmount,
+        isPayerReceiver: pay.payerType === 'RECEIVER',
+      };
+    })(),
     status: (s.currentStatus as ShipmentStatus) || 'CREATED',
     createdAt: s.createdAt,
     updatedAt: s.updatedAt,

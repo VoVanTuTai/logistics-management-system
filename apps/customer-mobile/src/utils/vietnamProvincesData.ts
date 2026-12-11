@@ -509,7 +509,7 @@ export const FALLBACK_VIETNAM_PROVINCES: FallbackProvince[] = [
       { code: 26782, name: 'Phường Tân Thới Hiệp (Quận 12)', wardName: 'Phường Tân Thới Hiệp', district: 'Quận 12', codename: 'phuong_tan_thoi_hiep_quan_12', provinceCode: 79 },
       { code: 26785, name: 'Phường Trung Mỹ Tây (Quận 12)', wardName: 'Phường Trung Mỹ Tây', district: 'Quận 12', codename: 'phuong_trung_my_tay_quan_12', provinceCode: 79 },
       { code: 26791, name: 'Phường Đông Hưng Thuận (Quận 12)', wardName: 'Phường Đông Hưng Thuận', district: 'Quận 12', codename: 'phuong_dong_hung_thuan_quan_12', provinceCode: 79 },
-      { code: 26800, name: 'Phường Linh Xuân (Quận 12)', wardName: 'Phường Linh Xuân', district: 'Quận 12', codename: 'phuong_linh_xuan_quan_12', provinceCode: 79 },
+      { code: 26800, name: 'Phường Linh Xuân (TP. Thủ Đức)', wardName: 'Phường Linh Xuân', district: 'TP. Thủ Đức', codename: 'phuong_linh_xuan_tp_thu_duc', provinceCode: 79 },
       { code: 26803, name: 'Phường Tam Bình (TP. Thủ Đức)', wardName: 'Phường Tam Bình', district: 'TP. Thủ Đức', codename: 'phuong_tam_binh_tp_thu_duc', provinceCode: 79 },
       { code: 26809, name: 'Phường Hiệp Bình (TP. Thủ Đức)', wardName: 'Phường Hiệp Bình', district: 'TP. Thủ Đức', codename: 'phuong_hiep_binh_tp_thu_duc', provinceCode: 79 },
       { code: 26824, name: 'Phường Thủ Đức (TP. Thủ Đức)', wardName: 'Phường Thủ Đức', district: 'TP. Thủ Đức', codename: 'phuong_thu_duc_tp_thu_duc', provinceCode: 79 },
@@ -518,23 +518,23 @@ export const FALLBACK_VIETNAM_PROVINCES: FallbackProvince[] = [
       { code: 26848, name: 'Phường Phước Long (TP. Thủ Đức)', wardName: 'Phường Phước Long', district: 'TP. Thủ Đức', codename: 'phuong_phuoc_long_tp_thu_duc', provinceCode: 79 },
       { code: 26857, name: 'Phường Long Phước (TP. Thủ Đức)', wardName: 'Phường Long Phước', district: 'TP. Thủ Đức', codename: 'phuong_long_phuoc_tp_thu_duc', provinceCode: 79 },
       { code: 26860, name: 'Phường Long Trường (TP. Thủ Đức)', wardName: 'Phường Long Trường', district: 'TP. Thủ Đức', codename: 'phuong_long_truong_tp_thu_duc', provinceCode: 79 },
-      { code: 26876, name: 'Phường An Nhơn (TP. Thủ Đức)', wardName: 'Phường An Nhơn', district: 'TP. Thủ Đức', codename: 'phuong_an_nhon_tp_thu_duc', provinceCode: 79 },
-      { code: 26878, name: 'Phường An Hội Đông (Gò Vấp - Bình Thạnh)', wardName: 'Phường An Hội Đông', district: 'Gò Vấp - Bình Thạnh', codename: 'phuong_an_hoi_dong_go_vap_binh_thanh', provinceCode: 79 },
-      { code: 26882, name: 'Phường An Hội Tây (Gò Vấp - Bình Thạnh)', wardName: 'Phường An Hội Tây', district: 'Gò Vấp - Bình Thạnh', codename: 'phuong_an_hoi_tay_go_vap_binh_thanh', provinceCode: 79 },
-      { code: 26884, name: 'Phường Gò Vấp (Gò Vấp - Bình Thạnh)', wardName: 'Phường Gò Vấp', district: 'Gò Vấp - Bình Thạnh', codename: 'phuong_go_vap_go_vap_binh_thanh', provinceCode: 79 },
-      { code: 26890, name: 'Phường Hạnh Thông (Gò Vấp - Bình Thạnh)', wardName: 'Phường Hạnh Thông', district: 'Gò Vấp - Bình Thạnh', codename: 'phuong_hanh_thong_go_vap_binh_thanh', provinceCode: 79 },
-      { code: 26898, name: 'Phường Thông Tây Hội (Gò Vấp - Bình Thạnh)', wardName: 'Phường Thông Tây Hội', district: 'Gò Vấp - Bình Thạnh', codename: 'phuong_thong_tay_hoi_go_vap_binh_thanh', provinceCode: 79 },
-      { code: 26905, name: 'Phường Bình Lợi Trung (Gò Vấp - Bình Thạnh)', wardName: 'Phường Bình Lợi Trung', district: 'Gò Vấp - Bình Thạnh', codename: 'phuong_binh_loi_trung_go_vap_binh_thanh', provinceCode: 79 },
-      { code: 26911, name: 'Phường Bình Quới (TP. Hồ Chí Minh (+ Bình Dương + BR-VT))', wardName: 'Phường Bình Quới', district: 'TP. Hồ Chí Minh (+ Bình Dương + BR-VT)', codename: 'phuong_binh_quoi_tp_ho_chi_minh_binh_duong_br_vt', provinceCode: 79 },
-      { code: 26929, name: 'Phường Bình Thạnh (Tân Bình - Phú Nhuận)', wardName: 'Phường Bình Thạnh', district: 'Tân Bình - Phú Nhuận', codename: 'phuong_binh_thanh_tan_binh_phu_nhuan', provinceCode: 79 },
-      { code: 26944, name: 'Phường Gia Định (Tân Bình - Phú Nhuận)', wardName: 'Phường Gia Định', district: 'Tân Bình - Phú Nhuận', codename: 'phuong_gia_dinh_tan_binh_phu_nhuan', provinceCode: 79 },
-      { code: 26956, name: 'Phường Thạnh Mỹ Tây (Tân Bình - Phú Nhuận)', wardName: 'Phường Thạnh Mỹ Tây', district: 'Tân Bình - Phú Nhuận', codename: 'phuong_thanh_my_tay_tan_binh_phu_nhuan', provinceCode: 79 },
-      { code: 26968, name: 'Phường Tân Sơn Nhất (Tân Bình - Phú Nhuận)', wardName: 'Phường Tân Sơn Nhất', district: 'Tân Bình - Phú Nhuận', codename: 'phuong_tan_son_nhat_tan_binh_phu_nhuan', provinceCode: 79 },
-      { code: 26977, name: 'Phường Tân Sơn Hoà (Tân Bình - Phú Nhuận)', wardName: 'Phường Tân Sơn Hoà', district: 'Tân Bình - Phú Nhuận', codename: 'phuong_tan_son_hoa_tan_binh_phu_nhuan', provinceCode: 79 },
-      { code: 26983, name: 'Phường Bảy Hiền (Tân Phú)', wardName: 'Phường Bảy Hiền', district: 'Tân Phú', codename: 'phuong_bay_hien_tan_phu', provinceCode: 79 },
-      { code: 26995, name: 'Phường Tân Hoà (Tân Phú)', wardName: 'Phường Tân Hoà', district: 'Tân Phú', codename: 'phuong_tan_hoa_tan_phu', provinceCode: 79 },
-      { code: 27004, name: 'Phường Tân Bình (Tân Phú)', wardName: 'Phường Tân Bình', district: 'Tân Phú', codename: 'phuong_tan_binh_tan_phu', provinceCode: 79 },
-      { code: 27007, name: 'Phường Tân Sơn (Tân Phú)', wardName: 'Phường Tân Sơn', district: 'Tân Phú', codename: 'phuong_tan_son_tan_phu', provinceCode: 79 },
+      { code: 26876, name: 'Phường An Nhơn (Quận Gò Vấp)', wardName: 'Phường An Nhơn', district: 'Quận Gò Vấp', codename: 'phuong_an_nhon_quan_go_vap', provinceCode: 79 },
+      { code: 26878, name: 'Phường An Hội Đông (Quận Gò Vấp)', wardName: 'Phường An Hội Đông', district: 'Quận Gò Vấp', codename: 'phuong_an_hoi_dong_quan_go_vap', provinceCode: 79 },
+      { code: 26882, name: 'Phường An Hội Tây (Quận Gò Vấp)', wardName: 'Phường An Hội Tây', district: 'Quận Gò Vấp', codename: 'phuong_an_hoi_tay_quan_go_vap', provinceCode: 79 },
+      { code: 26884, name: 'Phường Gò Vấp (Quận Gò Vấp)', wardName: 'Phường Gò Vấp', district: 'Quận Gò Vấp', codename: 'phuong_go_vap_quan_go_vap', provinceCode: 79 },
+      { code: 26890, name: 'Phường Hạnh Thông (Quận Gò Vấp)', wardName: 'Phường Hạnh Thông', district: 'Quận Gò Vấp', codename: 'phuong_hanh_thong_quan_go_vap', provinceCode: 79 },
+      { code: 26898, name: 'Phường Thông Tây Hội (Quận Gò Vấp)', wardName: 'Phường Thông Tây Hội', district: 'Quận Gò Vấp', codename: 'phuong_thong_tay_hoi_quan_go_vap', provinceCode: 79 },
+      { code: 26905, name: 'Phường Bình Lợi Trung (Quận Bình Thạnh)', wardName: 'Phường Bình Lợi Trung', district: 'Quận Bình Thạnh', codename: 'phuong_binh_loi_trung_quan_binh_thanh', provinceCode: 79 },
+      { code: 26911, name: 'Phường Bình Quới (Quận Bình Thạnh)', wardName: 'Phường Bình Quới', district: 'Quận Bình Thạnh', codename: 'phuong_binh_quoi_quan_binh_thanh', provinceCode: 79 },
+      { code: 26929, name: 'Phường Bình Thạnh (Quận Bình Thạnh)', wardName: 'Phường Bình Thạnh', district: 'Quận Bình Thạnh', codename: 'phuong_binh_thanh_quan_binh_thanh', provinceCode: 79 },
+      { code: 26944, name: 'Phường Gia Định (Quận Bình Thạnh)', wardName: 'Phường Gia Định', district: 'Quận Bình Thạnh', codename: 'phuong_gia_dinh_quan_binh_thanh', provinceCode: 79 },
+      { code: 26956, name: 'Phường Thạnh Mỹ Tây (Quận Bình Thạnh)', wardName: 'Phường Thạnh Mỹ Tây', district: 'Quận Bình Thạnh', codename: 'phuong_thanh_my_tay_quan_binh_thanh', provinceCode: 79 },
+      { code: 26968, name: 'Phường Tân Sơn Nhất (Quận Tân Bình)', wardName: 'Phường Tân Sơn Nhất', district: 'Quận Tân Bình', codename: 'phuong_tan_son_nhat_quan_tan_binh', provinceCode: 79 },
+      { code: 26977, name: 'Phường Tân Sơn Hoà (Quận Tân Bình)', wardName: 'Phường Tân Sơn Hoà', district: 'Quận Tân Bình', codename: 'phuong_tan_son_hoa_quan_tan_binh', provinceCode: 79 },
+      { code: 26983, name: 'Phường Bảy Hiền (Quận Tân Bình)', wardName: 'Phường Bảy Hiền', district: 'Quận Tân Bình', codename: 'phuong_bay_hien_quan_tan_binh', provinceCode: 79 },
+      { code: 26995, name: 'Phường Tân Hoà (Quận Tân Bình)', wardName: 'Phường Tân Hoà', district: 'Quận Tân Bình', codename: 'phuong_tan_hoa_quan_tan_binh', provinceCode: 79 },
+      { code: 27004, name: 'Phường Tân Bình (Quận Tân Bình)', wardName: 'Phường Tân Bình', district: 'Quận Tân Bình', codename: 'phuong_tan_binh_quan_tan_binh', provinceCode: 79 },
+      { code: 27007, name: 'Phường Tân Sơn (Quận Tân Bình)', wardName: 'Phường Tân Sơn', district: 'Quận Tân Bình', codename: 'phuong_tan_son_quan_tan_binh', provinceCode: 79 },
       { code: 27013, name: 'Phường Tây Thạnh (Tân Phú)', wardName: 'Phường Tây Thạnh', district: 'Tân Phú', codename: 'phuong_tay_thanh_tan_phu', provinceCode: 79 },
       { code: 27019, name: 'Phường Tân Sơn Nhì (Tân Phú)', wardName: 'Phường Tân Sơn Nhì', district: 'Tân Phú', codename: 'phuong_tan_son_nhi_tan_phu', provinceCode: 79 },
       { code: 27022, name: 'Phường Phú Thọ Hoà (Tân Phú)', wardName: 'Phường Phú Thọ Hoà', district: 'Tân Phú', codename: 'phuong_phu_tho_hoa_tan_phu', provinceCode: 79 },
@@ -546,9 +546,9 @@ export const FALLBACK_VIETNAM_PROVINCES: FallbackProvince[] = [
       { code: 27094, name: 'Phường An Khánh (TP. Thủ Đức)', wardName: 'Phường An Khánh', district: 'TP. Thủ Đức', codename: 'phuong_an_khanh_tp_thu_duc', provinceCode: 79 },
       { code: 27097, name: 'Phường Bình Trưng (TP. Thủ Đức)', wardName: 'Phường Bình Trưng', district: 'TP. Thủ Đức', codename: 'phuong_binh_trung_tp_thu_duc', provinceCode: 79 },
       { code: 27112, name: 'Phường Cát Lái (TP. Thủ Đức)', wardName: 'Phường Cát Lái', district: 'TP. Thủ Đức', codename: 'phuong_cat_lai_tp_thu_duc', provinceCode: 79 },
-      { code: 27139, name: 'Phường Xuân Hoà (TP. Thủ Đức)', wardName: 'Phường Xuân Hoà', district: 'TP. Thủ Đức', codename: 'phuong_xuan_hoa_tp_thu_duc', provinceCode: 79 },
-      { code: 27142, name: 'Phường Nhiêu Lộc (TP. Thủ Đức)', wardName: 'Phường Nhiêu Lộc', district: 'TP. Thủ Đức', codename: 'phuong_nhieu_loc_tp_thu_duc', provinceCode: 79 },
-      { code: 27154, name: 'Phường Bàn Cờ (Quận 3-5-10-11)', wardName: 'Phường Bàn Cờ', district: 'Quận 3-5-10-11', codename: 'phuong_ban_co_quan_3_5_10_11', provinceCode: 79 },
+      { code: 27139, name: 'Phường Xuân Hoà (Quận 3)', wardName: 'Phường Xuân Hoà', district: 'Quận 3', codename: 'phuong_xuan_hoa_quan_3', provinceCode: 79 },
+      { code: 27142, name: 'Phường Nhiêu Lộc (Quận 3)', wardName: 'Phường Nhiêu Lộc', district: 'Quận 3', codename: 'phuong_nhieu_loc_quan_3', provinceCode: 79 },
+      { code: 27154, name: 'Phường Bàn Cờ (Quận 3)', wardName: 'Phường Bàn Cờ', district: 'Quận 3', codename: 'phuong_ban_co_quan_3', provinceCode: 79 },
       { code: 27163, name: 'Phường Hoà Hưng (Quận 3-5-10-11)', wardName: 'Phường Hoà Hưng', district: 'Quận 3-5-10-11', codename: 'phuong_hoa_hung_quan_3_5_10_11', provinceCode: 79 },
       { code: 27169, name: 'Phường Diên Hồng (Quận 3-5-10-11)', wardName: 'Phường Diên Hồng', district: 'Quận 3-5-10-11', codename: 'phuong_dien_hong_quan_3_5_10_11', provinceCode: 79 },
       { code: 27190, name: 'Phường Vườn Lài (Quận 3-5-10-11)', wardName: 'Phường Vườn Lài', district: 'Quận 3-5-10-11', codename: 'phuong_vuon_lai_quan_3_5_10_11', provinceCode: 79 },
@@ -559,9 +559,9 @@ export const FALLBACK_VIETNAM_PROVINCES: FallbackProvince[] = [
       { code: 27259, name: 'Phường Xóm Chiếu (Quận 4-6-8)', wardName: 'Phường Xóm Chiếu', district: 'Quận 4-6-8', codename: 'phuong_xom_chieu_quan_4_6_8', provinceCode: 79 },
       { code: 27265, name: 'Phường Khánh Hội (Quận 4-6-8)', wardName: 'Phường Khánh Hội', district: 'Quận 4-6-8', codename: 'phuong_khanh_hoi_quan_4_6_8', provinceCode: 79 },
       { code: 27286, name: 'Phường Vĩnh Hội (Quận 4-6-8)', wardName: 'Phường Vĩnh Hội', district: 'Quận 4-6-8', codename: 'phuong_vinh_hoi_quan_4_6_8', provinceCode: 79 },
-      { code: 27301, name: 'Phường Chợ Quán (Quận 4-6-8)', wardName: 'Phường Chợ Quán', district: 'Quận 4-6-8', codename: 'phuong_cho_quan_quan_4_6_8', provinceCode: 79 },
-      { code: 27316, name: 'Phường An Đông (Quận 4-6-8)', wardName: 'Phường An Đông', district: 'Quận 4-6-8', codename: 'phuong_an_dong_quan_4_6_8', provinceCode: 79 },
-      { code: 27343, name: 'Phường Chợ Lớn (Quận 4-6-8)', wardName: 'Phường Chợ Lớn', district: 'Quận 4-6-8', codename: 'phuong_cho_lon_quan_4_6_8', provinceCode: 79 },
+      { code: 27301, name: 'Phường Chợ Quán (Quận 5)', wardName: 'Phường Chợ Quán', district: 'Quận 5', codename: 'phuong_cho_quan_quan_5', provinceCode: 79 },
+      { code: 27316, name: 'Phường An Đông (Quận 5)', wardName: 'Phường An Đông', district: 'Quận 5', codename: 'phuong_an_dong_quan_5', provinceCode: 79 },
+      { code: 27343, name: 'Phường Chợ Lớn (Quận 5)', wardName: 'Phường Chợ Lớn', district: 'Quận 5', codename: 'phuong_cho_lon_quan_5', provinceCode: 79 },
       { code: 27349, name: 'Phường Phú Lâm (Quận 4-6-8)', wardName: 'Phường Phú Lâm', district: 'Quận 4-6-8', codename: 'phuong_phu_lam_quan_4_6_8', provinceCode: 79 },
       { code: 27364, name: 'Phường Bình Phú (Quận 4-6-8)', wardName: 'Phường Bình Phú', district: 'Quận 4-6-8', codename: 'phuong_binh_phu_quan_4_6_8', provinceCode: 79 },
       { code: 27367, name: 'Phường Bình Tây (Quận 4-6-8)', wardName: 'Phường Bình Tây', district: 'Quận 4-6-8', codename: 'phuong_binh_tay_quan_4_6_8', provinceCode: 79 },
@@ -873,13 +873,13 @@ export function resolveHubForAddress(
     if (normWard.includes('an nhon') || normDist.includes('go vap')) {
       return { hubCode: '07904W001', hubName: 'Bưu cục Phường An Nhơn - Gò Vấp' };
     }
-    if (normWard.includes('phuong 13') && normDist.includes('quan 3')) {
+    if (/\b(?:quan|q\.?)\s*3\b/.test(normDist)) {
       return { hubCode: '07903W001', hubName: 'Bưu cục Phường 13 - Quận 3' };
     }
-    if (normWard.includes('phuong 2') && normDist.includes('quan 5')) {
+    if (/\b(?:quan|q\.?)\s*5\b/.test(normDist)) {
       return { hubCode: '07905W001', hubName: 'Bưu cục Phường 2 - Quận 5' };
     }
-    if (normWard.includes('phuong 13') && normDist.includes('tan binh')) {
+    if (normDist.includes('tan binh')) {
       return { hubCode: '07913W001', hubName: 'Bưu cục Phường 13 - Tân Bình' };
     }
     return { hubCode: '003079B001', hubName: 'Bưu cục Hồ Chí Minh' };

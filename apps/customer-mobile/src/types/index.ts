@@ -1,4 +1,5 @@
 export type ShipmentStatus =
+  | 'AWAITING_PAYMENT'
   | 'CREATED'
   | 'PICKUP_COMPLETED'
   | 'IN_TRANSIT'
@@ -96,6 +97,10 @@ export interface OrderModel {
   timeline: TrackingEvent[];
   notes?: string;
   isPayerReceiver?: boolean;
+  payerType?: 'SENDER' | 'RECEIVER';
+  shippingPaymentMethod?: 'VIETQR' | 'CASH' | 'RECEIVER_COD';
+  shippingPaymentStatus?: 'PAID' | 'UNPAID' | 'PAY_AT_DELIVERY';
+  receiverPayableVnd?: number;
   courierId?: string;
   metadata?: Record<string, unknown> | null;
 }

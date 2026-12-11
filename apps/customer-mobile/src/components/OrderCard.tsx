@@ -5,6 +5,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { colors, shadows, spacing } from '../theme';
 import type { OrderModel } from '../types';
 import { copyToClipboard } from '../utils/clipboard';
+import { resolveOrderPayment } from '../utils/shippingPayment';
 import { StatusBadge } from './StatusBadge';
 
 import { printOrShareShippingLabel } from '../services/shippingLabelPrinter';
@@ -95,27 +96,69 @@ export function OrderCard({ order, onPressDetail, onPressCancel }: OrderCardProp
         </View>
 
         {/* FEES GRID */}
-        <View style={styles.amountGrid}>
-          <View style={styles.amountItem}>
-            <Text style={styles.amountLabel}>
-              {order.category === 'RECEIVED' ? 'Cước vận chuyển' : 'Phí vận chuyển'}
-            </Text>
-            <Text style={styles.amountValue}>
-              {order.category === 'RECEIVED' ? 'Người gửi trả' : formatVnd(order.shippingFeeVnd)}
-            </Text>
-          </View>
+        {(() => {
+          const pay = resolveOrderPayment(
+            (order.metadata as Record<string, any>) || {
+              payerType: order.payerType,
+              shippingPaymentMethod: order.shippingPaymentMethod,
+              shippingPaymentStatus: order.shippingPaymentStatus,
+              shippingFee: order.shippingFeeVnd,
+              codAmount: order.codAmountVnd,
+            },
+            order.shippingFeeVnd,
+            order.codAmountVnd,
+          );
+          return (
+            <View style={styles.amountGrid}>
+              <View style={styles.amountItem}>
+                <Text style={styles.amountLabel}>
+                  {order.category === 'RECEIVED' ? 'Cước vận chuyển' : 'Phí vận chuyển'}
+                </Text>
+                <Text style={styles.amountValue}>
+                  {order.category === 'RECEIVED' && pay.payerType === 'SENDER'
+                    ? 'Người gửi trả'
+                    : formatVnd(pay.shippingFee)}
+                </Text>
+                <Text
+                  style={{
+                    fontSize: 10,
+                    fontWeight: '700',
+                    marginTop: 2,
+                    color:
+                      pay.payerType === 'RECEIVER'
+                        ? '#B45309'
+                        : pay.shippingPaymentStatus === 'PAID'
+                          ? '#047857'
+                          : '#B45309',
+                  }}
+                >
+                  {pay.payerType === 'RECEIVER'
+                    ? 'Người nhận trả'
+                    : pay.shippingPaymentStatus === 'PAID'
+                      ? 'Người gửi đã trả'
+                      : 'Chờ thanh toán VietQR'}
+                </Text>
+              </View>
 
-          <View style={styles.amountItem}>
-            <Text style={styles.amountLabel}>
-              {order.category === 'RECEIVED' ? 'Cần trả khi nhận (COD)' : 'Thu hộ COD'}
-            </Text>
-            <Text style={styles.codValue}>
-              {order.category === 'RECEIVED' && order.codAmountVnd <= 0
-                ? '0đ (Không thu tiền)'
-                : formatVnd(order.codAmountVnd)}
-            </Text>
-          </View>
-        </View>
+              <View style={styles.amountItem}>
+                <Text style={styles.amountLabel}>
+                  {order.category === 'RECEIVED'
+                    ? pay.payerType === 'RECEIVER'
+                      ? 'Cần trả (COD + Cước)'
+                      : 'Cần trả khi nhận (COD)'
+                    : 'Thu hộ COD'}
+                </Text>
+                <Text style={styles.codValue}>
+                  {order.category === 'RECEIVED'
+                    ? pay.receiverPayableAmount > 0
+                      ? formatVnd(pay.receiverPayableAmount)
+                      : '0đ (Không thu tiền)'
+                    : formatVnd(pay.codAmount)}
+                </Text>
+              </View>
+            </View>
+          );
+        })()}
       </View>
 
       {/* CARD FOOTER */}
@@ -136,14 +179,16 @@ export function OrderCard({ order, onPressDetail, onPressCancel }: OrderCardProp
             </TouchableOpacity>
           ) : null}
 
-          <TouchableOpacity
-            activeOpacity={0.7}
-            onPress={handlePrint}
-            style={styles.printChipBtn}
-          >
-            <Ionicons name="print-outline" size={15} color={colors.primary} />
-            <Text style={styles.printChipText}>In vận đơn</Text>
-          </TouchableOpacity>
+          {String(order.status).toUpperCase() !== 'AWAITING_PAYMENT' ? (
+            <TouchableOpacity
+              activeOpacity={0.7}
+              onPress={handlePrint}
+              style={styles.printChipBtn}
+            >
+              <Ionicons name="print-outline" size={15} color={colors.primary} />
+              <Text style={styles.printChipText}>In vận đơn</Text>
+            </TouchableOpacity>
+          ) : null}
 
           <TouchableOpacity
             activeOpacity={0.7}
