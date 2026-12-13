@@ -162,7 +162,20 @@ export async function request<T>(
   }
 
   if (!response.ok) {
-    throw new Error(parseApiError(payload, response.status));
+    const errorMessage = parseApiError(payload, response.status);
+    if (
+      response.status === 401 &&
+      accessToken &&
+      typeof window !== 'undefined' &&
+      !path.includes('/auth/login')
+    ) {
+      window.dispatchEvent(
+        new CustomEvent('nexus:merchant-unauthorized', {
+          detail: { message: errorMessage },
+        }),
+      );
+    }
+    throw new Error(errorMessage);
   }
 
   return payload as T;

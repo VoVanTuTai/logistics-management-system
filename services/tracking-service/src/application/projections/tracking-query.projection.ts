@@ -95,6 +95,12 @@ export interface PublicShipmentOrderView {
   serviceType: string | null;
   codAmount: number | null;
   estimatedFee: number | null;
+  payerType: 'SENDER' | 'RECEIVER';
+  shippingPaymentMethod: string | null;
+  shippingPaymentStatus: 'PAID' | 'UNPAID' | 'PAY_AT_DELIVERY';
+  shippingPaidAt: string | null;
+  shippingPaymentRef: string | null;
+  receiverPayableAmount: number;
   currency: string | null;
   deliveryNote: string | null;
   source: string | null;
@@ -271,8 +277,11 @@ export class TrackingQueryProjection {
     return timelineRecords.map((event) => {
       statusCursor = resolveTrackingStatusFromEvent(event.payload, statusCursor);
       const statusLabel = toTrackingStatusLabelVi(statusCursor);
+      const extractedLocationCode = this.extractLocationCode(event.payload);
       const locationCode =
-        event.locationCode ?? this.extractLocationCode(event.payload);
+        event.eventType === 'manifest.received' || event.eventType === 'manifest.unsealed'
+          ? (extractedLocationCode ?? event.locationCode)
+          : (event.locationCode ?? extractedLocationCode);
       const eventText = toTimelineTextVi(event.payload, locationCode);
       const rawActor = event.actor?.trim();
       const isSystem = !rawActor || rawActor === 'SYSTEM' || rawActor === 'SYSTEM_AUTO_DISPATCH';
@@ -394,46 +403,62 @@ export class TrackingQueryProjection {
       this.getNestedRecord(current?.viewPayload, ['shipment']) ??
       this.getNestedRecord(current?.viewPayload, ['data', 'shipment']);
 
+    let cachedSnapshot: Record<string, unknown> | null = null;
+
     if (fromCurrent && this.isShipmentRecord(fromCurrent)) {
-      return fromCurrent;
-    }
-
-    const viewPayloadRecord = this.asRecord(current?.viewPayload);
-    if (viewPayloadRecord && this.isShipmentRecord(viewPayloadRecord)) {
-      return viewPayloadRecord;
-    }
-
-    for (const record of [...timelineRecords].reverse()) {
-      const shipment =
-        this.getNestedRecord(record.payload, ['data', 'shipment']) ??
-        this.getNestedRecord(record.payload, ['shipment']) ??
-        this.getNestedRecord(record.payload, ['data']);
-      if (shipment && this.isShipmentRecord(shipment)) {
-        return shipment;
+      cachedSnapshot = fromCurrent;
+    } else {
+      const viewPayloadRecord = this.asRecord(current?.viewPayload);
+      if (viewPayloadRecord && this.isShipmentRecord(viewPayloadRecord)) {
+        cachedSnapshot = viewPayloadRecord;
+      } else {
+        for (const record of [...timelineRecords].reverse()) {
+          const shipment =
+            this.getNestedRecord(record.payload, ['data', 'shipment']) ??
+            this.getNestedRecord(record.payload, ['shipment']) ??
+            this.getNestedRecord(record.payload, ['data']);
+          if (shipment && this.isShipmentRecord(shipment)) {
+            cachedSnapshot = shipment;
+            break;
+          }
+        }
       }
     }
 
-    // Authoritative Fallback: Fetch directly from shipment-service
+    // Authoritative live enrichment from shipment-service so payment status & metadata updates reflect immediately
     if (shipmentCode) {
       try {
         const shipmentServiceUrl =
           process.env.SHIPMENT_SERVICE_URL || 'http://localhost:3002';
         const res = await fetch(
           `${shipmentServiceUrl}/shipments/${encodeURIComponent(shipmentCode)}`,
-          { signal: AbortSignal.timeout(2500) },
+          { signal: AbortSignal.timeout(1500) },
         );
         if (res.ok) {
           const directShipment = await res.json();
           if (directShipment && typeof directShipment === 'object') {
-            return directShipment as Record<string, unknown>;
+            const directRecord = directShipment as Record<string, unknown>;
+            if (cachedSnapshot) {
+              const cachedMeta = this.asRecord(cachedSnapshot.metadata) ?? {};
+              const directMeta = this.asRecord(directRecord.metadata) ?? {};
+              return {
+                ...cachedSnapshot,
+                ...directRecord,
+                metadata: {
+                  ...cachedMeta,
+                  ...directMeta,
+                },
+              };
+            }
+            return directRecord;
           }
         }
       } catch {
-        // Fallback silently if unavailable
+        // Fallback silently to cached snapshot if unavailable
       }
     }
 
-    return null;
+    return cachedSnapshot;
   }
 
   private isShipmentRecord(record: Record<string, unknown> | null): boolean {
@@ -518,6 +543,62 @@ export class TrackingQueryProjection {
       this.asNumber(shipmentSnapshot.codAmount) ??
       0;
 
+    const paymentObj = this.asRecord(metadata.payment);
+    const resolvedEstimatedFee =
+      this.asNumber(metadata.estimatedFee) ??
+      this.asNumber(metadata.shippingFee) ??
+      this.asNumber(metadata.deliveryFee) ??
+      this.asNumber(paymentObj?.shippingFee) ??
+      this.asNumber(pricing?.totalFee) ??
+      this.asNumber(pricing?.fee) ??
+      0;
+
+    const rawPayer = (
+      this.asString(metadata.payerType) ??
+      this.asString(metadata.payer) ??
+      this.asString(paymentObj?.payer) ??
+      'SENDER'
+    ).toUpperCase();
+    const payerType: 'SENDER' | 'RECEIVER' =
+      rawPayer === 'RECEIVER' ? 'RECEIVER' : 'SENDER';
+
+    const shippingPaymentMethod =
+      this.asString(metadata.shippingPaymentMethod) ??
+      this.asString(paymentObj?.shippingPaymentMethod) ??
+      this.asString(metadata.paymentMethod) ??
+      (payerType === 'RECEIVER' ? 'RECEIVER_COD' : null);
+
+    const rawPaymentStatus = (
+      this.asString(metadata.shippingPaymentStatus) ??
+      this.asString(paymentObj?.shippingPaymentStatus) ??
+      ''
+    ).toUpperCase();
+
+    const shippingPaymentStatus: 'PAID' | 'UNPAID' | 'PAY_AT_DELIVERY' =
+      payerType === 'RECEIVER'
+        ? 'PAY_AT_DELIVERY'
+        : rawPaymentStatus === 'PAID'
+          ? 'PAID'
+          : rawPaymentStatus === 'UNPAID'
+            ? 'UNPAID'
+            : this.asString(metadata.shippingPaidAt) ||
+                this.asString(paymentObj?.shippingPaidAt)
+              ? 'PAID'
+              : 'PAID';
+
+    const shippingPaidAt =
+      this.asString(metadata.shippingPaidAt) ??
+      this.asString(paymentObj?.shippingPaidAt) ??
+      null;
+
+    const shippingPaymentRef =
+      this.asString(metadata.shippingPaymentRef) ??
+      this.asString(paymentObj?.shippingPaymentRef) ??
+      null;
+
+    const receiverPayableAmount =
+      resolvedCodAmount + (payerType === 'RECEIVER' ? resolvedEstimatedFee : 0);
+
     return {
       code:
         this.asString(shipmentSnapshot.code) ??
@@ -588,12 +669,13 @@ export class TrackingQueryProjection {
         this.asString(metadata.serviceType) ??
         'STANDARD',
       codAmount: resolvedCodAmount,
-      estimatedFee:
-        this.asNumber(metadata.estimatedFee) ??
-        this.asNumber(metadata.shippingFee) ??
-        this.asNumber(metadata.deliveryFee) ??
-        this.asNumber(pricing?.totalFee) ??
-        this.asNumber(pricing?.fee),
+      estimatedFee: resolvedEstimatedFee,
+      payerType,
+      shippingPaymentMethod,
+      shippingPaymentStatus,
+      shippingPaidAt,
+      shippingPaymentRef,
+      receiverPayableAmount,
       currency:
         this.asString(metadata.currency) ??
         this.asString(pricing?.currency) ??
@@ -660,14 +742,28 @@ export class TrackingQueryProjection {
         ['shipment', 'metadata', 'receiverHubCode'],
         ['shipment', 'metadata', 'destinationHubCode'],
       ]) ??
-      this.getFirstNormalizedString(payload.data, [
-        ['pickup', 'hubCode'],
-        ['pickupRequest', 'hubCode'],
-        ['pickup_request', 'hubCode'],
-        ['manifest', 'currentHubCode'],
-        ['manifest', 'originHubCode'],
-        ['manifest', 'destinationHubCode'],
-      ]) ??
+      this.getFirstNormalizedString(
+        payload.data,
+        payload.event_type === 'manifest.received' || payload.event_type === 'manifest.unsealed'
+          ? [
+              ['receive', 'processingHubCode'],
+              ['receive', 'locationCode'],
+              ['unseal', 'processingHubCode'],
+              ['unseal', 'locationCode'],
+              ['manifest', 'destinationHubCode'],
+              ['manifest', 'currentHubCode'],
+              ['manifest', 'originHubCode'],
+            ]
+          : [
+              ['seal', 'processingHubCode'],
+              ['pickup', 'hubCode'],
+              ['pickupRequest', 'hubCode'],
+              ['pickup_request', 'hubCode'],
+              ['manifest', 'currentHubCode'],
+              ['manifest', 'originHubCode'],
+              ['manifest', 'destinationHubCode'],
+            ],
+      ) ??
       null
     );
   }

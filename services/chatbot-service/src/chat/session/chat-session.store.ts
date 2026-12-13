@@ -231,6 +231,11 @@ export class ChatSessionService implements OnModuleInit, OnModuleDestroy {
     return { backend: 'memory', persistent: false, details: 'In-Memory LRU/TTL Map + client history hydration fallback' };
   }
 
+  getActiveMemorySessionCount(): number {
+    this.pruneMemory();
+    return this.memoryCache.size;
+  }
+
   private redisKey(conversationId: string): string {
     return `nexus:chatbot:session:${conversationId}`;
   }

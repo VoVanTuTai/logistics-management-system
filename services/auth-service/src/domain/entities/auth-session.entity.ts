@@ -94,6 +94,8 @@ export interface IntrospectResult {
   sessionId: string | null;
   user: AuthenticatedUser | null;
   accessTokenExpiresAt: string | null;
+  revokeReason?: string | null;
+  message?: string | null;
 }
 
 export interface ChangePasswordResult {

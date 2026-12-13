@@ -17,6 +17,7 @@ import {
 import type {
   CancelShipmentInput,
   ConfirmLabelReprintInput,
+  ConfirmShippingPaymentInput,
   CreateShipmentInput,
   Shipment,
   ShipmentListFilters,
@@ -44,6 +45,11 @@ export class ShipmentController {
     // Only auto-scope createdByUserId for Merchant web calls (not OPS portal calls)
     if (!opsScope && ownerContext.createdByUserId && ownerContext.createdByType === 'MERCHANT') {
       effectiveFilters.createdByUserId = ownerContext.createdByUserId;
+    }
+
+    // Operational OPS lists should not surface unpaid draft shipments awaiting VietQR payment
+    if (opsScope && (!effectiveFilters.status || effectiveFilters.status.toUpperCase() !== 'AWAITING_PAYMENT')) {
+      effectiveFilters.excludeAwaitingPayment = true;
     }
 
     return this.shipmentsService.list(
@@ -91,6 +97,7 @@ export class ShipmentController {
     const effectiveFilters: ShipmentListFilters = {
       ...cleanFilters,
       receiverPhone: userPhone,
+      excludeAwaitingPayment: true,
     };
 
     return this.shipmentsService.list(effectiveFilters);
@@ -194,6 +201,57 @@ export class ShipmentController {
       code,
       body,
       getOpsShipmentScopeContext(request),
+    );
+  }
+
+  @Post(':code/shipping-payment/confirm')
+  async confirmShippingPayment(
+    @Param('code') code: string,
+    @Body() body: ConfirmShippingPaymentInput,
+    @Req() request: ScopedRequest,
+  ): Promise<Shipment> {
+    const opsScope = getOpsShipmentScopeContext(request);
+    const ownerContext = getAuthenticatedOwnerContext(request, {});
+    const userRoles = getHeaderList(request, 'x-user-roles');
+    const userPhone = getSingleHeader(request, 'x-user-phone');
+
+    if (userRoles.includes('CUSTOMER')) {
+      const shipment = await this.shipmentsService.getByCode(code, opsScope);
+      const metadata = asRecord(shipment.metadata);
+      const sender = asRecord(metadata?.sender);
+      const senderPhone =
+        typeof sender?.phone === 'string' ? sender.phone.trim() : null;
+
+      const isSender =
+        (ownerContext.createdByUserId &&
+          shipment.createdByUserId === ownerContext.createdByUserId) ||
+        (userPhone && senderPhone && senderPhone === userPhone);
+
+      if (!isSender) {
+        throw new NotFoundException(`Shipment "${code}" was not found.`);
+      }
+    } else if (userRoles.includes('MERCHANT') && !opsScope) {
+      const shipment = await this.shipmentsService.getByCode(code, opsScope);
+      const isOwner =
+        ownerContext.createdByUserId &&
+        shipment.createdByUserId === ownerContext.createdByUserId;
+
+      if (!isOwner) {
+        throw new NotFoundException(`Shipment "${code}" was not found.`);
+      }
+    }
+
+    return this.shipmentsService.confirmShippingPayment(
+      code,
+      {
+        ...body,
+        paidBy:
+          body?.paidBy ??
+          ownerContext.createdByUserId ??
+          userPhone ??
+          null,
+      },
+      opsScope,
     );
   }
 

@@ -183,6 +183,9 @@ export class DeliveryService {
     let returnCaseWasCreated = false;
 
     if (input.createNdr !== false) {
+      const sanitizedAttachments = Array.isArray(input.attachments)
+        ? input.attachments.filter((attachment) => Boolean(attachment?.uri || attachment?.url))
+        : undefined;
       ndrCase = await this.ndrCaseRepository.create({
         shipmentCode: input.shipmentCode,
         deliveryAttemptId: deliveryAttempt.id,
@@ -192,6 +195,9 @@ export class DeliveryService {
         note: input.note ?? null,
         status: parsedRescheduleAt ? 'RESCHEDULED' : 'CREATED',
         rescheduleAt: parsedRescheduleAt,
+        ...(sanitizedAttachments && sanitizedAttachments.length > 0
+          ? { attachments: sanitizedAttachments }
+          : {}),
       });
     }
 

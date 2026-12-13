@@ -3,6 +3,7 @@ import {
   Controller,
   Get,
   Param,
+  Patch,
   Post,
   Query,
 } from '@nestjs/common';
@@ -11,6 +12,7 @@ import {
   ClaimsService,
   type CreateClaimInput,
   type HubClaimStatisticItem,
+  type UpdateBeneficiaryBankInput,
 } from '../../application/services/claims.service';
 import type {
   ClaimStatus,
@@ -64,5 +66,13 @@ export class ClaimsController {
   @Post(':id/settle-deduction')
   settleDeduction(@Param('id') id: string): Promise<CompensationClaim> {
     return this.claimsService.settleDeduction(id);
+  }
+
+  @Patch(':id/beneficiary-bank')
+  updateBeneficiaryBank(
+    @Param('id') id: string,
+    @Body() body: UpdateBeneficiaryBankInput,
+  ): Promise<CompensationClaim> {
+    return this.claimsService.updateBeneficiaryBank(id, body);
   }
 }

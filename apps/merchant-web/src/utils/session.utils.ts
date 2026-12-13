@@ -62,9 +62,24 @@ export function writeStoredMerchantSession(session: MerchantSession): void {
   );
 }
 
+function getVietnamDateKey(dateMs: number): string {
+  const vnTime = new Date(dateMs + 7 * 60 * 60 * 1000);
+  const year = vnTime.getUTCFullYear();
+  const month = String(vnTime.getUTCMonth() + 1).padStart(2, '0');
+  const day = String(vnTime.getUTCDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
 export function isClientSessionExpired(storedAt: string): boolean {
   const storedAtTime = new Date(storedAt).getTime();
-  return Number.isNaN(storedAtTime) || Date.now() - storedAtTime >= CLIENT_SESSION_TTL_MS;
+  if (Number.isNaN(storedAtTime)) {
+    return true;
+  }
+  const now = Date.now();
+  return (
+    now - storedAtTime >= CLIENT_SESSION_TTL_MS ||
+    getVietnamDateKey(storedAtTime) !== getVietnamDateKey(now)
+  );
 }
 
 export function isTokenExpired(expiresAt: string): boolean {

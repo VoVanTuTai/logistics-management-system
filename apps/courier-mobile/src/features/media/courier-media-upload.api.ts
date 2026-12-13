@@ -14,11 +14,14 @@ interface MediaUploadUrlResponse {
   };
 }
 
-interface UploadCourierImageInput {
+interface UploadCourierMediaInput {
   accessToken: string;
   uri: string;
   filename: string;
+  contentType?: string;
 }
+
+type UploadCourierImageInput = UploadCourierMediaInput;
 
 const DEFAULT_CONTENT_TYPE = 'image/jpeg';
 const PUBLIC_MINIO_ORIGIN = 'https://minio.nexus-ex.site';
@@ -140,7 +143,7 @@ async function sendBlobToS3(uploadUrl: string, blob: Blob, contentType: string):
         };
         xhr.onerror = () => resolve(false);
         xhr.ontimeout = () => resolve(false);
-        xhr.timeout = 25000;
+        xhr.timeout = contentType.startsWith('video/') ? 90000 : 25000;
         xhr.send(blob);
       });
 
@@ -183,10 +186,11 @@ export function isLocalMediaUri(value: string | null | undefined): value is stri
     normalizedValue.startsWith('ph:') ||
     normalizedValue.startsWith('assets-library:') ||
     normalizedValue.startsWith('data:image/') ||
+    normalizedValue.startsWith('data:video/') ||
     normalizedValue.startsWith('blob:') ||
     normalizedValue.includes('/cache/') ||
     normalizedValue.includes('/camera/') ||
-    /\.(jpg|jpeg|png|webp|heic)$/i.test(normalizedValue)
+    /\.(jpg|jpeg|png|webp|heic|mp4|mov|m4v|webm|3gp)$/i.test(normalizedValue)
   );
 }
 
@@ -236,11 +240,12 @@ export function normalizeUploadTargetUrl(rawUrl: string): string {
   }
 }
 
-export async function uploadCourierImage(
-  input: UploadCourierImageInput,
+export async function uploadCourierMedia(
+  input: UploadCourierMediaInput,
 ): Promise<string> {
   const filename = buildMediaFilename(input.filename);
-  const contentType = resolveContentType(filename, input.uri);
+  const contentType = input.contentType || resolveContentType(filename, input.uri);
+  const isVideo = contentType.startsWith('video/');
 
   let uploadDescriptor: MediaUploadUrlResponse;
   try {
@@ -254,13 +259,17 @@ export async function uploadCourierImage(
   } catch (error) {
     console.error('[media-upload] Could not obtain presigned upload URL from gateway:', error);
     throw new ApiClientError({
-      message: 'Không thể lấy đường dẫn tải ảnh lên MinIO. Vui lòng thử lại.',
+      message: isVideo
+        ? 'Không thể lấy đường dẫn tải video lên MinIO. Vui lòng thử lại.'
+        : 'Không thể lấy đường dẫn tải ảnh lên MinIO. Vui lòng thử lại.',
     });
   }
 
   if (!uploadDescriptor.success || !uploadDescriptor.data.uploadUrl) {
     throw new ApiClientError({
-      message: 'Dịch vụ tải ảnh MinIO phản hồi không hợp lệ.',
+      message: isVideo
+        ? 'Dịch vụ tải video MinIO phản hồi không hợp lệ.'
+        : 'Dịch vụ tải ảnh MinIO phản hồi không hợp lệ.',
     });
   }
 
@@ -279,7 +288,8 @@ export async function uploadCourierImage(
         const commaIndex = input.uri.indexOf(',');
         const base64Data = commaIndex >= 0 ? input.uri.slice(commaIndex + 1) : input.uri;
         const cacheDir = FileSystem.cacheDirectory || FileSystem.documentDirectory || '';
-        const tempName = `proof_${Date.now()}_${Math.random().toString(36).slice(2, 8)}.jpg`;
+        const ext = isVideo ? 'mp4' : 'jpg';
+        const tempName = `proof_${Date.now()}_${Math.random().toString(36).slice(2, 8)}.${ext}`;
         const tempPath = `${cacheDir}${tempName}`;
 
         await FileSystem.writeAsStringAsync(tempPath, base64Data, {
@@ -335,11 +345,19 @@ export async function uploadCourierImage(
 
   if (!uploadedSuccessfully) {
     throw new ApiClientError({
-      message: 'Tải ảnh minh chứng lên máy chủ thất bại. Vui lòng kiểm tra kết nối mạng và thử lại.',
+      message: isVideo
+        ? 'Tải video minh chứng lên máy chủ thất bại. Vui lòng kiểm tra kết nối mạng và thử lại.'
+        : 'Tải ảnh minh chứng lên máy chủ thất bại. Vui lòng kiểm tra kết nối mạng và thử lại.',
     });
   }
 
   return targetPublicUrl;
+}
+
+export async function uploadCourierImage(
+  input: UploadCourierImageInput,
+): Promise<string> {
+  return uploadCourierMedia(input);
 }
 
 function buildMediaFilename(filename: string): string {
@@ -367,6 +385,22 @@ function resolveContentType(filename: string, uri: string): string {
 
   if (filenameValue.includes('.heic') || filenameValue.includes('.heif')) {
     return 'image/heic';
+  }
+
+  if (filenameValue.includes('.mp4') || filenameValue.includes('.m4v') || uriValue.startsWith('data:video/mp4')) {
+    return 'video/mp4';
+  }
+
+  if (filenameValue.includes('.mov') || uriValue.startsWith('data:video/quicktime')) {
+    return 'video/quicktime';
+  }
+
+  if (filenameValue.includes('.webm') || uriValue.startsWith('data:video/webm')) {
+    return 'video/webm';
+  }
+
+  if (filenameValue.includes('.3gp') || uriValue.startsWith('data:video/3gpp')) {
+    return 'video/3gpp';
   }
 
   return DEFAULT_CONTENT_TYPE;

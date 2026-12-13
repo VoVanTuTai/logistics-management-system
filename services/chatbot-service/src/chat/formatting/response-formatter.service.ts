@@ -140,11 +140,32 @@ export class ResponseFormatterService {
     if (!code) return undefined;
     return `Dạ em đã tạo đơn **${code}** thành công.\n\n` + [
       'Bưu cục gửi', 'Bưu cục phát', 'Điểm lấy hàng', 'Điểm giao hàng', 'Hàng hóa',
-      'Cước vận chuyển', 'Bưu tá phụ trách lấy hàng', 'Khung giờ bưu tá qua lấy',
+      'Cước vận chuyển', 'Thanh toán cước', 'Bưu tá phụ trách lấy hàng', 'Khung giờ bưu tá qua lấy',
     ].map((label) => {
       const value = this.extractLineValue(context, `- ${label}`);
       return value ? `• ${label}: ${value}` : '';
     }).filter(Boolean).join('\n');
+  }
+
+  formatOrderPaymentQrPrompt(context: string): string | undefined {
+    if (!context.includes('[YÊU CẦU THANH TOÁN CƯỚC VIETQR TRƯỚC KHI TẠO ĐƠN')) return undefined;
+    const amount = this.extractLineValue(context, '- Số tiền cước cần thanh toán');
+    const bankName = this.extractLineValue(context, '- Ngân hàng thụ hưởng');
+    const accountNumber = this.extractLineValue(context, '- Số tài khoản');
+    const accountName = this.extractLineValue(context, '- Chủ tài khoản');
+    const transferMemo = this.extractLineValue(context, '- Nội dung chuyển khoản');
+    const notice = this.extractLineValue(context, '- Lưu ý');
+    if (!amount || !accountNumber || !transferMemo) return undefined;
+    return (
+      `Dạ vì anh/chị chọn **Người gửi trả cước**, đơn hàng hiện **chưa được tạo** trên hệ thống.\n\n` +
+      (notice ? `${notice}\n\n` : '') +
+      `Anh/chị vui lòng quét **mã VietQR bên dưới** để thanh toán cước vận chuyển trước:\n` +
+      `• Số tiền cước: **${amount}**\n` +
+      `• Ngân hàng: **${bankName}**\n` +
+      `• Số tài khoản: **${accountNumber}** (${accountName})\n` +
+      `• Nội dung chuyển khoản: **${transferMemo}**\n\n` +
+      `Sau khi chuyển khoản thành công, anh/chị bấm **"Tôi đã thanh toán — Tạo đơn"** ngay bên dưới để hệ thống xác nhận và cấp mã vận đơn chính thức nhé ạ.`
+    );
   }
 
   generateOfflineDemoAnswer(question: string, context: string, citations: Citation[]): string {
@@ -207,6 +228,10 @@ export class ResponseFormatterService {
   }
 
   private matchOfflineRealtimeTemplate(question: string, section: string): string | null {
+    if (section.includes('[YÊU CẦU THANH TOÁN CƯỚC VIETQR TRƯỚC KHI TẠO ĐƠN')) {
+      return this.formatOrderPaymentQrPrompt(section) || null;
+    }
+
     if (section.includes('[CẢNH BÁO AN TOÀN VÀ PHÁP LÝ BƯU CHÍNH - TỪ CHỐI HÀNG CẤM')) {
       return `Dạ em chào anh/chị ạ!\n\nTheo Luật Bưu chính và Quy định An toàn Vận chuyển của Nexus Logistics, hệ thống **từ chối tiếp nhận vận chuyển hoàn toàn** đối với bưu gửi chứa hàng cấm hoặc hàng hóa nguy hiểm dễ cháy nổ theo quy định pháp luật và an toàn hàng không IATA ạ.`;
     }
@@ -244,10 +269,24 @@ export class ResponseFormatterService {
       return `Dạ em chào anh/chị${name ? ' ' + name : ''} ạ. Em là Trợ lý AI Bưu cục Nexus Logistics. Em có thể hỗ trợ gì cho anh/chị hôm nay ạ?`;
     }
 
-    if (section.includes('[YÊU CẦU XÁC NHẬN HẸN GIAO LẠI (HUMAN-IN-THE-LOOP)]')) {
+    if (
+      section.includes('[MỞ FORM CHỌN LỊCH & XÁC NHẬN HẸN GIAO LẠI (HUMAN-IN-THE-LOOP)]') ||
+      section.includes('[YÊU CẦU XÁC NHẬN HẸN GIAO LẠI (HUMAN-IN-THE-LOOP)]')
+    ) {
       const code = this.extractLineValue(section, '- Mã vận đơn');
-      const time = this.extractLineValue(section, '- Thời gian hẹn giao lại', 'Ngày mai (trong giờ hành chính)');
-      return `Dạ em đã chuẩn bị lịch hẹn giao lại cho vận đơn **${code}** vào **${time}** (hoàn toàn miễn phí 0 VNĐ).\n\nAnh/chị vui lòng kiểm tra thông tin ở thẻ bên dưới rồi bấm nút **"Xác nhận hẹn giao lại"** (hoặc nhắn **"Xác nhận"**) để em gửi lệnh đồng bộ tới bưu tá và bưu cục phát nhé ạ.`;
+      const policy = this.extractLineValue(
+        section,
+        '- Chính sách giữ đơn & lưu kho',
+        'Bưu cục phát giữ đơn miễn phí tối đa 05 ngày, hỗ trợ tối đa 03 lần phát miễn phí (0 VNĐ). Quá 05 ngày đơn sẽ chuyển hoàn về người gửi.',
+      );
+      const outOfRange = section.includes('CẢNH BÁO VƯỢT CHÍNH SÁCH LƯU KHO');
+      return (
+        (outOfRange
+          ? `Dạ ngày anh/chị vừa yêu cầu hiện vượt quá thời hạn lưu kho cho phép đối với vận đơn **${code}** ạ.\n\n`
+          : `Dạ anh/chị muốn hẹn giao lại vận đơn **${code}** vào **ngày nào và khung giờ nào** ạ?\n\n`) +
+        `• **Chính sách giữ đơn:** ${policy}\n\n` +
+        `Anh/chị vui lòng **chọn ngày trong phạm vi cho phép và khung giờ trực tiếp trên form lịch bên dưới**, sau đó bấm nút **"Xác nhận hẹn giao lại"** để em gửi lệnh đồng bộ tới bưu tá và bưu cục phát nhé ạ.`
+      );
     }
 
     if (section.includes('[HỦY YÊU CẦU HẸN GIAO LẠI]')) {
@@ -257,16 +296,18 @@ export class ResponseFormatterService {
 
     if (section.includes('[KẾT QUẢ GHI NHẬN LỊCH HẸN GIAO LẠI HÀNG CHO VẬN ĐƠN')) {
       const code = this.extractLineValue(section, 'Mã vận đơn');
-      const time = this.extractLineValue(section, 'Thời gian hẹn giao lại', 'Ngày mai (trong giờ hành chính)');
+      const time =
+        this.extractLineValue(section, 'Ngày & khung giờ hẹn giao lại') ||
+        this.extractLineValue(section, 'Thời gian hẹn giao lại', 'Ngày mai (trong giờ hành chính)');
       return `Dạ em chào anh/chị ạ!\n\nHệ thống điều phối trung tâm của Nexus Logistics đã **tự động ghi nhận lịch hẹn phát lại** cho vận đơn **${code}** vào: **${time}** rồi nhé ạ.\n\n• Thông tin hẹn giao lại đã đồng bộ sang hệ thống điều phối & ứng dụng bưu tá. Bưu tá không cần lập kiện vấn đề trên app.\n• Lần phát lại này **hoàn toàn miễn phí (0 VNĐ)** theo chính sách giao lại 03 lần của Nexus Logistics ạ.`;
     }
 
     if (section.includes('[KẾT QUẢ ĐĂNG KÝ NHẬN HÀNG TẠI BƯU CỤC (HOLD AT HUB / PUDO) CHO VẬN ĐƠN')) {
       const code = this.extractLineValue(section, 'Mã vận đơn');
-      const pin = this.extractLineValue(section, 'Mã nhận hàng OTP/PIN bảo mật');
       const hub = this.extractLineValue(section, 'Bưu cục lưu giữ', 'Bưu cục phát');
-      const time = this.extractLineValue(section, 'Thời gian khách hẹn đến lấy', 'Hôm nay');
-      return `Dạ em chào anh/chị ạ!\n\nHệ thống đã ghi nhận yêu cầu giữ hàng tại bưu cục (**PUDO**) cho vận đơn **${code}**:\n• Mã PIN nhận hàng bảo mật: **${pin}**\n• Bưu cục lưu giữ: **${hub}**\n• Thời gian dự kiến ghé lấy: **${time}**\n• Thời hạn lưu kho miễn phí: **05 ngày**.\n\nKhi đến quầy, anh/chị chỉ cần đọc SĐT và Mã PIN **${pin}** cho giao dịch viên ạ.`;
+      const address = this.extractLineValue(section, 'Địa chỉ bưu cục');
+      const time = this.extractLineValue(section, 'Thời gian khách hẹn đến lấy', 'Trong giờ mở cửa quầy giao dịch');
+      return `Dạ em chào anh/chị ạ!\n\nHệ thống đã ghi nhận yêu cầu giữ hàng tại bưu cục (**PUDO**) cho vận đơn **${code}**:\n• Bưu cục lưu giữ: **${hub}**${address ? ` (${address})` : ''}\n• Thời gian dự kiến ghé lấy: **${time}**\n• Thời hạn lưu kho miễn phí: **05 ngày (0 VNĐ)**.\n\nKhi đến quầy, anh/chị chỉ cần **đưa xem hoặc đọc mã vận đơn ${code}** cho nhân viên bưu cục là có thể nhận hàng ngay, không cần mã OTP ạ.`;
     }
 
     if (section.includes('[KẾT QUẢ ĐỔI THÔNG TIN NGƯỜI NHẬN HÀNG (CHANGE CONSIGNEE) CHO VẬN ĐƠN')) {
@@ -327,7 +368,9 @@ export class ResponseFormatterService {
       const code = this.extractLineValue(section, 'Mã vận đơn');
       const loc = this.extractLineValue(section, 'Vị trí hiện tại');
       const status = this.extractLineValue(section, 'Trạng thái');
-      const eta = this.extractLineValue(section, 'Thời gian dự kiến giao');
+      const eta =
+        this.extractLineValue(section, 'Thời gian dự kiến giao (tính theo tuyến & lịch thật)') ||
+        this.extractLineValue(section, 'Thời gian dự kiến giao');
       const cod = this.extractLineValue(section, 'Tiền thu hộ COD');
       const weight = this.extractLineValue(section, 'Khối lượng');
       const cleanQ = normalizeVietnamese(question);

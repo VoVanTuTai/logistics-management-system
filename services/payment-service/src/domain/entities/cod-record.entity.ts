@@ -101,7 +101,7 @@ export interface SePaySettlementWebhookResult {
   provider: 'SEPAY';
   providerEventId: string;
   action: 'confirmed' | 'duplicate' | 'ignored';
-  referenceType: 'SETTLEMENT' | 'SHIPMENT' | null;
+  referenceType: 'SETTLEMENT' | 'SHIPMENT' | 'SHIPPING_FEE' | null;
   settlementCode: string | null;
   settlementId: string | null;
   shipmentCode: string | null;

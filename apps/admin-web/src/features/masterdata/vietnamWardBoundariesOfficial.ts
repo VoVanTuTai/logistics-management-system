@@ -3969,7 +3969,7 @@ export const OFFICIAL_WARD_BOUNDARIES: OfficialWardBoundary[] = [
     level: 3,
     region: 'SOUTH',
     province: "Hồ Chí Minh",
-    district: "TP. Thủ Đức",
+    district: "Quận Gò Vấp",
     latitude: 10.8373,
     longitude: 106.6883,
     colorHex: '#ca8a04',

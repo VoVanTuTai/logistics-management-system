@@ -50,6 +50,14 @@ export class ClaimDataDto {
   }>;
 }
 
+export class RedeliveryDataDto {
+  trackingCode?: string;
+  selectedDate?: string; // YYYY-MM-DD
+  timeSlot?: string;
+  preferredTime?: string;
+  note?: string;
+}
+
 export class ChatRequestDto {
   message!: string;
   conversationId?: string;
@@ -63,13 +71,16 @@ export class ChatRequestDto {
     | 'OPEN_ORDER_FORM'
     | 'SUBMIT_ORDER_FORM'
     | 'CONFIRM_ORDER'
+    | 'CONFIRM_ORDER_PAYMENT'
     | 'CANCEL_ORDER'
     | 'OPEN_CLAIM_FORM'
     | 'SUBMIT_CLAIM_TICKET'
     | 'CONFIRM_REDELIVERY'
     | 'CANCEL_REDELIVERY';
+  paymentRef?: string;
   orderData?: OrderDataDto;
   claimData?: ClaimDataDto;
+  redeliveryData?: RedeliveryDataDto;
   /** Optional fallback history from UI client if server session restarted */
   history?: ChatHistoryTurnDto[];
 }

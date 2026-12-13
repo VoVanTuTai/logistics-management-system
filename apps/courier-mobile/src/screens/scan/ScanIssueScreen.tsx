@@ -1,9 +1,6 @@
 import React from 'react';
 import {
   ActivityIndicator,
-  Alert,
-  Image,
-  Modal,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -12,14 +9,14 @@ import {
   View,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import {
-  CameraView,
-  type BarcodeScanningResult,
-  useCameraPermissions,
-} from 'expo-camera';
+import type { BarcodeScanningResult } from 'expo-camera';
 import { useQueryClient } from '@tanstack/react-query';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 
+import {
+  IssueEvidenceSection,
+  type IssueEvidenceItem,
+} from '../../components/media/IssueEvidenceSection';
 import { CameraScannerModal } from '../../components/scan/CameraScannerModal';
 import { Card } from '../../components/ui/Card';
 import { Screen } from '../../components/ui/Screen';
@@ -78,18 +75,10 @@ const ISSUE_OPTIONS: IssueOption[] = [
   ...CUSTOMER_REFUSAL_SCAN_OPTIONS,
 ];
 
-interface LocalAttachment {
-  uri: string;
-  type: string;
-  name: string;
-}
-
 export function ScanIssueScreen({ navigation, route }: Props): React.JSX.Element {
   const session = useAppStore((state) => state.session);
   const setGlobalError = useAppStore((state) => state.setGlobalError);
   const queryClient = useQueryClient();
-  const [permission, requestPermission] = useCameraPermissions();
-  const cameraRef = React.useRef<CameraView | null>(null);
   const [shipmentCode, setShipmentCode] = React.useState(
     resolveShipmentScanCode(route.params?.shipmentCode)?.shipmentCode ??
       route.params?.shipmentCode ??
@@ -97,11 +86,9 @@ export function ScanIssueScreen({ navigation, route }: Props): React.JSX.Element
   );
   const [selectedIssueId, setSelectedIssueId] = React.useState(ISSUE_OPTIONS[0].id);
   const [note, setNote] = React.useState('');
-  const [attachments, setAttachments] = React.useState<LocalAttachment[]>([]);
+  const [attachments, setAttachments] = React.useState<IssueEvidenceItem[]>([]);
   const [scannerVisible, setScannerVisible] = React.useState(false);
   const [scannerError, setScannerError] = React.useState<string | null>(null);
-  const [cameraVisible, setCameraVisible] = React.useState(false);
-  const [capturing, setCapturing] = React.useState(false);
   const [isSubmitting, setIsSubmitting] = React.useState(false);
   const [message, setMessage] = React.useState<string | null>(null);
 
@@ -142,59 +129,6 @@ export function ScanIssueScreen({ navigation, route }: Props): React.JSX.Element
         : `Đã quét mã vận đơn ${resolvedShipmentCode}.`,
     );
   }, []);
-
-  const openCamera = React.useCallback(async () => {
-    if (!permission?.granted) {
-      const result = await requestPermission();
-      if (!result.granted) {
-        Alert.alert('Cần quyền camera', 'Vui lòng cấp quyền camera để chụp minh chứng.');
-        return;
-      }
-    }
-
-    setCameraVisible(true);
-  }, [permission?.granted, requestPermission]);
-
-  const captureAttachment = React.useCallback(async () => {
-    if (!cameraRef.current) {
-      return;
-    }
-
-    setCapturing(true);
-    try {
-      const picture = await cameraRef.current.takePictureAsync({
-        quality: 0.6,
-        base64: true,
-      });
-
-      const capturedUri = picture.base64
-        ? `data:image/jpeg;base64,${picture.base64}`
-        : picture.uri;
-
-      if (!capturedUri) {
-        throw new Error('Không chụp được minh chứng.');
-      }
-
-      setAttachments((current) => [
-        ...current,
-        {
-          uri: capturedUri,
-          type: 'image',
-          name: `scan-issue-${Date.now()}.jpg`,
-        },
-      ]);
-      setCameraVisible(false);
-      setMessage(null);
-    } catch (error) {
-      setMessage(error instanceof Error ? error.message : 'Không chụp được minh chứng.');
-    } finally {
-      setCapturing(false);
-    }
-  }, []);
-
-  const removeAttachment = (uri: string) => {
-    setAttachments((current) => current.filter((item) => item.uri !== uri));
-  };
 
   const handleSubmit = React.useCallback(async () => {
     const normalizedShipmentCode =
@@ -386,37 +320,13 @@ export function ScanIssueScreen({ navigation, route }: Props): React.JSX.Element
             />
           </Card>
 
-          <Card>
-            <View style={styles.evidenceHeader}>
-              <View style={styles.evidenceTextBlock}>
-                <Text style={styles.sectionTitle}>Minh chứng</Text>
-                <Text style={styles.sectionHint}>
-                  Chụp ảnh/video ngoại quan nếu vấn đề thuộc nhóm vật lý.
-                </Text>
-              </View>
-              <Pressable onPress={() => void openCamera()} style={styles.secondaryButton}>
-                <Ionicons name="camera-outline" size={16} color={theme.colors.primary} />
-                <Text style={styles.secondaryButtonText}>Chụp ảnh</Text>
-              </Pressable>
-            </View>
-            {attachments.length === 0 ? (
-              <Text style={styles.emptyEvidenceText}>Chưa có minh chứng.</Text>
-            ) : (
-              <View style={styles.attachmentGrid}>
-                {attachments.map((attachment) => (
-                  <View key={attachment.uri} style={styles.attachmentItem}>
-                    <Image source={{ uri: attachment.uri }} style={styles.attachmentImage} />
-                    <Pressable
-                      onPress={() => removeAttachment(attachment.uri)}
-                      style={styles.removeAttachmentButton}
-                    >
-                      <Ionicons name="close" size={14} color="#FFFFFF" />
-                    </Pressable>
-                  </View>
-                ))}
-              </View>
-            )}
-          </Card>
+          <IssueEvidenceSection
+            attachments={attachments}
+            onChange={setAttachments}
+            filePrefix="scan-issue"
+            hint="Chụp nhiều ảnh (tối đa 6 ảnh) và quay tối đa 2 video minh chứng ngoại quan. Bấm nút X để xoá từng tệp."
+            onErrorMessage={setMessage}
+          />
 
           {message ? (
             <Card style={styles.messageCard}>
@@ -443,46 +353,6 @@ export function ScanIssueScreen({ navigation, route }: Props): React.JSX.Element
           </Pressable>
         </View>
       </View>
-
-      <Modal
-        visible={cameraVisible}
-        animationType="slide"
-        onRequestClose={() => setCameraVisible(false)}
-      >
-        <View style={styles.cameraModal}>
-          {permission?.granted ? (
-            <CameraView ref={cameraRef} style={styles.cameraPreview} facing="back" />
-          ) : (
-            <View style={styles.cameraPermissionBlock}>
-              <Text style={styles.cameraPermissionText}>
-                Chưa có quyền camera. Vui lòng cấp quyền để tiếp tục.
-              </Text>
-              <Pressable onPress={requestPermission} style={styles.secondaryButton}>
-                <Text style={styles.secondaryButtonText}>Cấp quyền</Text>
-              </Pressable>
-            </View>
-          )}
-          <View style={styles.cameraFooter}>
-            <Pressable
-              onPress={() => setCameraVisible(false)}
-              style={[styles.cameraActionButton, styles.cameraCancelButton]}
-            >
-              <Text style={styles.cameraActionText}>Đóng</Text>
-            </Pressable>
-            <Pressable
-              onPress={() => void captureAttachment()}
-              disabled={capturing || !permission?.granted}
-              style={[styles.cameraActionButton, styles.cameraCaptureButton]}
-            >
-              {capturing ? (
-                <ActivityIndicator color="#FFFFFF" />
-              ) : (
-                <Text style={styles.cameraActionText}>Chụp</Text>
-              )}
-            </Pressable>
-          </View>
-        </View>
-      </Modal>
     </Screen>
   );
 }

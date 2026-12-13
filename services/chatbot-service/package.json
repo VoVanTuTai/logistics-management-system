@@ -6,7 +6,7 @@
     "build": "tsc -p tsconfig.json",
     "start": "node dist/main.js",
     "start:dev": "ts-node src/main.ts",
-    "test": "node --test -r ts-node/register src/chat/chat.regression.spec.ts src/tools/hub-routing.spec.ts",
+    "test": "node --test -r ts-node/register src/chat/chat.regression.spec.ts src/chat/guardrails/pii-masker.spec.ts src/tools/hub-routing.spec.ts src/tools/delivery-eta.spec.ts",
     "test:integration": "node -r ts-node/register test/chat-flows.integration.ts",
     "test:routing:integration": "node -r ts-node/register test/ward-hub.integration.ts"
   },

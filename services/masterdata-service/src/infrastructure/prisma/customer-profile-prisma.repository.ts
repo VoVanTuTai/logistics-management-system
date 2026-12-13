@@ -132,10 +132,18 @@ export class CustomerProfilePrismaRepository extends CustomerProfileRepository {
   ): Prisma.CustomerProfileCreateInput {
     return {
       userId: input.userId.trim(),
-      fullName: input.fullName.trim(),
+      fullName: (input.fullName || input.userId).trim(),
       phone: input.phone ? input.phone.trim() : null,
       email: input.email ? input.email.trim() : null,
       defaultAddress: input.defaultAddress ? input.defaultAddress.trim() : null,
+      bankName: input.bankName ? input.bankName.trim() : null,
+      bankCode: input.bankCode ? input.bankCode.trim().toUpperCase() : null,
+      bankAccountNumber: input.bankAccountNumber
+        ? input.bankAccountNumber.trim().replace(/\s+/g, '')
+        : null,
+      bankAccountHolder: input.bankAccountHolder
+        ? input.bankAccountHolder.trim().toUpperCase()
+        : null,
     };
   }
 
@@ -148,7 +156,7 @@ export class CustomerProfilePrismaRepository extends CustomerProfileRepository {
       data.userId = input.userId.trim();
     }
 
-    if (input.fullName !== undefined) {
+    if (input.fullName !== undefined && input.fullName.trim().length > 0) {
       data.fullName = input.fullName.trim();
     }
 
@@ -164,6 +172,26 @@ export class CustomerProfilePrismaRepository extends CustomerProfileRepository {
       data.defaultAddress = input.defaultAddress ? input.defaultAddress.trim() : null;
     }
 
+    if (input.bankName !== undefined) {
+      data.bankName = input.bankName ? input.bankName.trim() : null;
+    }
+
+    if (input.bankCode !== undefined) {
+      data.bankCode = input.bankCode ? input.bankCode.trim().toUpperCase() : null;
+    }
+
+    if (input.bankAccountNumber !== undefined) {
+      data.bankAccountNumber = input.bankAccountNumber
+        ? input.bankAccountNumber.trim().replace(/\s+/g, '')
+        : null;
+    }
+
+    if (input.bankAccountHolder !== undefined) {
+      data.bankAccountHolder = input.bankAccountHolder
+        ? input.bankAccountHolder.trim().toUpperCase()
+        : null;
+    }
+
     return data;
   }
 
@@ -175,6 +203,10 @@ export class CustomerProfilePrismaRepository extends CustomerProfileRepository {
       phone: record.phone,
       email: record.email,
       defaultAddress: record.defaultAddress,
+      bankName: record.bankName ?? null,
+      bankCode: record.bankCode ?? null,
+      bankAccountNumber: record.bankAccountNumber ?? null,
+      bankAccountHolder: record.bankAccountHolder ?? null,
       createdAt: record.createdAt,
       updatedAt: record.updatedAt,
     };

@@ -8,7 +8,23 @@ const AUTH_STORAGE_KEY = 'ops-web.auth-session';
 const ACCESS_TOKEN_REFRESH_WINDOW_MS = 60_000;
 const CLIENT_SESSION_TTL_MS = 24 * 60 * 60 * 1000;
 const REFRESH_FAILURE_RECOVERY_DELAY_MS = 300;
-const OPS_ALLOWED_ROLES = new Set(['SYSTEM_ADMIN', 'OPS_ADMIN', 'OPS_VIEWER', 'OPS_MANAGER']);
+const OPS_ALLOWED_ROLES = new Set([
+  'SYSTEM_ADMIN',
+  'ADMIN',
+  'OPS',
+  'OPS_ADMIN',
+  'OPS_VIEWER',
+  'OPS_MANAGER',
+  'OPS_STAFF',
+  'HQ_OPS',
+  'REGIONAL_OPS',
+  'PROVINCIAL_OPS',
+  'HUB_OPS',
+  'DISPATCHER',
+  'SORTER',
+  'INVENTORY_CLERK',
+  'CUSTOMER_SERVICE_OPS',
+]);
 
 let refreshSessionPromise: Promise<AuthSessionDto> | null = null;
 
@@ -138,6 +154,14 @@ export function getStoredAuthSession(): AuthSessionDto | null {
   }
 }
 
+function getVietnamDateKey(dateMs: number): string {
+  const vnTime = new Date(dateMs + 7 * 60 * 60 * 1000);
+  const year = vnTime.getUTCFullYear();
+  const month = String(vnTime.getUTCMonth() + 1).padStart(2, '0');
+  const day = String(vnTime.getUTCDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
 function isClientSessionExpired(): boolean {
   const raw = localStorage.getItem(AUTH_STORAGE_KEY);
   if (!raw) {
@@ -151,7 +175,14 @@ function isClientSessionExpired(): boolean {
     }
 
     const storedAt = new Date(parsed.storedAt).getTime();
-    return Number.isNaN(storedAt) || Date.now() - storedAt >= CLIENT_SESSION_TTL_MS;
+    if (Number.isNaN(storedAt)) {
+      return true;
+    }
+    const now = Date.now();
+    return (
+      now - storedAt >= CLIENT_SESSION_TTL_MS ||
+      getVietnamDateKey(storedAt) !== getVietnamDateKey(now)
+    );
   } catch {
     return true;
   }
@@ -203,9 +234,11 @@ export async function refreshAuthSession(
       }
 
       await clearAuthSession();
-      useAuthStore
-        .getState()
-        .setAuthError('Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.');
+      const reasonMessage =
+        error instanceof Error && error.message.trim().length > 0
+          ? error.message
+          : 'Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.';
+      useAuthStore.getState().setAuthError(reasonMessage);
       throw error;
     })
     .finally(() => {

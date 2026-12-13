@@ -1,9 +1,6 @@
 import React from 'react';
 import {
   ActivityIndicator,
-  Alert,
-  Image,
-  Modal,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -12,10 +9,13 @@ import {
   View,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { CameraView, useCameraPermissions } from 'expo-camera';
 import { useQueryClient } from '@tanstack/react-query';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 
+import {
+  IssueEvidenceSection,
+  type IssueEvidenceItem,
+} from '../../components/media/IssueEvidenceSection';
 import { Card } from '../../components/ui/Card';
 import { Screen } from '../../components/ui/Screen';
 import { submitDeliveryFailAction } from '../../features/delivery/delivery-fail.api';
@@ -98,12 +98,6 @@ const RESCHEDULE_TIME_SLOTS = [
   { value: '14:00', label: 'Ca chiều (14:00)' },
   { value: '18:30', label: 'Ca tối (18:30)' },
 ] as const;
-
-interface LocalAttachment {
-  uri: string;
-  type: string;
-  name: string;
-}
 
 function formatYmdLocal(date: Date): string {
   const yyyy = date.getFullYear();
@@ -236,8 +230,6 @@ export function TaskIssueScreen({ navigation, route }: Props): React.JSX.Element
   const session = useAppStore((state) => state.session);
   const setGlobalError = useAppStore((state) => state.setGlobalError);
   const queryClient = useQueryClient();
-  const [permission, requestPermission] = useCameraPermissions();
-  const cameraRef = React.useRef<CameraView | null>(null);
   const taskQuery = useTaskDetailQuery({
     accessToken: session?.tokens.accessToken ?? null,
     taskId: route.params.taskId ?? '',
@@ -258,9 +250,7 @@ export function TaskIssueScreen({ navigation, route }: Props): React.JSX.Element
     RESCHEDULE_TIME_SLOTS[0].value,
   );
   const [note, setNote] = React.useState('');
-  const [attachments, setAttachments] = React.useState<LocalAttachment[]>([]);
-  const [cameraVisible, setCameraVisible] = React.useState(false);
-  const [capturing, setCapturing] = React.useState(false);
+  const [attachments, setAttachments] = React.useState<IssueEvidenceItem[]>([]);
   const [submitMessage, setSubmitMessage] = React.useState<string | null>(null);
   const [submitIsError, setSubmitIsError] = React.useState(false);
   const [isSubmitting, setIsSubmitting] = React.useState(false);
@@ -293,66 +283,6 @@ export function TaskIssueScreen({ navigation, route }: Props): React.JSX.Element
     selectedIssue.source === 'SCAN_ISSUE' &&
     selectedIssue.issueCategory === 'PHYSICAL';
   const todayYmd = getTodayYmd();
-
-  const openCamera = React.useCallback(async () => {
-    if (!permission?.granted) {
-      const result = await requestPermission();
-      if (!result.granted) {
-        Alert.alert(
-          'Cần quyền camera',
-          'Vui lòng cấp quyền camera để chụp minh chứng.',
-        );
-        return;
-      }
-    }
-
-    setCameraVisible(true);
-  }, [permission?.granted, requestPermission]);
-
-  const captureAttachment = React.useCallback(async () => {
-    if (!cameraRef.current) {
-      return;
-    }
-
-    setCapturing(true);
-    try {
-      const picture = await cameraRef.current.takePictureAsync({
-        quality: 0.6,
-        base64: true,
-      });
-
-      const capturedUri = picture.base64
-        ? `data:image/jpeg;base64,${picture.base64}`
-        : picture.uri;
-
-      if (!capturedUri) {
-        throw new Error('Không chụp được minh chứng.');
-      }
-
-      setAttachments((current) => [
-        ...current,
-        {
-          uri: capturedUri,
-          type: 'image',
-          name: `issue-${Date.now()}.jpg`,
-        },
-      ]);
-      setCameraVisible(false);
-      setSubmitMessage(null);
-      setSubmitIsError(false);
-    } catch (error) {
-      setSubmitIsError(true);
-      setSubmitMessage(
-        error instanceof Error ? error.message : 'Không chụp được minh chứng.',
-      );
-    } finally {
-      setCapturing(false);
-    }
-  }, []);
-
-  const removeAttachment = (uri: string) => {
-    setAttachments((current) => current.filter((item) => item.uri !== uri));
-  };
 
   const exitAfterSuccess = React.useCallback(() => {
     setTimeout(() => {
@@ -462,8 +392,12 @@ export function TaskIssueScreen({ navigation, route }: Props): React.JSX.Element
       const rescheduleLabel = isCustomerReschedule
         ? ` | Hẹn giao lại: ${formatDdMmYyyy(rescheduleDate)} ${rescheduleSlot}`
         : '';
+      const photoCount = attachments.filter((item) => item.type === 'image').length;
+      const videoCount = attachments.filter((item) => item.type === 'video').length;
       const attachmentNote =
-        attachments.length > 0 ? ` | Minh chứng ảnh: ${attachments.length}` : '';
+        attachments.length > 0
+          ? ` | Minh chứng: ${photoCount} ảnh${videoCount > 0 ? `, ${videoCount} video` : ''}`
+          : '';
 
       const payload: DeliveryFailPayload = {
         shipmentCode: resolvedShipmentCode,
@@ -487,6 +421,11 @@ export function TaskIssueScreen({ navigation, route }: Props): React.JSX.Element
         startReturn: false,
         rescheduleAt: rescheduleAtIso,
         nextDeliveryAt: rescheduleAtIso,
+        attachments: attachments.map<IssueAttachmentPayload>((attachment) => ({
+          uri: attachment.uri,
+          type: attachment.type,
+          name: attachment.name,
+        })),
       };
 
       try {
@@ -812,47 +751,16 @@ export function TaskIssueScreen({ navigation, route }: Props): React.JSX.Element
             />
           </Card>
 
-          <Card>
-            <View style={styles.evidenceHeader}>
-              <View>
-                <Text style={styles.sectionTitle}>Minh chứng</Text>
-                <Text style={styles.sectionHint}>
-                  Ảnh ngoại quan hoặc hiện trường giao hàng.
-                </Text>
-              </View>
-              <Pressable
-                onPress={() => void openCamera()}
-                style={styles.secondaryButton}
-              >
-                <Ionicons
-                  name="camera-outline"
-                  size={16}
-                  color={theme.colors.primary}
-                />
-                <Text style={styles.secondaryButtonText}>Chụp ảnh</Text>
-              </Pressable>
-            </View>
-            {attachments.length === 0 ? (
-              <Text style={styles.emptyEvidenceText}>Chưa có minh chứng.</Text>
-            ) : (
-              <View style={styles.attachmentGrid}>
-                {attachments.map((attachment) => (
-                  <View key={attachment.uri} style={styles.attachmentItem}>
-                    <Image
-                      source={{ uri: attachment.uri }}
-                      style={styles.attachmentImage}
-                    />
-                    <Pressable
-                      onPress={() => removeAttachment(attachment.uri)}
-                      style={styles.removeAttachmentButton}
-                    >
-                      <Ionicons name="close" size={14} color="#FFFFFF" />
-                    </Pressable>
-                  </View>
-                ))}
-              </View>
-            )}
-          </Card>
+          <IssueEvidenceSection
+            attachments={attachments}
+            onChange={setAttachments}
+            filePrefix="task-issue"
+            hint="Chụp tối đa 6 ảnh và quay tối đa 2 video ngoại quan/hiện trường giao hàng. Bấm nút X để xoá từng tệp."
+            onErrorMessage={(errText) => {
+              setSubmitIsError(true);
+              setSubmitMessage(errText);
+            }}
+          />
 
           {submitMessage ? (
             <Card
@@ -892,53 +800,6 @@ export function TaskIssueScreen({ navigation, route }: Props): React.JSX.Element
           </Pressable>
         </View>
       </View>
-
-      <Modal
-        visible={cameraVisible}
-        animationType="slide"
-        onRequestClose={() => setCameraVisible(false)}
-      >
-        <View style={styles.cameraModal}>
-          {permission?.granted ? (
-            <CameraView
-              ref={cameraRef}
-              style={styles.cameraPreview}
-              facing="back"
-            />
-          ) : (
-            <View style={styles.cameraPermissionBlock}>
-              <Text style={styles.cameraPermissionText}>
-                Chưa có quyền camera. Vui lòng cấp quyền để tiếp tục.
-              </Text>
-              <Pressable
-                onPress={requestPermission}
-                style={styles.secondaryButton}
-              >
-                <Text style={styles.secondaryButtonText}>Cấp quyền</Text>
-              </Pressable>
-            </View>
-          )}
-          <View style={styles.cameraFooter}>
-            <Pressable
-              onPress={() => setCameraVisible(false)}
-              style={[styles.cameraActionButton, styles.cameraCancelButton]}
-            >
-              <Text style={styles.cameraActionText}>Đóng</Text>
-            </Pressable>
-            <Pressable
-              onPress={() => void captureAttachment()}
-              disabled={capturing || !permission?.granted}
-              style={[styles.cameraActionButton, styles.cameraCaptureButton]}
-            >
-              {capturing ? (
-                <ActivityIndicator color="#FFFFFF" />
-              ) : (
-                <Text style={styles.cameraActionText}>Chụp</Text>
-              )}
-            </Pressable>
-          </View>
-        </View>
-      </Modal>
     </Screen>
   );
 }

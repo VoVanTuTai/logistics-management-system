@@ -18,6 +18,7 @@ import { routePaths } from '../navigation/routes';
 import { useAuthStore } from '../store/authStore';
 import { NexusBrandLogo } from './NexusBrandLogo';
 import { AdminAuditLogPage } from '../pages/audit/AdminAuditLogPage';
+import { AiModelsMonitoringPage } from '../pages/ai-monitoring/AiModelsMonitoringPage';
 import { LoginPage } from '../pages/auth/LoginPage';
 import { AdminDashboardPage } from '../pages/dashboard/AdminDashboardPage';
 import { ConfigManagementPage } from '../pages/masterdata/ConfigManagementPage';
@@ -135,6 +136,7 @@ function AdminLayout(): React.JSX.Element {
       { label: 'Lý do lỗi NDR', to: routePaths.masterdataNdrReasons, testId: 'nav-ndr-reasons', icon: 'report_problem' },
       { label: 'Cấu hình tham số', to: routePaths.masterdataConfigs, testId: 'nav-configs', icon: 'tune' },
       { label: 'Điều khoản & Chính sách', to: routePaths.policies, testId: 'nav-policies', icon: 'gavel' },
+      { label: 'Giám sát Model AI', to: routePaths.aiModels, testId: 'nav-ai-models', icon: 'smart_toy' },
     ],
     [],
   );
@@ -178,7 +180,6 @@ function AdminLayout(): React.JSX.Element {
                 isActive ? 'admin-nav-link admin-nav-link-active' : 'admin-nav-link'
               }
             >
-              <span className="material-symbols-outlined nav-icon">{item.icon}</span>
               <span>{item.label}</span>
             </NavLink>
           ))}
@@ -195,7 +196,6 @@ function AdminLayout(): React.JSX.Element {
                 isActive ? 'admin-nav-link admin-nav-link-active' : 'admin-nav-link'
               }
             >
-              <span className="material-symbols-outlined nav-icon">{item.icon}</span>
               <span>{item.label}</span>
             </NavLink>
           ))}
@@ -205,8 +205,8 @@ function AdminLayout(): React.JSX.Element {
       <div className="admin-workspace">
         <header className="admin-topbar">
           <div className="admin-topbar-copy">
-            <h2>Trung Tâm Điều Hành Quản Trị Hệ Thống NEXUS</h2>
-            <p>Khu vực quản lý danh mục toàn quốc, tài khoản người dùng và cấu hình dịch vụ dùng chung.</p>
+            <h2>Quản trị hệ thống NEXUS</h2>
+            <p>Quản lý danh mục vận hành, tài khoản, phân quyền và cấu hình dịch vụ.</p>
           </div>
           <div className="admin-topbar-identity">
             <div className="admin-identity-card" title={`Quản trị viên: ${session?.user.username} · Role: SYSTEM_ADMIN`}>
@@ -216,53 +216,12 @@ function AdminLayout(): React.JSX.Element {
               <div className="admin-identity-meta">
                 <div className="admin-identity-user-line">
                   <strong>{session?.user.username ?? 'admin'}</strong>
-                  <span className="admin-pulse-dot" title="Hệ thống Audit Log hoạt động" />
                 </div>
-                <span className="admin-identity-role-label">QUẢN TRỊ VIÊN HỆ THỐNG</span>
+                <span className="admin-identity-role-label">SYSTEM_ADMIN · Toàn quốc</span>
               </div>
-            </div>
-            <div className="admin-topbar-badges">
-              <span className="admin-tag admin-tag--role" title="Vai trò hệ thống cao nhất">
-                ⚡ SYSTEM_ADMIN
-              </span>
-              <span className="admin-tag admin-tag--scope" title="Phạm vi tác quyền toàn mạng lưới">
-                🌐 TOÀN QUỐC (HQ)
-              </span>
-              <span className="admin-tag admin-tag--audit" title="Nhật ký Audit Log đang ghi nhận">
-                🛡️ AUDIT ACTIVE
-              </span>
             </div>
           </div>
         </header>
-
-        {/* Global Admin Security & Role Context Banner */}
-        <div className="admin-role-banner" role="banner">
-          <div className="admin-role-banner__left">
-            <div className="admin-role-banner__icon-wrap">
-              <span className="material-symbols-outlined" style={{ fontSize: '24px' }}>shield_lock</span>
-            </div>
-            <div className="admin-role-banner__text">
-              <div className="admin-role-banner__row">
-                <strong className="admin-role-banner__title">
-                  PHIÊN QUẢN TRỊ VIÊN TỐI CAO · {session?.user.username ?? 'admin'}
-                </strong>
-                <span className="admin-role-banner__role-pill">
-                  <span className="admin-pulse-dot" />
-                  <span>VAI TRÒ: SYSTEM_ADMIN</span>
-                </span>
-                <span className="admin-role-banner__scope-pill">
-                  <span>PHẠM VI: TOÀN QUỐC (HQ)</span>
-                </span>
-              </div>
-              <p className="admin-role-banner__desc">
-                Bạn đang thao tác với quyền Quản trị Trung tâm toàn hệ thống. Mọi thay đổi về Hub, Zone, Biểu phí, Tham số cấu hình và Ma trận phân quyền đều có hiệu lực tức thì trên toàn hệ sinh thái và được ghi lại vào <strong>Nhật ký Audit Log</strong>.
-              </p>
-            </div>
-          </div>
-          <div className="admin-role-banner__right">
-            <span className="admin-role-banner__badge">BẢO MẬT CẤP 1 (RBAC ACTIVE)</span>
-          </div>
-        </div>
 
         <main className="admin-main-panel" data-testid="admin-main">
           <Outlet />
@@ -295,6 +254,7 @@ export function AppRouter(): React.JSX.Element {
           <Route path={routePaths.masterdataNdrReasonsLeaf} element={<NdrReasonManagementPage />} />
           <Route path={routePaths.masterdataConfigsLeaf} element={<ConfigManagementPage />} />
           <Route path={routePaths.policiesLeaf} element={<PolicyManagementPage />} />
+          <Route path={routePaths.aiModelsLeaf} element={<AiModelsMonitoringPage />} />
           <Route path="terms" element={<Navigate to={routePaths.policies} replace />} />
         </Route>
       </Route>

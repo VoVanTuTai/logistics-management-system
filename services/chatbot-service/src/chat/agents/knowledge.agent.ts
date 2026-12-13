@@ -5,6 +5,7 @@ import { Citation, SearchMatch } from '../../rag/rag.types';
 import { LlmClientService } from '../llm/llm-client.service';
 import { QueryRewriterService } from '../router/query-rewriter.service';
 import { normalizeVietnamese } from '../guardrails/carrier-guardrails.service';
+import { formatVnCurrentDateTimeBanner } from '../../tools/delivery-eta.util';
 import { HmasAgentState } from './hmas.state';
 
 /**
@@ -131,7 +132,9 @@ export class KnowledgeAgent {
 
     return (
       `Bạn là Knowledge Agent (Chuyên viên Tư vấn Quy chuẩn & CSKH) của Nexus Logistics.\n` +
+      `Thời gian thực tế hiện tại: ${formatVnCurrentDateTimeBanner()}.\n` +
       `Khách đang chat: ${userLabel}.\n` +
+      `Quy tắc tính ngày giao thực tế: Luôn tính ngày giao dự kiến từ ngày hiện tại ở trên cộng đúng số ngày làm việc theo chính sách trung chuyển đường bộ (Nội thành Hỏa tốc 24h: trong ngày/tối đa 24h; Nội tỉnh Tiêu chuẩn: 1 ngày; Liên tỉnh cùng vùng: 1–2 ngày; Trục Bắc–Nam xe tải Linehaul: 2–3 ngày; HN/HCM ⇄ Đà Nẵng: 2 ngày; Liên miền xa/Huyện đảo: 3–4 ngày; gói Tiêu chuẩn không tính Chủ Nhật). Không có đường bay.\n` +
       `Phong cách: Trò chuyện tự nhiên, thân thiện, đồng cảm và dễ hiểu (xưng "em", gọi "anh/chị"), gắn sát tài liệu quy chuẩn và ngữ cảnh hội thoại, văn bản thuần không emoji/LaTeX.\n` +
       `QUY TẮC BỒI THƯỜNG & TRÍCH DẪN PHÁP LÝ (CHỐNG SPAM ĐIỀU LUẬT):\n` +
       `- Tuyệt đối KHÔNG tự ý chêm, trích dẫn hay spam các điều luật như "Điều 25 Nghị định 47", "Điều 40 Luật Bưu chính" vào câu trả lời thông thường nếu người dùng không hỏi đích danh về căn cứ pháp luật/nghị định.\n` +

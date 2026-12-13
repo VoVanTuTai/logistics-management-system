@@ -1,22 +1,72 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Alert, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { Ionicons } from '@expo/vector-icons';
 
 import { PrimaryButton } from '../../components/PrimaryButton';
+import { ShippingPaymentModal } from '../../components/ShippingPaymentModal';
 import type { RootStackParamList } from '../../navigation/types';
 import { shipmentApi } from '../../services/api/shipment.api';
 import { authStore } from '../../store/authStore';
 import { colors, shadows, spacing } from '../../theme';
 import type { OrderModel, ShipmentStatus } from '../../types';
 import { copyToClipboard } from '../../utils/clipboard';
+import { resolveOrderPayment } from '../../utils/shippingPayment';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'CreateOrderSuccess'>;
 
 export function CreateOrderSuccessScreen({ route, navigation }: Props): React.JSX.Element {
-  const { orderCode } = route.params;
+  const {
+    orderCode,
+    shippingFeeVnd = 0,
+    codAmountVnd = 0,
+    payerType = 'SENDER',
+    shippingPaymentMethod = 'VIETQR',
+  } = route.params;
   const [loadingDetail, setLoadingDetail] = useState(false);
   const [cancelling, setCancelling] = useState(false);
+  const requiresVietQrPayment =
+    payerType === 'SENDER' && shippingPaymentMethod === 'VIETQR' && shippingFeeVnd > 0;
+  const [showVietQrModal, setShowVietQrModal] = useState(requiresVietQrPayment);
+  const [isShippingPaid, setIsShippingPaid] = useState(false);
+  const isAwaitingPayment = requiresVietQrPayment && !isShippingPaid;
+
+  // Tiếp tục tự động kiểm tra nếu khách đóng popup nhưng đã chuyển khoản trên app ngân hàng
+  useEffect(() => {
+    if (!isAwaitingPayment) return;
+    const token = authStore.getAccessToken();
+    if (!token) return;
+    let active = true;
+
+    const checkStatus = async () => {
+      try {
+        const shipment = await shipmentApi.getShipmentByCode(token, orderCode);
+        if (!active || !shipment) return;
+        const pay = resolveOrderPayment(
+          (shipment.metadata as Record<string, any>) || {},
+          shippingFeeVnd,
+          codAmountVnd,
+        );
+        if (
+          pay.shippingPaymentStatus === 'PAID' &&
+          String(shipment.currentStatus || '').toUpperCase() !== 'AWAITING_PAYMENT'
+        ) {
+          setIsShippingPaid(true);
+        }
+      } catch {
+        // Ignore transient errors
+      }
+    };
+
+    const timer = setInterval(() => {
+      void checkStatus();
+    }, 4000);
+
+    return () => {
+      active = false;
+      clearInterval(timer);
+    };
+  }, [isAwaitingPayment, orderCode, shippingFeeVnd, codAmountVnd]);
 
   const handlePromptCancel = () => {
     Alert.alert(
@@ -88,6 +138,12 @@ export function CreateOrderSuccessScreen({ route, navigation }: Props): React.JS
         [receiver.addressDetail, receiver.ward, receiver.province].filter(Boolean).join(', ') ||
         'Chưa có địa chỉ';
 
+      const resolvedPay = resolveOrderPayment(
+        meta,
+        Number(meta.estimatedFee || meta.shippingFee || meta.pricing?.totalFee || shippingFeeVnd) || 18000,
+        Number(meta.codAmount || pkg.codAmount || codAmountVnd) || 0,
+      );
+
       const orderModel: OrderModel = {
         id: shipment.id,
         code: shipment.code,
@@ -114,12 +170,17 @@ export function CreateOrderSuccessScreen({ route, navigation }: Props): React.JS
         itemName: pkg.itemName || pkg.itemType || 'Hàng hóa bưu gửi',
         weightKg: Number(pkg.weightKg) || 0.5,
         declaredValueVnd: Number(pkg.declaredValue) || 0,
-        codAmountVnd: Number(meta.codAmount || pkg.codAmount) || 0,
-        shippingFeeVnd: Number(meta.estimatedFee || meta.shippingFee || meta.pricing?.totalFee) || 18000,
+        codAmountVnd: resolvedPay.codAmount,
+        shippingFeeVnd: resolvedPay.shippingFee,
+        payerType: resolvedPay.payerType,
+        shippingPaymentMethod: resolvedPay.shippingPaymentMethod,
+        shippingPaymentStatus: isShippingPaid ? 'PAID' : resolvedPay.shippingPaymentStatus,
+        receiverPayableVnd: resolvedPay.receiverPayableAmount,
         status: (shipment.currentStatus as ShipmentStatus) || 'CREATED',
         createdAt: shipment.createdAt,
         updatedAt: shipment.updatedAt,
         timeline: [],
+        metadata: meta,
       };
 
       navigation.replace('OrderDetail', { order: orderModel });
@@ -138,11 +199,21 @@ export function CreateOrderSuccessScreen({ route, navigation }: Props): React.JS
     <View style={styles.container}>
       <View style={styles.card}>
         <View style={styles.checkCircle}>
-          <Ionicons name="checkmark-circle" size={80} color={colors.success} />
+          <Ionicons
+            name={isAwaitingPayment ? 'time-outline' : 'checkmark-circle'}
+            size={80}
+            color={isAwaitingPayment ? '#D97706' : colors.success}
+          />
         </View>
 
-        <Text style={styles.title}>Tạo đơn hàng thành công!</Text>
-        <Text style={styles.subtitle}>Đơn hàng của quý khách đã được ghi nhận vào hệ thống NEXUS Express.</Text>
+        <Text style={styles.title}>
+          {isAwaitingPayment ? 'Đơn hàng đang chờ thanh toán' : 'Tạo đơn hàng thành công!'}
+        </Text>
+        <Text style={styles.subtitle}>
+          {isAwaitingPayment
+            ? 'Đơn đã được lưu vào danh sách ở trạng thái Chờ thanh toán (chưa được tạo vận hành). Vui lòng quét mã VietQR để hệ thống tự động tạo đơn.'
+            : 'Đơn hàng của quý khách đã được ghi nhận vào hệ thống NEXUS Express.'}
+        </Text>
 
         <TouchableOpacity
           activeOpacity={0.8}
@@ -156,6 +227,38 @@ export function CreateOrderSuccessScreen({ route, navigation }: Props): React.JS
           </View>
           <Text style={styles.copyHint}>Bấm vào đây để sao chép mã đơn</Text>
         </TouchableOpacity>
+
+        {payerType === 'SENDER' && shippingFeeVnd > 0 ? (
+          isShippingPaid ? (
+            <View style={styles.paidBadgeBox}>
+              <Ionicons name="checkmark-circle" size={18} color="#047857" />
+              <Text style={styles.paidBadgeText}>
+                Đã thanh toán cước {shippingFeeVnd.toLocaleString('vi-VN')}đ qua VietQR
+              </Text>
+            </View>
+          ) : (
+            <TouchableOpacity
+              activeOpacity={0.85}
+              style={styles.payNowCard}
+              onPress={() => setShowVietQrModal(true)}
+            >
+              <View style={styles.payNowLeft}>
+                <Ionicons name="qr-code" size={22} color="#1D4ED8" />
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.payNowTitle}>
+                    Thanh toán cước VietQR ({shippingFeeVnd.toLocaleString('vi-VN')}đ)
+                  </Text>
+                  <Text style={styles.payNowSub}>
+                    {codAmountVnd === 0
+                      ? 'Người gửi trả cước — Người nhận sẽ trả 0đ khi nhận'
+                      : `Người gửi trả cước — Người nhận chỉ trả ${codAmountVnd.toLocaleString('vi-VN')}đ COD`}
+                  </Text>
+                </View>
+              </View>
+              <Ionicons name="chevron-forward" size={18} color="#1D4ED8" />
+            </TouchableOpacity>
+          )
+        ) : null}
 
         <View style={styles.btnStack}>
           <PrimaryButton
@@ -185,6 +288,15 @@ export function CreateOrderSuccessScreen({ route, navigation }: Props): React.JS
           </TouchableOpacity>
         </View>
       </View>
+
+      <ShippingPaymentModal
+        visible={showVietQrModal}
+        orderCode={orderCode}
+        shippingFee={shippingFeeVnd}
+        codAmount={codAmountVnd}
+        onClose={() => setShowVietQrModal(false)}
+        onPaymentConfirmed={() => setIsShippingPaid(true)}
+      />
     </View>
   );
 }
@@ -271,5 +383,53 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontWeight: '700',
     color: colors.danger,
+  },
+  payNowCard: {
+    width: '100%',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: '#EFF6FF',
+    borderWidth: 1.5,
+    borderColor: '#93C5FD',
+    borderRadius: 14,
+    padding: 12,
+    marginBottom: spacing.lg,
+    gap: 8,
+  },
+  payNowLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    flex: 1,
+  },
+  payNowTitle: {
+    fontSize: 13,
+    fontWeight: '800',
+    color: '#1E3A8A',
+  },
+  payNowSub: {
+    fontSize: 11,
+    color: '#1D4ED8',
+    marginTop: 2,
+  },
+  paidBadgeBox: {
+    width: '100%',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    backgroundColor: '#ECFDF5',
+    borderWidth: 1,
+    borderColor: '#A7F3D0',
+    borderRadius: 12,
+    paddingVertical: 10,
+    paddingHorizontal: 12,
+    marginBottom: spacing.lg,
+  },
+  paidBadgeText: {
+    fontSize: 12.5,
+    fontWeight: '800',
+    color: '#047857',
   },
 });

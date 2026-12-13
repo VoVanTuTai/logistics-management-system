@@ -1,4 +1,5 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { customerApiClient } from '../services/api/client';
 import { authStore } from './authStore';
 
 export interface CustomerBankAccount {
@@ -20,6 +21,36 @@ function resolveStorageKey(): string {
   return `${STORAGE_PREFIX}_GUEST`;
 }
 
+async function syncBankAccountToBackend(
+  account: Omit<CustomerBankAccount, 'updatedAt'> | null,
+): Promise<void> {
+  const token = authStore.getAccessToken();
+  const user = authStore.getUser();
+  const userId = user?.id || user?.username;
+  if (!token || !userId) return;
+
+  try {
+    await customerApiClient.request(
+      `/customer/masterdata/customer-profiles/by-user-id/${encodeURIComponent(userId)}`,
+      {
+        method: 'PUT',
+        accessToken: token,
+        body: {
+          userId,
+          fullName: user?.displayName || account?.accountHolder || userId,
+          phone: user?.phone || user?.username || null,
+          bankName: account?.bankName ?? null,
+          bankCode: account?.bankCode ?? null,
+          bankAccountNumber: account?.accountNumber ?? null,
+          bankAccountHolder: account?.accountHolder ?? null,
+        },
+      },
+    );
+  } catch {
+    // Non-blocking: local AsyncStorage remains source of truth offline
+  }
+}
+
 export const POPULAR_BANKS = [
   { code: 'VCB', name: 'Vietcombank', fullName: 'Ngân hàng TMCP Ngoại thương Việt Nam' },
   { code: 'MB', name: 'MBBank', fullName: 'Ngân hàng TMCP Quân đội' },
@@ -37,8 +68,34 @@ export const POPULAR_BANKS = [
 
 export const bankAccountStore = {
   getBankAccount: async (): Promise<CustomerBankAccount | null> => {
+    const key = resolveStorageKey();
+    const token = authStore.getAccessToken();
+    const user = authStore.getUser();
+    const userId = user?.id || user?.username;
+
+    if (token && userId) {
+      try {
+        const profile = await customerApiClient.request<any>(
+          `/customer/masterdata/customer-profiles/by-user-id/${encodeURIComponent(userId)}`,
+          { method: 'GET', accessToken: token },
+        );
+        if (profile?.bankAccountNumber) {
+          const remoteAccount: CustomerBankAccount = {
+            bankName: profile.bankName || '',
+            bankCode: profile.bankCode || 'MB',
+            accountNumber: profile.bankAccountNumber,
+            accountHolder: profile.bankAccountHolder || profile.fullName || '',
+            updatedAt: profile.updatedAt || new Date().toISOString(),
+          };
+          await AsyncStorage.setItem(key, JSON.stringify(remoteAccount));
+          return remoteAccount;
+        }
+      } catch {
+        // Fallback to local AsyncStorage cache
+      }
+    }
+
     try {
-      const key = resolveStorageKey();
       const raw = await AsyncStorage.getItem(key);
       if (!raw) return null;
       return JSON.parse(raw);
@@ -58,11 +115,13 @@ export const bankAccountStore = {
       updatedAt: new Date().toISOString(),
     };
     await AsyncStorage.setItem(key, JSON.stringify(account));
+    await syncBankAccountToBackend(account);
     return account;
   },
 
   deleteBankAccount: async (): Promise<void> => {
     const key = resolveStorageKey();
     await AsyncStorage.removeItem(key);
+    await syncBankAccountToBackend(null);
   },
 };

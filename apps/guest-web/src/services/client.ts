@@ -1,3 +1,5 @@
+import { useAuthStore } from '../store/useAuthStore';
+
 const rawGatewayBaseUrl = (
   import.meta.env.VITE_GATEWAY_BFF_URL ||
   import.meta.env.VITE_GATEWAY_BASE_URL ||
@@ -82,6 +84,16 @@ export async function apiClient<T>(
         if (typeof data.message === 'string') errorMessage = data.message;
         else if (Array.isArray(data.message) && data.message.length > 0) errorMessage = data.message.join(', ');
         else if (typeof data.error === 'string') errorMessage = data.error;
+      }
+      if (
+        response.status === 401 &&
+        options.accessToken &&
+        !path.includes('/auth/login')
+      ) {
+        const authState = useAuthStore.getState();
+        if (authState.token && authState.token === options.accessToken) {
+          authState.logout(errorMessage);
+        }
       }
       throw new ApiError({
         message: errorMessage,

@@ -28,11 +28,15 @@ import {
   FileText,
   RefreshCw,
   Clock,
+  Calendar,
   Send,
   Eye,
   Lock,
   Phone,
   LogIn,
+  QrCode,
+  ShieldCheck,
+  CreditCard,
 } from 'lucide-react';
 import { useAuthStore } from '../store/useAuthStore';
 import { ZaloIcon } from './ZaloIcon';
@@ -41,6 +45,485 @@ import {
   resolveHubForAddress,
   parseWardAndDistrict,
 } from '../utils/vietnamAdministrativeData';
+
+export interface RedeliveryDateOption {
+  isoDate: string;
+  label: string;
+  shortLabel: string;
+  weekday: string;
+}
+
+export interface RedeliveryConfirmationData {
+  trackingCode: string;
+  preferredTime: string;
+  selectedDate?: string;
+  selectedTimeSlot?: string;
+  minDate?: string;
+  maxDate?: string;
+  maxHoldDays?: number;
+  allowedDates?: RedeliveryDateOption[];
+  timeSlots?: string[];
+  holdPolicyText?: string;
+  itemName?: string;
+  receiverName?: string;
+  receiverPhone?: string;
+  receiverAddress?: string;
+  destinationHubName?: string;
+  currentStatusText?: string;
+  feePolicy: string;
+}
+
+export interface RedeliverySubmitPayload {
+  trackingCode: string;
+  selectedDate: string;
+  timeSlot: string;
+  preferredTime: string;
+}
+
+export interface OrderPaymentQrData {
+  paymentRef: string;
+  transferMemo: string;
+  amount: number;
+  codAmount: number;
+  bankName: string;
+  accountNumber: string;
+  accountName: string;
+  bin: string;
+  qrUrl: string;
+  expiresAt: string;
+  orderSummary?: {
+    senderName?: string;
+    senderPhone?: string;
+    receiverName?: string;
+    receiverPhone?: string;
+    itemName?: string;
+    weightKg?: number;
+    senderHubCode?: string;
+    senderHubName?: string;
+    receiverHubCode?: string;
+    receiverHubName?: string;
+  };
+}
+
+const InlineOrderPaymentQrCard: React.FC<{
+  qr: OrderPaymentQrData;
+  resolved?: 'PAID' | 'CANCELLED';
+  disabled?: boolean;
+  onConfirmPaid: () => void;
+  onCancel: () => void;
+}> = ({ qr, resolved, disabled, onConfirmPaid, onCancel }) => {
+  const [copiedField, setCopiedField] = useState<'acc' | 'memo' | null>(null);
+
+  const handleCopy = (value: string, field: 'acc' | 'memo') => {
+    try {
+      navigator.clipboard.writeText(value);
+      setCopiedField(field);
+      setTimeout(() => setCopiedField(null), 1800);
+    } catch {
+      // Ignore clipboard errors in non-HTTPS contexts
+    }
+  };
+
+  return (
+    <div className="mt-3 p-3.5 bg-gradient-to-b from-blue-50/90 to-white border border-blue-200 rounded-2xl space-y-2.5 text-xs shadow-xs">
+      <div className="flex items-center justify-between gap-2 pb-2 border-b border-blue-200/70">
+        <div className="flex items-center gap-1.5 font-bold text-blue-900">
+          <QrCode className="h-4 w-4 text-blue-600 shrink-0" />
+          <span>Thanh toán cước VietQR</span>
+        </div>
+        {resolved === 'PAID' ? (
+          <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 font-semibold">
+            Đã xác nhận thanh toán
+          </span>
+        ) : resolved === 'CANCELLED' ? (
+          <span className="text-[10px] px-2 py-0.5 rounded-full bg-slate-200 text-slate-700 font-semibold">
+            Đã hủy
+          </span>
+        ) : (
+          <span className="text-[10px] px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 font-semibold">
+            Chờ thanh toán • Chưa tạo đơn
+          </span>
+        )}
+      </div>
+
+      {/* Amount summary */}
+      <div className="p-2.5 rounded-xl bg-blue-600 text-white flex items-center justify-between gap-2">
+        <div>
+          <span className="text-[10px] uppercase tracking-wider text-blue-100 block font-semibold">
+            Cước người gửi thanh toán
+          </span>
+          <span className="text-base font-extrabold font-mono">
+            {Number(qr.amount || 0).toLocaleString('vi-VN')} đ
+          </span>
+        </div>
+        <div className="text-right">
+          <span className="text-[10px] text-blue-100 block">Người nhận trả khi giao</span>
+          <span className="text-[11px] font-bold font-mono">
+            {Number(qr.codAmount || 0) > 0
+              ? `${Number(qr.codAmount).toLocaleString('vi-VN')} đ (COD)`
+              : '0 đ'}
+          </span>
+        </div>
+      </div>
+
+      {!resolved && (
+        <>
+          {/* QR image */}
+          <div className="flex flex-col items-center py-1">
+            <div className="bg-white p-2 rounded-xl border border-slate-200 shadow-xs">
+              <img
+                src={qr.qrUrl}
+                alt={`VietQR thanh toán cước ${qr.paymentRef}`}
+                className="w-44 h-44 object-contain"
+              />
+            </div>
+            <span className="text-[10px] text-slate-500 mt-1 text-center">
+              Mở App Ngân hàng bất kỳ để quét mã VietQR Napas 247
+            </span>
+          </div>
+
+          {/* Bank details */}
+          <div className="space-y-1.5 bg-slate-50 border border-slate-200/80 rounded-xl p-2.5 text-[11px]">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-slate-500">Ngân hàng</span>
+              <span className="font-semibold text-slate-900">{qr.bankName}</span>
+            </div>
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-slate-500">Số tài khoản</span>
+              <div className="flex items-center gap-1.5">
+                <code className="font-mono font-bold text-slate-900">{qr.accountNumber}</code>
+                <button
+                  type="button"
+                  onClick={() => handleCopy(qr.accountNumber, 'acc')}
+                  className="p-1 rounded bg-white border border-slate-200 hover:bg-blue-50 text-slate-600 hover:text-blue-700 transition cursor-pointer"
+                  title="Sao chép số tài khoản"
+                >
+                  {copiedField === 'acc' ? (
+                    <Check className="h-3 w-3 text-emerald-600" />
+                  ) : (
+                    <Copy className="h-3 w-3" />
+                  )}
+                </button>
+              </div>
+            </div>
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-slate-500">Chủ tài khoản</span>
+              <span className="font-semibold text-slate-900 text-right">{qr.accountName}</span>
+            </div>
+            <div className="pt-1 border-t border-slate-200">
+              <span className="text-[10px] font-semibold uppercase text-slate-500 block mb-1">
+                Nội dung chuyển khoản (bắt buộc giữ nguyên)
+              </span>
+              <div className="flex items-center justify-between gap-2 bg-white border border-blue-200 rounded-lg px-2 py-1.5">
+                <code className="font-mono font-extrabold text-blue-700 text-[11px] break-all">
+                  {qr.transferMemo}
+                </code>
+                <button
+                  type="button"
+                  onClick={() => handleCopy(qr.transferMemo, 'memo')}
+                  className="inline-flex items-center gap-1 text-[10px] font-bold text-blue-600 hover:text-blue-800 shrink-0 cursor-pointer"
+                >
+                  {copiedField === 'memo' ? (
+                    <>
+                      <Check className="h-3 w-3 text-emerald-600" />
+                      <span className="text-emerald-600">Đã chép</span>
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="h-3 w-3" />
+                      <span>Chép</span>
+                    </>
+                  )}
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div className="flex items-start gap-1.5 text-[10.5px] text-amber-900 bg-amber-50 border border-amber-200 rounded-lg p-2">
+            <ShieldCheck className="h-3.5 w-3.5 text-amber-600 shrink-0 mt-0.5" />
+            <span>
+              Đơn hàng <strong>chưa được tạo</strong>. Vui lòng hoàn tất chuyển khoản VietQR rồi bấm nút xác nhận bên dưới để hệ thống tạo đơn và cấp mã vận đơn.
+            </span>
+          </div>
+
+          <div className="pt-1 flex gap-2">
+            <button
+              type="button"
+              disabled={disabled}
+              onClick={onConfirmPaid}
+              className="flex-1 py-2 px-3 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 active:scale-95 text-white rounded-xl font-bold text-center shadow-xs transition cursor-pointer inline-flex items-center justify-center gap-1.5"
+            >
+              <CreditCard className="h-3.5 w-3.5" />
+              <span>Tôi đã thanh toán — Tạo đơn</span>
+            </button>
+            <button
+              type="button"
+              disabled={disabled}
+              onClick={onCancel}
+              className="py-2 px-3 border border-slate-300 hover:bg-slate-100 disabled:opacity-60 active:scale-95 text-slate-700 rounded-xl font-medium text-center transition cursor-pointer"
+            >
+              Hủy
+            </button>
+          </div>
+        </>
+      )}
+    </div>
+  );
+};
+
+const DEFAULT_REDELIVERY_SLOTS = [
+  'Sáng (08:30 - 11:30)',
+  'Chiều (13:30 - 17:30)',
+  'Tối (18:00 - 20:30)',
+  'Trong giờ hành chính',
+];
+
+function formatIsoDateVi(iso?: string): string {
+  if (!iso || !/^\d{4}-\d{2}-\d{2}$/.test(iso)) return iso || '';
+  const [y, m, d] = iso.split('-');
+  return `${d}/${m}/${y}`;
+}
+
+function buildFallbackRedeliveryDates(maxHoldDays = 5): RedeliveryDateOption[] {
+  const now = new Date();
+  const startOffset = now.getHours() < 17 ? 0 : 1;
+  const wdShort = ['CN', 'T2', 'T3', 'T4', 'T5', 'T6', 'T7'];
+  const wdFull = ['Chủ nhật', 'Thứ 2', 'Thứ 3', 'Thứ 4', 'Thứ 5', 'Thứ 6', 'Thứ 7'];
+  const out: RedeliveryDateOption[] = [];
+  for (let offset = startOffset; offset <= maxHoldDays; offset++) {
+    const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() + offset);
+    const yyyy = d.getFullYear();
+    const mm = String(d.getMonth() + 1).padStart(2, '0');
+    const dd = String(d.getDate()).padStart(2, '0');
+    const isoDate = `${yyyy}-${mm}-${dd}`;
+    const shortLabel = `${dd}/${mm}`;
+    const prefix = offset === 0 ? 'Hôm nay' : offset === 1 ? 'Ngày mai' : wdFull[d.getDay()];
+    out.push({
+      isoDate,
+      label: `${prefix} (${shortLabel})`,
+      shortLabel,
+      weekday: offset === 0 ? 'Hôm nay' : offset === 1 ? 'Ngày mai' : wdShort[d.getDay()],
+    });
+  }
+  return out;
+}
+
+const InlineRedeliveryCalendarForm: React.FC<{
+  conf: RedeliveryConfirmationData;
+  resolved?: 'CONFIRMED' | 'CANCELLED';
+  confirmedSummary?: string;
+  disabled?: boolean;
+  onConfirm: (payload: RedeliverySubmitPayload) => void;
+  onCancel: () => void;
+}> = ({ conf, resolved, confirmedSummary, disabled, onConfirm, onCancel }) => {
+  const maxHoldDays = conf.maxHoldDays || 5;
+  const allowedDates =
+    conf.allowedDates && conf.allowedDates.length > 0
+      ? conf.allowedDates
+      : buildFallbackRedeliveryDates(maxHoldDays);
+  const minDate = conf.minDate || allowedDates[0]?.isoDate || '';
+  const maxDate = conf.maxDate || allowedDates[allowedDates.length - 1]?.isoDate || '';
+  const timeSlots =
+    conf.timeSlots && conf.timeSlots.length > 0 ? conf.timeSlots : DEFAULT_REDELIVERY_SLOTS;
+
+  const initialDate =
+    conf.selectedDate && conf.selectedDate >= minDate && conf.selectedDate <= maxDate
+      ? conf.selectedDate
+      : allowedDates.find((d) => d.weekday === 'Ngày mai')?.isoDate || minDate;
+
+  const [selectedDate, setSelectedDate] = useState<string>(initialDate);
+  const [selectedTimeSlot, setSelectedTimeSlot] = useState<string>(
+    conf.selectedTimeSlot && timeSlots.includes(conf.selectedTimeSlot)
+      ? conf.selectedTimeSlot
+      : timeSlots[0],
+  );
+
+  const isDateInRange = Boolean(selectedDate) && selectedDate >= minDate && selectedDate <= maxDate;
+  const selectedFormatted = `${selectedTimeSlot} - Ngày ${formatIsoDateVi(selectedDate)}`;
+  const policyText =
+    conf.holdPolicyText ||
+    `Bưu cục phát giữ đơn miễn phí tối đa 0${maxHoldDays} ngày (từ ${formatIsoDateVi(minDate)} đến ${formatIsoDateVi(maxDate)}), hỗ trợ tối đa 03 lần phát miễn phí (0 VNĐ).`;
+
+  return (
+    <div className="mt-3 p-3 bg-blue-50/70 border border-blue-200/90 rounded-2xl space-y-2.5 text-xs shadow-xs">
+      <div className="font-semibold text-blue-900 flex items-center justify-between pb-1.5 border-b border-blue-200/60">
+        <span className="flex items-center gap-1.5">
+          <Calendar className="h-4 w-4 text-blue-600" />
+          Chọn lịch &amp; xác nhận hẹn giao lại
+        </span>
+        <span
+          className={`text-[10px] px-2 py-0.5 rounded-full font-medium ${
+            resolved === 'CONFIRMED'
+              ? 'bg-emerald-100 text-emerald-800'
+              : resolved === 'CANCELLED'
+              ? 'bg-slate-200 text-slate-600'
+              : 'bg-amber-100 text-amber-800'
+          }`}
+        >
+          {resolved === 'CONFIRMED'
+            ? 'Đã xác nhận'
+            : resolved === 'CANCELLED'
+            ? 'Đã hủy'
+            : 'Chờ chọn lịch'}
+        </span>
+      </div>
+
+      {/* Chính sách giữ đơn */}
+      <div className="p-2 rounded-xl bg-amber-50/90 border border-amber-200/80 text-[11px] text-amber-900 leading-relaxed">
+        <span className="font-semibold">Chính sách giữ đơn:</span> {policyText}
+      </div>
+
+      <div className="text-slate-600 space-y-1">
+        <div>
+          Mã vận đơn: <span className="font-semibold text-slate-900">{conf.trackingCode}</span>
+        </div>
+        {conf.itemName && (
+          <div>
+            Hàng hóa: <span className="font-medium text-slate-800">{conf.itemName}</span>
+          </div>
+        )}
+        {conf.receiverName && (
+          <div>
+            Người nhận:{' '}
+            <span className="font-medium text-slate-800">
+              {conf.receiverName}
+              {conf.receiverPhone ? ` (${conf.receiverPhone})` : ''}
+            </span>
+          </div>
+        )}
+        {conf.receiverAddress && (
+          <div>
+            Địa chỉ giao: <span className="font-medium text-slate-800">{conf.receiverAddress}</span>
+          </div>
+        )}
+      </div>
+
+      {resolved ? (
+        <div className="pt-1.5 border-t border-blue-100 space-y-1">
+          <div>
+            Lịch hẹn:{' '}
+            <span className="font-semibold text-blue-800">
+              {confirmedSummary || conf.preferredTime}
+            </span>
+          </div>
+          <div className="font-semibold text-emerald-700">Phí phát lại: {conf.feePolicy}</div>
+        </div>
+      ) : (
+        <div className="space-y-2.5 pt-1 border-t border-blue-200/60">
+          {/* Bước 1: Chọn ngày trong phạm vi chính sách */}
+          <div>
+            <div className="flex items-center justify-between mb-1.5">
+              <label className="font-semibold text-slate-800">
+                1. Chọn ngày giao lại ({formatIsoDateVi(minDate)} – {formatIsoDateVi(maxDate)})
+              </label>
+            </div>
+            <div className="grid grid-cols-3 gap-1.5 mb-2">
+              {allowedDates.map((d) => {
+                const active = selectedDate === d.isoDate;
+                return (
+                  <button
+                    key={d.isoDate}
+                    type="button"
+                    disabled={disabled}
+                    onClick={() => setSelectedDate(d.isoDate)}
+                    className={`py-1.5 px-2 rounded-lg border text-center transition cursor-pointer ${
+                      active
+                        ? 'bg-blue-600 border-blue-600 text-white font-semibold shadow-xs'
+                        : 'bg-white border-slate-200 text-slate-700 hover:border-blue-300 hover:bg-blue-50/60'
+                    }`}
+                  >
+                    <div className="text-[10px] opacity-90">{d.weekday}</div>
+                    <div className="text-[11px] font-semibold">{d.shortLabel}</div>
+                  </button>
+                );
+              })}
+            </div>
+            <input
+              type="date"
+              min={minDate}
+              max={maxDate}
+              value={selectedDate}
+              disabled={disabled}
+              onChange={(e) => setSelectedDate(e.target.value)}
+              className="w-full px-2.5 py-1.5 rounded-lg border border-blue-200 bg-white text-slate-800 text-xs font-medium focus:outline-none focus:ring-2 focus:ring-blue-400"
+            />
+            {!isDateInRange && (
+              <p className="mt-1 text-[11px] text-rose-600 font-medium">
+                Ngày chọn phải nằm trong phạm vi lưu kho tối đa 0{maxHoldDays} ngày ({formatIsoDateVi(minDate)} – {formatIsoDateVi(maxDate)}).
+              </p>
+            )}
+          </div>
+
+          {/* Bước 2: Chọn khung giờ */}
+          <div>
+            <label className="block font-semibold text-slate-800 mb-1.5">
+              2. Chọn khung giờ nhận hàng
+            </label>
+            <div className="grid grid-cols-2 gap-1.5">
+              {timeSlots.map((slot) => {
+                const active = selectedTimeSlot === slot;
+                return (
+                  <button
+                    key={slot}
+                    type="button"
+                    disabled={disabled}
+                    onClick={() => setSelectedTimeSlot(slot)}
+                    className={`py-1.5 px-2 rounded-lg border text-[11px] text-left transition cursor-pointer ${
+                      active
+                        ? 'bg-blue-600 border-blue-600 text-white font-semibold shadow-xs'
+                        : 'bg-white border-slate-200 text-slate-700 hover:border-blue-300 hover:bg-blue-50/60'
+                    }`}
+                  >
+                    {slot}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Tóm tắt lịch chuẩn bị xác nhận */}
+          <div className="p-2 rounded-xl bg-white/90 border border-blue-100 space-y-0.5">
+            <div className="text-[11px] text-slate-600">
+              Lịch đã chọn:{' '}
+              <span className="font-semibold text-blue-800">
+                {isDateInRange ? selectedFormatted : 'Chưa hợp lệ'}
+              </span>
+            </div>
+            <div className="text-[11px] font-semibold text-emerald-700">
+              Phí phát lại: {conf.feePolicy}
+            </div>
+          </div>
+
+          <div className="pt-0.5 flex gap-2">
+            <button
+              type="button"
+              disabled={disabled || !isDateInRange}
+              onClick={() =>
+                onConfirm({
+                  trackingCode: conf.trackingCode,
+                  selectedDate,
+                  timeSlot: selectedTimeSlot,
+                  preferredTime: selectedFormatted,
+                })
+              }
+              className="flex-1 py-2 px-3 bg-blue-600 hover:bg-blue-700 active:scale-95 disabled:opacity-50 text-white rounded-lg font-semibold text-center shadow-xs transition cursor-pointer"
+            >
+              Xác nhận hẹn giao lại
+            </button>
+            <button
+              type="button"
+              disabled={disabled}
+              onClick={onCancel}
+              className="py-2 px-3 border border-slate-300 hover:bg-slate-100 active:scale-95 disabled:opacity-50 text-slate-700 rounded-lg font-medium text-center transition cursor-pointer"
+            >
+              Hủy
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};
 
 export interface ShipmentCard {
   code: string;
@@ -164,6 +647,9 @@ interface ChatMessage {
   orderFormRequested?: boolean;
   orderFormData?: Partial<OrderFormData>;
   orderConfirmation?: any;
+  orderConfirmationResolved?: 'CONFIRMED' | 'CANCELLED';
+  orderPaymentQr?: OrderPaymentQrData;
+  orderPaymentResolved?: 'PAID' | 'CANCELLED';
   claimFormRequested?: boolean;
   claimFormData?: {
     trackingCode?: string;
@@ -176,18 +662,9 @@ interface ChatMessage {
     custodyStage?: string;
     defaultDescription?: string;
   };
-  redeliveryConfirmation?: {
-    trackingCode: string;
-    preferredTime: string;
-    itemName?: string;
-    receiverName?: string;
-    receiverPhone?: string;
-    receiverAddress?: string;
-    destinationHubName?: string;
-    currentStatusText?: string;
-    feePolicy: string;
-  };
+  redeliveryConfirmation?: RedeliveryConfirmationData;
   redeliveryConfirmationResolved?: 'CONFIRMED' | 'CANCELLED';
+  redeliveryConfirmedSummary?: string;
 }
 
 const QUICK_SUGGESTIONS = [
@@ -2138,13 +2615,16 @@ export const FloatingAiChatWidget: React.FC = () => {
         | 'OPEN_ORDER_FORM'
         | 'SUBMIT_ORDER_FORM'
         | 'CONFIRM_ORDER'
+        | 'CONFIRM_ORDER_PAYMENT'
         | 'CANCEL_ORDER'
         | 'OPEN_CLAIM_FORM'
         | 'SUBMIT_CLAIM_TICKET'
         | 'CONFIRM_REDELIVERY'
         | 'CANCEL_REDELIVERY';
+      paymentRef?: string;
       orderData?: OrderFormData;
       claimData?: ClaimFormData;
+      redeliveryData?: RedeliverySubmitPayload;
     }
   ): Promise<boolean> => {
     const query = (textToSend || inputMessage).trim();
@@ -2177,8 +2657,10 @@ export const FloatingAiChatWidget: React.FC = () => {
         message: query,
         history: recentHistory,
         action: options?.action,
+        paymentRef: options?.paymentRef,
         orderData: options?.orderData,
         claimData: options?.claimData,
+        redeliveryData: options?.redeliveryData,
         userId: currentUserId || undefined,
         userPhone: user?.phone || phone || undefined,
         userName: userDisplayName || undefined,
@@ -2219,6 +2701,7 @@ export const FloatingAiChatWidget: React.FC = () => {
         orderFormRequested: responseData.orderFormRequested,
         orderFormData: responseData.orderFormData,
         orderConfirmation: responseData.orderConfirmation,
+        orderPaymentQr: responseData.orderPaymentQr,
         claimFormRequested: responseData.claimFormRequested,
         claimFormData: responseData.claimFormData,
         redeliveryConfirmation: responseData.redeliveryConfirmation,
@@ -2580,25 +3063,106 @@ export const FloatingAiChatWidget: React.FC = () => {
                                 <span>Thu hộ COD: {Number(msg.orderConfirmation.codAmount || 0).toLocaleString('vi-VN')} đ</span>
                                 <span className="text-blue-700">Cước tạm tính: {Number(msg.orderConfirmation.shippingFee || 21500).toLocaleString('vi-VN')} đ</span>
                               </div>
+                              <div className="flex items-center justify-between pt-1 text-[11px]">
+                                <span className="text-slate-500">Người trả cước:</span>
+                                <span
+                                  className={`font-semibold px-2 py-0.5 rounded-full text-[10px] ${
+                                    msg.orderConfirmation.payer === 'SENDER'
+                                      ? 'bg-amber-100 text-amber-800'
+                                      : 'bg-slate-200/80 text-slate-700'
+                                  }`}
+                                >
+                                  {msg.orderConfirmation.payer === 'SENDER'
+                                    ? 'Người gửi trả trước (VietQR)'
+                                    : 'Người nhận trả khi giao'}
+                                </span>
+                              </div>
+                              {msg.orderConfirmation.payer === 'SENDER' && (
+                                <div className="mt-1.5 p-2 rounded-lg bg-amber-50 border border-amber-200 text-[10.5px] text-amber-900">
+                                  Đơn hàng chỉ được tạo sau khi người gửi quét mã VietQR thanh toán cước ở bước tiếp theo.
+                                </div>
+                              )}
                             </div>
                           </div>
-                          <div className="pt-2 flex gap-2">
-                            <button
-                              type="button"
-                              onClick={() => handleSendMessage('Xác nhận tạo đơn', { action: 'CONFIRM_ORDER' })}
-                              className="flex-1 py-1.5 px-3 bg-blue-600 hover:bg-blue-700 active:scale-95 text-white rounded-lg font-semibold text-center shadow-xs transition cursor-pointer"
-                            >
-                              Xác nhận tạo đơn
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => handleSendMessage('Hủy tạo đơn', { action: 'CANCEL_ORDER' })}
-                              className="py-1.5 px-3 border border-slate-300 hover:bg-slate-100 active:scale-95 text-slate-700 rounded-lg font-medium text-center transition cursor-pointer"
-                            >
-                              Hủy
-                            </button>
-                          </div>
+                          {!msg.orderConfirmationResolved ? (
+                            <div className="pt-2 flex gap-2">
+                              <button
+                                type="button"
+                                disabled={isLoading}
+                                onClick={() => {
+                                  setMessages((prev) =>
+                                    prev.map((item) =>
+                                      item.id === msg.id ? { ...item, orderConfirmationResolved: 'CONFIRMED' } : item,
+                                    ),
+                                  );
+                                  handleSendMessage(
+                                    msg.orderConfirmation.payer === 'SENDER'
+                                      ? 'Xác nhận và lấy mã QR thanh toán'
+                                      : 'Xác nhận tạo đơn',
+                                    { action: 'CONFIRM_ORDER' },
+                                  );
+                                }}
+                                className="flex-1 py-1.5 px-3 bg-blue-600 hover:bg-blue-700 disabled:opacity-60 active:scale-95 text-white rounded-lg font-semibold text-center shadow-xs transition cursor-pointer"
+                              >
+                                {msg.orderConfirmation.payer === 'SENDER'
+                                  ? 'Xác nhận & Lấy mã QR thanh toán'
+                                  : 'Xác nhận tạo đơn'}
+                              </button>
+                              <button
+                                type="button"
+                                disabled={isLoading}
+                                onClick={() => {
+                                  setMessages((prev) =>
+                                    prev.map((item) =>
+                                      item.id === msg.id ? { ...item, orderConfirmationResolved: 'CANCELLED' } : item,
+                                    ),
+                                  );
+                                  handleSendMessage('Hủy tạo đơn', { action: 'CANCEL_ORDER' });
+                                }}
+                                className="py-1.5 px-3 border border-slate-300 hover:bg-slate-100 disabled:opacity-60 active:scale-95 text-slate-700 rounded-lg font-medium text-center transition cursor-pointer"
+                              >
+                                Hủy
+                              </button>
+                            </div>
+                          ) : (
+                            <div className="pt-1.5 text-[11px] font-semibold text-slate-600">
+                              {msg.orderConfirmationResolved === 'CONFIRMED'
+                                ? msg.orderConfirmation.payer === 'SENDER'
+                                  ? 'Đã xác nhận thông tin — Đang chuyển sang bước thanh toán VietQR'
+                                  : 'Đã xác nhận tạo đơn'
+                                : 'Đã hủy tạo đơn'}
+                            </div>
+                          )}
                         </div>
+                      )}
+
+                      {/* Mandatory Sender-Pays VietQR Payment Card */}
+                      {msg.orderPaymentQr && (
+                        <InlineOrderPaymentQrCard
+                          qr={msg.orderPaymentQr}
+                          resolved={msg.orderPaymentResolved}
+                          disabled={isLoading}
+                          onConfirmPaid={() => {
+                            const paymentRef = msg.orderPaymentQr!.paymentRef;
+                            setMessages((prev) =>
+                              prev.map((item) =>
+                                item.id === msg.id ? { ...item, orderPaymentResolved: 'PAID' } : item,
+                              ),
+                            );
+                            handleSendMessage('Tôi đã thanh toán cước, xác nhận tạo đơn', {
+                              action: 'CONFIRM_ORDER_PAYMENT',
+                              paymentRef,
+                            });
+                          }}
+                          onCancel={() => {
+                            setMessages((prev) =>
+                              prev.map((item) =>
+                                item.id === msg.id ? { ...item, orderPaymentResolved: 'CANCELLED' } : item,
+                              ),
+                            );
+                            handleSendMessage('Hủy tạo đơn', { action: 'CANCEL_ORDER' });
+                          }}
+                        />
                       )}
 
                       {/* Interactive Claim Ticket Form */}
@@ -2618,102 +3182,44 @@ export const FloatingAiChatWidget: React.FC = () => {
                         />
                       )}
 
-                      {/* Redelivery Confirmation Card (Human-in-the-Loop) */}
+                      {/* Redelivery Interactive Calendar & Confirmation Form (Human-in-the-Loop) */}
                       {msg.redeliveryConfirmation && (
-                        <div className="mt-3 p-3 bg-blue-50/70 border border-blue-200/90 rounded-2xl space-y-2 text-xs shadow-xs">
-                          <div className="font-semibold text-blue-900 flex items-center justify-between pb-1.5 border-b border-blue-200/60">
-                            <span className="flex items-center gap-1.5">
-                              <Clock className="h-4 w-4 text-blue-600" />
-                              Xác nhận lịch hẹn giao lại
-                            </span>
-                            <span
-                              className={`text-[10px] px-2 py-0.5 rounded-full font-medium ${
-                                msg.redeliveryConfirmationResolved === 'CONFIRMED'
-                                  ? 'bg-emerald-100 text-emerald-800'
-                                  : msg.redeliveryConfirmationResolved === 'CANCELLED'
-                                  ? 'bg-slate-200 text-slate-600'
-                                  : 'bg-amber-100 text-amber-800'
-                              }`}
-                            >
-                              {msg.redeliveryConfirmationResolved === 'CONFIRMED'
-                                ? 'Đã xác nhận'
-                                : msg.redeliveryConfirmationResolved === 'CANCELLED'
-                                ? 'Đã hủy'
-                                : 'Chờ xác nhận'}
-                            </span>
-                          </div>
-                          <div className="text-slate-600 space-y-1">
-                            <div>
-                              Mã vận đơn: <span className="font-semibold text-slate-900">{msg.redeliveryConfirmation.trackingCode}</span>
-                            </div>
-                            <div>
-                              Thời gian hẹn mới: <span className="font-semibold text-blue-800">{msg.redeliveryConfirmation.preferredTime}</span>
-                            </div>
-                            {msg.redeliveryConfirmation.itemName && (
-                              <div>
-                                Hàng hóa: <span className="font-medium text-slate-800">{msg.redeliveryConfirmation.itemName}</span>
-                              </div>
-                            )}
-                            {msg.redeliveryConfirmation.receiverName && (
-                              <div>
-                                Người nhận:{' '}
-                                <span className="font-medium text-slate-800">
-                                  {msg.redeliveryConfirmation.receiverName}
-                                  {msg.redeliveryConfirmation.receiverPhone ? ` (${msg.redeliveryConfirmation.receiverPhone})` : ''}
-                                </span>
-                              </div>
-                            )}
-                            {msg.redeliveryConfirmation.receiverAddress && (
-                              <div>
-                                Địa chỉ giao: <span className="font-medium text-slate-800">{msg.redeliveryConfirmation.receiverAddress}</span>
-                              </div>
-                            )}
-                            <div className="pt-1 border-t border-blue-100 font-semibold text-emerald-700">
-                              Phí phát lại: {msg.redeliveryConfirmation.feePolicy}
-                            </div>
-                          </div>
-                          {!msg.redeliveryConfirmationResolved && (
-                            <div className="pt-2 flex gap-2">
-                              <button
-                                type="button"
-                                disabled={isLoading}
-                                onClick={() => {
-                                  const conf = msg.redeliveryConfirmation!;
-                                  setMessages((prev) =>
-                                    prev.map((item) =>
-                                      item.id === msg.id ? { ...item, redeliveryConfirmationResolved: 'CONFIRMED' } : item,
-                                    ),
-                                  );
-                                  handleSendMessage(
-                                    `Xác nhận hẹn giao lại đơn ${conf.trackingCode} vào ${conf.preferredTime}`,
-                                    { action: 'CONFIRM_REDELIVERY' },
-                                  );
-                                }}
-                                className="flex-1 py-1.5 px-3 bg-blue-600 hover:bg-blue-700 active:scale-95 disabled:opacity-50 text-white rounded-lg font-semibold text-center shadow-xs transition cursor-pointer"
-                              >
-                                Xác nhận hẹn giao lại
-                              </button>
-                              <button
-                                type="button"
-                                disabled={isLoading}
-                                onClick={() => {
-                                  const conf = msg.redeliveryConfirmation!;
-                                  setMessages((prev) =>
-                                    prev.map((item) =>
-                                      item.id === msg.id ? { ...item, redeliveryConfirmationResolved: 'CANCELLED' } : item,
-                                    ),
-                                  );
-                                  handleSendMessage(`Hủy yêu cầu hẹn giao lại đơn ${conf.trackingCode}`, {
-                                    action: 'CANCEL_REDELIVERY',
-                                  });
-                                }}
-                                className="py-1.5 px-3 border border-slate-300 hover:bg-slate-100 active:scale-95 disabled:opacity-50 text-slate-700 rounded-lg font-medium text-center transition cursor-pointer"
-                              >
-                                Hủy
-                              </button>
-                            </div>
-                          )}
-                        </div>
+                        <InlineRedeliveryCalendarForm
+                          conf={msg.redeliveryConfirmation}
+                          resolved={msg.redeliveryConfirmationResolved}
+                          confirmedSummary={msg.redeliveryConfirmedSummary}
+                          disabled={isLoading}
+                          onConfirm={(payload) => {
+                            setMessages((prev) =>
+                              prev.map((item) =>
+                                item.id === msg.id
+                                  ? {
+                                      ...item,
+                                      redeliveryConfirmationResolved: 'CONFIRMED',
+                                      redeliveryConfirmedSummary: payload.preferredTime,
+                                    }
+                                  : item,
+                              ),
+                            );
+                            handleSendMessage(
+                              `Xác nhận hẹn giao lại đơn ${payload.trackingCode} vào ${payload.preferredTime}`,
+                              { action: 'CONFIRM_REDELIVERY', redeliveryData: payload },
+                            );
+                          }}
+                          onCancel={() => {
+                            const conf = msg.redeliveryConfirmation!;
+                            setMessages((prev) =>
+                              prev.map((item) =>
+                                item.id === msg.id
+                                  ? { ...item, redeliveryConfirmationResolved: 'CANCELLED' }
+                                  : item,
+                              ),
+                            );
+                            handleSendMessage(`Hủy yêu cầu hẹn giao lại đơn ${conf.trackingCode}`, {
+                              action: 'CANCEL_REDELIVERY',
+                            });
+                          }}
+                        />
                       )}
 
                       {/* Interactive Shipment Cards */}
@@ -2738,11 +3244,29 @@ export const FloatingAiChatWidget: React.FC = () => {
                                   window.location.href = '/login';
                                 } else if (chip.label === 'Tạo đơn ngay' || chip.query === 'Tạo đơn ngay') {
                                   handleSendMessage('Tạo đơn ngay', { action: 'OPEN_ORDER_FORM' });
-                                } else if (chip.label === 'Xác nhận tạo đơn' || chip.query === 'Xác nhận tạo đơn') {
-                                  handleSendMessage('Xác nhận tạo đơn', { action: 'CONFIRM_ORDER' });
+                                } else if (
+                                  chip.label === 'Xác nhận tạo đơn' ||
+                                  chip.query === 'Xác nhận tạo đơn' ||
+                                  chip.label === 'Xác nhận & Lấy mã QR thanh toán' ||
+                                  chip.query === 'Xác nhận và lấy mã QR thanh toán'
+                                ) {
+                                  handleSendMessage(chip.query || 'Xác nhận tạo đơn', { action: 'CONFIRM_ORDER' });
+                                } else if (
+                                  chip.label === 'Tôi đã thanh toán — Tạo đơn' ||
+                                  chip.query === 'Tôi đã thanh toán cước, xác nhận tạo đơn'
+                                ) {
+                                  const latestQr = [...messages].reverse().find((m) => m.orderPaymentQr)?.orderPaymentQr;
+                                  handleSendMessage('Tôi đã thanh toán cước, xác nhận tạo đơn', {
+                                    action: 'CONFIRM_ORDER_PAYMENT',
+                                    paymentRef: latestQr?.paymentRef,
+                                  });
                                 } else if (chip.label === 'Chỉnh sửa thông tin') {
                                   handleSendMessage('Tạo đơn ngay', { action: 'OPEN_ORDER_FORM' });
-                                } else if (chip.label === 'Hủy tạo đơn' || chip.query === 'Hủy tạo đơn') {
+                                } else if (
+                                  chip.label === 'Hủy tạo đơn' ||
+                                  chip.label === 'Hủy thanh toán' ||
+                                  chip.query === 'Hủy tạo đơn'
+                                ) {
                                   handleSendMessage('Hủy tạo đơn', { action: 'CANCEL_ORDER' });
                                 } else if (chip.label === 'Xác nhận hẹn giao lại') {
                                   handleSendMessage(chip.query, { action: 'CONFIRM_REDELIVERY' });
@@ -2758,7 +3282,10 @@ export const FloatingAiChatWidget: React.FC = () => {
                                 }
                               }}
                               className={`px-3 py-1 text-xs font-semibold transition rounded-full cursor-pointer shadow-xs active:scale-95 whitespace-nowrap ${
-                                chip.label === 'Xác nhận tạo đơn' || chip.label === 'Xác nhận hẹn giao lại'
+                                chip.label === 'Xác nhận tạo đơn' ||
+                                chip.label === 'Xác nhận & Lấy mã QR thanh toán' ||
+                                chip.label === 'Tôi đã thanh toán — Tạo đơn' ||
+                                chip.label === 'Xác nhận hẹn giao lại'
                                   ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
                                   : chip.label === 'Tạo đơn ngay'
                                   ? 'bg-blue-600 hover:bg-blue-700 text-white'
@@ -2766,7 +3293,7 @@ export const FloatingAiChatWidget: React.FC = () => {
                                   ? 'bg-rose-600 hover:bg-rose-700 text-white'
                                   : chip.label === 'Khiếu nại của tôi'
                                   ? 'bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200'
-                                  : chip.label === 'Hủy tạo đơn'
+                                  : chip.label === 'Hủy tạo đơn' || chip.label === 'Hủy thanh toán'
                                   ? 'bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200'
                                   : 'bg-blue-50/70 hover:bg-blue-100/90 text-blue-700 border border-blue-200/80'
                               }`}

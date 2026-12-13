@@ -1,9 +1,10 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { LogisticsToolsService, TrackingResult, phonesMatch } from '../../tools/logistics-tools.service';
 import { resolveCskhRoutingFromTracking } from '../../tools/cskh-routing';
+import { calculateDeliveryEta, formatVnCurrentDateTimeBanner } from '../../tools/delivery-eta.util';
 import { EmbeddingService } from '../../rag/embedding.service';
 import { VectorStoreService } from '../../rag/vector-store.service';
-import { ActionChipDto, Citation, SearchMatch, ShipmentCardDto } from '../../rag/rag.types';
+import { ActionChipDto, Citation, RedeliveryConfirmationDto, RedeliveryDateOptionDto, SearchMatch, ShipmentCardDto } from '../../rag/rag.types';
 import {
   ChatSessionContext,
   OrchestrationResult,
@@ -135,14 +136,16 @@ export class LogisticsOrchestratorService {
     }
 
     // 1. If user switched away from CREATE_ORDER or intent is not CREATE_ORDER,
-    // ensure order form is NEVER requested and clear stale pendingOrderData
+    // ensure order form / payment QR is NEVER requested and clear stale pendingOrderData
     if (routed.intent !== 'CREATE_ORDER') {
       result.orderFormRequested = false;
       result.orderFormData = undefined;
+      result.orderPaymentQr = undefined;
       if (session.pendingIntent === 'CREATE_ORDER') {
         result.sessionPatch = {
           ...result.sessionPatch,
           pendingOrderData: undefined,
+          pendingOrderPayment: undefined,
           pendingIntent: undefined,
         };
       }
@@ -408,7 +411,8 @@ export class LogisticsOrchestratorService {
       (trackRes.receiverPhone ? `- Số điện thoại người nhận: ${trackRes.receiverPhone}\n` : '') +
       `- Địa chỉ nhận hàng (Nơi giao đến): ${trackRes.receiverAddress || [trackRes.receiverWard, trackRes.receiverDistrict, trackRes.receiverProvince].filter(Boolean).join(', ') || trackRes.receiverCity || 'Chưa cập nhật'}\n` +
       `- Vị trí hiện tại: ${trackRes.currentLocation || 'Đang cập nhật'}\n` +
-      `- Thời gian dự kiến giao: ${trackRes.estimatedDelivery || 'Trong ngày làm việc tiếp theo'}\n` +
+      `- Ngày giờ hiện tại (lịch thật): ${formatVnCurrentDateTimeBanner()}\n` +
+      `- Thời gian dự kiến giao (tính theo tuyến & lịch thật): ${trackRes.estimatedDelivery || 'Trong ngày làm việc tiếp theo'}\n` +
       (trackRes.courierName ? `- Bưu tá phụ trách: ${trackRes.courierName}${trackRes.courierPhone ? ` (${trackRes.courierPhone})` : ''}\n` : '') +
       `- Lịch sử hành trình gần nhất:\n${trackRes.timeline.slice(0, 4).map((t) => `  * ${t.time}: ${t.description}`).join('\n')}\n` +
       `- HƯỚNG DẪN AI: Trả lời TRỰC TIẾP và CHÍNH XÁC vào đúng câu hỏi nối tiếp của anh/chị dựa trên thông số thực ở trên (xưng em, gọi anh/chị, không hỏi lại mã đơn).\n`;
@@ -587,22 +591,40 @@ export class LogisticsOrchestratorService {
       : 0;
     const chargeableWeightKg = Math.max(effWeight, volumetricWeightKg);
 
+    const stdEta = calculateDeliveryEta({
+      status: 'CREATED',
+      serviceType: 'STANDARD',
+      originProvince: effFrom,
+      destinationProvince: effTo,
+    });
+    const expEta = isIntra
+      ? calculateDeliveryEta({
+          status: 'CREATED',
+          serviceType: 'EXPRESS',
+          originProvince: effFrom,
+          destinationProvince: effTo,
+        })
+      : null;
+
     const toolAugmentedContext =
       `\n[BẢNG BÁO GIÁ CƯỚC THỜI GIAN THỰC TỪ MICROSERVICE PRICING-SERVICE]:\n` +
+      `- Ngày giờ hiện tại (lịch thật): ${formatVnCurrentDateTimeBanner()}\n` +
       `- Tuyến đường chính xác định giá: Từ ${effFrom} đến ${effTo}\n` +
       `- Khối lượng thực tế: ${effWeight} kg\n` +
       (volumetricWeightKg > 0
         ? `- Kích thước: ${length}x${width}x${height} cm -> Cân nặng thể tích IATA = (${length}x${width}x${height})/6000 = ${volumetricWeightKg} kg\n`
         : '') +
       `- Trọng lượng tính cước (Chargeable Weight): ${chargeableWeightKg} kg (${volumetricWeightKg > effWeight ? `Do cân nặng thể tích ${volumetricWeightKg} kg > cân nặng thực tế ${effWeight} kg nên tính cước theo cân nặng thể tích theo chuẩn IATA` : 'Áp dụng trọng lượng thực tế'})\n` +
-      `- Mức cước thực tế cho tuyến ${effFrom} -> ${effTo}:\n` +
-      `  * Gói Tiêu chuẩn (STANDARD): ${stdPricing.totalFee.toLocaleString('vi-VN')} VNĐ (Cước cơ sở: ${stdPricing.baseFee.toLocaleString('vi-VN')}đ${stdPricing.excessFee > 0 ? ` + phụ trội cân nặng: ${stdPricing.excessFee.toLocaleString('vi-VN')}đ` : ''}${stdPricing.zoneSurcharge > 0 ? ` + phụ phí tuyến: ${stdPricing.zoneSurcharge.toLocaleString('vi-VN')}đ` : ''})\n` +
-      `  * Gói Hỏa tốc (EXPRESS): ${expPricing.totalFee.toLocaleString('vi-VN')} VNĐ\n` +
+      `- Mức cước & Ngày giao dự kiến (tính từ hôm nay theo chính sách trung chuyển đường bộ):\n` +
+      `  * Gói Tiêu chuẩn đường bộ (STANDARD): ${stdPricing.totalFee.toLocaleString('vi-VN')} VNĐ (Cước cơ sở: ${stdPricing.baseFee.toLocaleString('vi-VN')}đ${stdPricing.excessFee > 0 ? ` + phụ trội cân nặng: ${stdPricing.excessFee.toLocaleString('vi-VN')}đ` : ''}${stdPricing.zoneSurcharge > 0 ? ` + phụ phí tuyến: ${stdPricing.zoneSurcharge.toLocaleString('vi-VN')}đ` : ''}) | Dự kiến giao: ${stdEta.estimatedDelivery}\n` +
+      (isIntra && expEta
+        ? `  * Gói Hỏa tốc 24h Nội thành (EXPRESS — gắn cờ ưu tiên đỏ cam trên App Bưu tá): ${expPricing.totalFee.toLocaleString('vi-VN')} VNĐ | Dự kiến giao: ${expEta.estimatedDelivery}\n`
+        : `  * Lưu ý Hỏa tốc 24h: Chỉ áp dụng tuyến Nội thành; tuyến liên tỉnh ${effFrom} -> ${effTo} vận chuyển 100% bằng xe tải trung chuyển đường bộ (Linehaul).\n`) +
       `  * Chi tiết cấu thành: ${stdPricing.breakdown}\n` +
       (intraHcmPricing
         ? `- Tham chiếu thêm gói Tiêu chuẩn Nội thành TP.HCM cho ${chargeableWeightKg}kg: ${intraHcmPricing.totalFee.toLocaleString('vi-VN')} VNĐ\n`
         : '') +
-      `- HƯỚNG DẪN AI TRẢ LỜI: Trình bày mạch lạc, ngắn gọn, tự nhiên. Nêu rõ tuyến đường (${effFrom} -> ${effTo}), cân nặng thực tế (${effWeight} kg)${volumetricWeightKg > 0 ? `, công thức quy đổi IATA (${length}x${width}x${height})/6000 = ${volumetricWeightKg} kg và trọng lượng tính cước áp dụng (${chargeableWeightKg} kg)` : ''}, kèm mức cước Tiêu chuẩn và Hỏa tốc. Kết thúc câu trọn vẹn, không bỏ lửng.\n`;
+      `- HƯỚNG DẪN AI TRẢ LỜI: Trình bày mạch lạc, ngắn gọn, tự nhiên. Nêu rõ tuyến đường (${effFrom} -> ${effTo}), cân nặng thực tế (${effWeight} kg)${volumetricWeightKg > 0 ? `, công thức quy đổi IATA (${length}x${width}x${height})/6000 = ${volumetricWeightKg} kg và trọng lượng tính cước áp dụng (${chargeableWeightKg} kg)` : ''}, mức cước và ngày giao dự kiến thực tế tính từ hôm nay theo chính sách trung chuyển đường bộ. Kết thúc câu trọn vẹn, không bỏ lửng.\n`;
 
     return {
       toolsUsed,
@@ -945,6 +967,160 @@ export class LogisticsOrchestratorService {
     };
   }
 
+  private static readonly REDELIVERY_MAX_HOLD_DAYS = 5;
+  private static readonly REDELIVERY_TIME_SLOTS = [
+    'Sáng (08:30 - 11:30)',
+    'Chiều (13:30 - 17:30)',
+    'Tối (18:00 - 20:30)',
+    'Trong giờ hành chính',
+  ];
+
+  private buildRedeliveryPolicyWindow(referenceNow = new Date()): {
+    todayIso: string;
+    tomorrowIso: string;
+    minDate: string;
+    maxDate: string;
+    maxHoldDays: number;
+    allowedDates: RedeliveryDateOptionDto[];
+    holdPolicyText: string;
+    formatViDate: (iso: string) => string;
+  } {
+    const vnMs = referenceNow.getTime() + 7 * 60 * 60 * 1000;
+    const vnNow = new Date(vnMs);
+    const vnHour = vnNow.getUTCHours();
+
+    const toIso = (d: Date) => {
+      const y = d.getUTCFullYear();
+      const m = String(d.getUTCMonth() + 1).padStart(2, '0');
+      const day = String(d.getUTCDate()).padStart(2, '0');
+      return `${y}-${m}-${day}`;
+    };
+
+    const formatViDate = (iso: string) => {
+      const [y, m, d] = iso.split('-');
+      return d && m && y ? `${d}/${m}/${y}` : iso;
+    };
+
+    const weekdayLabels = ['CN', 'T2', 'T3', 'T4', 'T5', 'T6', 'T7'];
+    const weekdayFull = ['Chủ nhật', 'Thứ 2', 'Thứ 3', 'Thứ 4', 'Thứ 5', 'Thứ 6', 'Thứ 7'];
+
+    const baseDay = new Date(Date.UTC(vnNow.getUTCFullYear(), vnNow.getUTCMonth(), vnNow.getUTCDate()));
+    const todayIso = toIso(baseDay);
+    const tomorrowDay = new Date(baseDay.getTime() + 86400000);
+    const tomorrowIso = toIso(tomorrowDay);
+
+    const startOffset = vnHour < 17 ? 0 : 1;
+    const maxHoldDays = LogisticsOrchestratorService.REDELIVERY_MAX_HOLD_DAYS;
+    const allowedDates: RedeliveryDateOptionDto[] = [];
+
+    for (let offset = startOffset; offset <= maxHoldDays; offset++) {
+      const d = new Date(baseDay.getTime() + offset * 86400000);
+      const isoDate = toIso(d);
+      const dd = String(d.getUTCDate()).padStart(2, '0');
+      const mm = String(d.getUTCMonth() + 1).padStart(2, '0');
+      const wdIdx = d.getUTCDay();
+      const shortLabel = `${dd}/${mm}`;
+      const dayPrefix = offset === 0 ? 'Hôm nay' : offset === 1 ? 'Ngày mai' : weekdayFull[wdIdx];
+      allowedDates.push({
+        isoDate,
+        label: `${dayPrefix} (${shortLabel})`,
+        shortLabel,
+        weekday: offset === 0 ? 'Hôm nay' : offset === 1 ? 'Ngày mai' : weekdayLabels[wdIdx],
+      });
+    }
+
+    const minDate = allowedDates[0]?.isoDate || tomorrowIso;
+    const maxDate = allowedDates[allowedDates.length - 1]?.isoDate || tomorrowIso;
+    const holdPolicyText =
+      `Bưu cục phát giữ đơn miễn phí tối đa 0${maxHoldDays} ngày (từ ${formatViDate(minDate)} đến ${formatViDate(maxDate)}), ` +
+      `hỗ trợ tối đa 03 lần phát miễn phí (0 VNĐ). Quá 0${maxHoldDays} ngày đơn sẽ tự động chuyển hoàn về người gửi.`;
+
+    return {
+      todayIso,
+      tomorrowIso,
+      minDate,
+      maxDate,
+      maxHoldDays,
+      allowedDates,
+      holdPolicyText,
+      formatViDate,
+    };
+  }
+
+  private parseRequestedRedeliveryDate(
+    text: string,
+    explicitIsoDate: string | undefined,
+    window: ReturnType<LogisticsOrchestratorService['buildRedeliveryPolicyWindow']>,
+  ): { isoDate?: string; outOfRange?: boolean; rawLabel?: string } {
+    const checkRange = (iso: string, rawLabel?: string) => ({
+      isoDate: iso,
+      outOfRange: iso < window.minDate || iso > window.maxDate,
+      rawLabel,
+    });
+
+    if (explicitIsoDate && /^\d{4}-\d{2}-\d{2}$/.test(explicitIsoDate.trim())) {
+      return checkRange(explicitIsoDate.trim(), window.formatViDate(explicitIsoDate.trim()));
+    }
+
+    const nq = normalizeVietnamese(text || '');
+    const baseMs = new Date(`${window.todayIso}T00:00:00Z`).getTime();
+    const isoFromOffset = (days: number) => {
+      const d = new Date(baseMs + days * 86400000);
+      return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-${String(d.getUTCDate()).padStart(2, '0')}`;
+    };
+
+    // Explicit YYYY-MM-DD
+    const isoMatch = text.match(/\b(20\d{2})-(\d{2})-(\d{2})\b/);
+    if (isoMatch) {
+      const iso = `${isoMatch[1]}-${isoMatch[2]}-${isoMatch[3]}`;
+      return checkRange(iso, window.formatViDate(iso));
+    }
+
+    // Explicit DD/MM(/YYYY) or DD-MM(-YYYY)
+    const dmyMatch = text.match(/\b(?:ngay\s*)?(\d{1,2})[\/\-](\d{1,2})(?:[\/\-](20\d{2}))?\b/i);
+    if (dmyMatch) {
+      const day = Number(dmyMatch[1]);
+      const month = Number(dmyMatch[2]);
+      const curYear = Number(window.todayIso.slice(0, 4));
+      const year = dmyMatch[3] ? Number(dmyMatch[3]) : curYear;
+      if (day >= 1 && day <= 31 && month >= 1 && month <= 12) {
+        const candidate = `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+        return checkRange(candidate, `${String(day).padStart(2, '0')}/${String(month).padStart(2, '0')}/${year}`);
+      }
+    }
+
+    // Relative "N ngày nữa" / "sau N ngày"
+    const relDays = nq.match(/\b(?:sau\s*(\d{1,2})\s*ngay|(\d{1,2})\s*ngay\s*nua)\b/);
+    if (relDays) {
+      const offset = Number(relDays[1] || relDays[2]);
+      if (offset >= 0 && offset <= 60) {
+        const iso = isoFromOffset(offset);
+        return checkRange(iso, `sau ${offset} ngày (${window.formatViDate(iso)})`);
+      }
+    }
+
+    if (/\b(?:hom nay|chieu nay|toi nay|sang nay)\b/.test(nq)) {
+      return checkRange(window.todayIso, 'Hôm nay');
+    }
+    if (/\b(?:ngay mai|sang mai|chieu mai|toi mai)\b/.test(nq)) {
+      return checkRange(window.tomorrowIso, 'Ngày mai');
+    }
+    if (/\b(?:ngay kia|ngay mot)\b/.test(nq)) {
+      const iso = isoFromOffset(2);
+      return checkRange(iso, `Ngày kia (${window.formatViDate(iso)})`);
+    }
+
+    return {};
+  }
+
+  private resolveTimeSlotFromText(text?: string): string {
+    const nq = normalizeVietnamese(text || '');
+    if (/\bsang\b|\b0?[89][:h]|\b10[:h]|\b11[:h]/.test(nq)) return 'Sáng (08:30 - 11:30)';
+    if (/\bchieu\b|\b1[34567][:h]/.test(nq)) return 'Chiều (13:30 - 17:30)';
+    if (/\btoi\b|\b1[89][:h]|\b20[:h]/.test(nq)) return 'Tối (18:00 - 20:30)';
+    return 'Trong giờ hành chính';
+  }
+
   private async handleScheduleRedelivery(
     dto: ChatRequestDto,
     session: ChatSessionContext,
@@ -953,6 +1129,7 @@ export class LogisticsOrchestratorService {
     accountPhone?: string,
   ): Promise<OrchestrationResult> {
     const code = (
+      dto.redeliveryData?.trackingCode ||
       params.trackingCode ||
       extractTrackingCode(dto.message || '') ||
       session.selectedCode ||
@@ -979,13 +1156,39 @@ export class LogisticsOrchestratorService {
       };
     }
 
+    const policyWindow = this.buildRedeliveryPolicyWindow();
     const explicitTime =
+      (dto.redeliveryData?.preferredTime && String(dto.redeliveryData.preferredTime).trim()) ||
       (params.preferredTime && String(params.preferredTime).trim()) ||
       this.extractExplicitPreferredTime(dto.message || '');
+
+    const requestedDateCheck = this.parseRequestedRedeliveryDate(
+      dto.message || '',
+      dto.redeliveryData?.selectedDate || params.selectedDate || session.pendingData?.selectedDate,
+      policyWindow,
+    );
+
+    const selectedTimeSlot =
+      dto.redeliveryData?.timeSlot ||
+      params.timeSlot ||
+      (explicitTime ? this.resolveTimeSlotFromText(explicitTime) : undefined) ||
+      session.pendingData?.timeSlot ||
+      'Sáng (08:30 - 11:30)';
+
+    const validSelectedDate =
+      requestedDateCheck.isoDate && !requestedDateCheck.outOfRange
+        ? requestedDateCheck.isoDate
+        : policyWindow.allowedDates.some((d) => d.isoDate === policyWindow.tomorrowIso)
+        ? policyWindow.tomorrowIso
+        : policyWindow.minDate;
+
     const preferredTime =
-      explicitTime ||
-      session.pendingData?.preferredTime ||
-      'Ngày mai (trong giờ hành chính)';
+      dto.redeliveryData?.preferredTime?.trim() ||
+      (dto.redeliveryData?.selectedDate && !requestedDateCheck.outOfRange
+        ? `${selectedTimeSlot} - Ngày ${policyWindow.formatViDate(dto.redeliveryData.selectedDate)}`
+        : explicitTime ||
+          session.pendingData?.preferredTime ||
+          `Ngày mai (${policyWindow.formatViDate(validSelectedDate)}) - ${selectedTimeSlot}`);
 
     if (!code) {
       let recentChips: ActionChipDto[] = [];
@@ -994,7 +1197,7 @@ export class LogisticsOrchestratorService {
           const userShipments = await this.toolsService.getUserShipments(dto.userId || accountPhone, 3, accountPhone);
           recentChips = userShipments.items.slice(0, 3).map((s) => ({
             label: `Hẹn giao lại đơn ${s.code}`,
-            query: `Hẹn giao lại đơn ${s.code} vào ${preferredTime}`,
+            query: `Hẹn giao lại đơn ${s.code}`,
           }));
         } catch {
           // ignore best-effort lookup
@@ -1003,35 +1206,22 @@ export class LogisticsOrchestratorService {
       return {
         toolsUsed: ['redeliveryFlow(NEED_TRACKING_CODE)'],
         toolAugmentedContext:
-          `\n[YÊU CẦU CSKH HỎI LẠI THÔNG TIN HẸN GIAO LẠI HÀNG]: Mời anh/chị cung cấp Mã vận đơn${recentChips.length > 0 ? ' (hoặc bấm chọn đơn gần đây bên dưới)' : ''} và khung giờ thuận tiện để bên em chuẩn bị lịch hẹn giao lại miễn phí và gửi thẻ xác nhận nhé ạ.\n`,
+          `\n[YÊU CẦU CSKH HỎI LẠI THÔNG TIN HẸN GIAO LẠI HÀNG]:\n` +
+          `- Chính sách giữ đơn: ${policyWindow.holdPolicyText}\n` +
+          `- HƯỚNG DẪN AI: Thông báo rõ chính sách bưu cục giữ đơn miễn phí tối đa 0${policyWindow.maxHoldDays} ngày (đến ${policyWindow.formatViDate(policyWindow.maxDate)}, hỗ trợ tối đa 03 lần phát miễn phí 0 VNĐ) và mời anh/chị cung cấp Mã vận đơn${recentChips.length > 0 ? ' (hoặc bấm chọn đơn gần đây bên dưới)' : ''} cùng ngày muốn nhận hàng để em mở form chọn lịch và xác nhận nhé ạ.\n`,
         citations: [],
         actionChips: recentChips.length > 0 ? recentChips : undefined,
-        sessionPatch: { pendingIntent: 'REDELIVERY', pendingData: { preferredTime } },
-      };
-    }
-
-    // If user explicitly asked to change the preferred time without naming the new time yet
-    if (params.changeTimeOnly === true) {
-      return {
-        toolsUsed: [`redeliveryFlow(CHANGE_TIME:${code})`],
-        toolAugmentedContext:
-          `\n[YÊU CẦU CHỌN KHUNG GIỜ HẸN GIAO LẠI MỚI CHO ĐƠN ${code}]:\n` +
-          `- Mã vận đơn: ${code}\n` +
-          `- HƯỚNG DẪN AI: Mời anh/chị chọn một khung giờ bên dưới hoặc nhắn giờ giao lại mong muốn (VD: "Chiều mai 15h", "Sáng thứ 7") để em cập nhật lại thẻ xác nhận cho đơn ${code}.\n`,
-        citations: [],
-        actionChips: [
-          { label: 'Sáng mai (08:30 - 11:30)', query: `Hẹn giao lại đơn ${code} vào sáng mai` },
-          { label: 'Chiều mai (13:30 - 17:30)', query: `Hẹn giao lại đơn ${code} vào chiều mai` },
-          { label: 'Chiều nay (13:30 - 17:30)', query: `Hẹn giao lại đơn ${code} vào chiều nay` },
-          { label: 'Tối nay (18:00 - 20:30)', query: `Hẹn giao lại đơn ${code} vào tối nay` },
-        ],
-        sessionPatch: { selectedCode: code, pendingIntent: 'REDELIVERY', pendingData: { preferredTime } },
+        sessionPatch: {
+          pendingIntent: 'REDELIVERY',
+          pendingData: { preferredTime, selectedDate: validSelectedDate, timeSlot: selectedTimeSlot },
+        },
       };
     }
 
     const isConfirmed = dto.action === 'CONFIRM_REDELIVERY' || params.confirmed === true;
 
-    if (isConfirmed) {
+    // Server-side policy guard: never execute scheduleRedelivery API if chosen date exceeds maxHoldDays window
+    if (isConfirmed && !requestedDateCheck.outOfRange) {
       const toolsUsed: string[] = [];
       if (this.guardrails && typeof this.guardrails.callValidationAgent === 'function') {
         const validation = await this.guardrails.callValidationAgent(
@@ -1055,7 +1245,11 @@ export class LogisticsOrchestratorService {
       const res = await this.toolsService.scheduleRedelivery({
         trackingNumber: code,
         preferredTime,
-        notes: `Khách đã xác nhận hẹn giao lại qua Chatbot: ${dto.message}`,
+        scheduledDate: validSelectedDate,
+        timeSlot: selectedTimeSlot,
+        notes:
+          dto.redeliveryData?.note ||
+          `Khách đã chọn lịch và xác nhận hẹn giao lại trên form Chatbot: ${preferredTime}`,
       });
       toolsUsed.push(`scheduleRedelivery(${code}, ${preferredTime})`);
 
@@ -1064,7 +1258,7 @@ export class LogisticsOrchestratorService {
         toolAugmentedContext:
           `\n[KẾT QUẢ GHI NHẬN LỊCH HẸN GIAO LẠI HÀNG CHO VẬN ĐƠN ${code}]:\n` +
           `- Mã vận đơn: ${code}\n` +
-          `- Thời gian hẹn giao lại: ${res.scheduledTime}\n` +
+          `- Ngày & khung giờ hẹn giao lại: ${res.scheduledTime} (${policyWindow.formatViDate(validSelectedDate)})\n` +
           `- Đồng bộ Backend Delivery API: ${res.apiSynced ? 'Đã đồng bộ trực tiếp' : 'Đã ghi nhận điều phối trung tâm'}\n` +
           `- Chỉ dẫn Shipper SOP: ${res.carrierSop.shipperInstruction}\n` +
           `- Chỉ dẫn OPS: ${res.carrierSop.opsInstruction}\n` +
@@ -1079,7 +1273,7 @@ export class LogisticsOrchestratorService {
       };
     }
 
-    // Step 1 (Human-in-the-Loop): Preview shipment & request explicit customer confirmation BEFORE mutating NDR/Dispatch tasks
+    // Step 1 (Human-in-the-Loop Calendar Form): Show holding policy + interactive date/time picker BEFORE calling scheduleRedelivery API
     let trackRes: TrackingResult | undefined;
     if (typeof this.toolsService.trackShipment === 'function') {
       try {
@@ -1101,7 +1295,10 @@ export class LogisticsOrchestratorService {
         toolAugmentedContext:
           `\n[KHÔNG TÌM THẤY MÃ VẬN ĐƠN ${code} ĐỂ HẸN GIAO LẠI]: Hệ thống chưa tìm thấy vận đơn ${code}. Mời anh/chị kiểm tra lại mã vận đơn chính xác.\n`,
         citations: [],
-        sessionPatch: { pendingIntent: 'REDELIVERY', pendingData: { preferredTime } },
+        sessionPatch: {
+          pendingIntent: 'REDELIVERY',
+          pendingData: { preferredTime, selectedDate: validSelectedDate, timeSlot: selectedTimeSlot },
+        },
       };
     }
 
@@ -1124,9 +1321,17 @@ export class LogisticsOrchestratorService {
         ? trackRes
         : undefined;
 
-    const redeliveryConfirmation = {
+    const redeliveryConfirmation: RedeliveryConfirmationDto = {
       trackingCode: code,
       preferredTime,
+      selectedDate: validSelectedDate,
+      selectedTimeSlot,
+      minDate: policyWindow.minDate,
+      maxDate: policyWindow.maxDate,
+      maxHoldDays: policyWindow.maxHoldDays,
+      allowedDates: policyWindow.allowedDates,
+      timeSlots: LogisticsOrchestratorService.REDELIVERY_TIME_SLOTS,
+      holdPolicyText: policyWindow.holdPolicyText,
       itemName: verifiedInfo?.itemName,
       receiverName: verifiedInfo?.receiverName,
       receiverPhone: verifiedInfo?.receiverPhone,
@@ -1136,30 +1341,44 @@ export class LogisticsOrchestratorService {
       feePolicy: 'Miễn phí (0 VNĐ)',
     };
 
+    const outOfRangeNotice = requestedDateCheck.outOfRange
+      ? `- CẢNH BÁO VƯỢT CHÍNH SÁCH LƯU KHO: Ngày khách yêu cầu (${requestedDateCheck.rawLabel || requestedDateCheck.isoDate}) vượt quá phạm vi giữ đơn cho phép (${policyWindow.formatViDate(policyWindow.minDate)} – ${policyWindow.formatViDate(policyWindow.maxDate)}). Tuyệt đối KHÔNG chấp nhận ngày này; hãy giải thích nhẹ nhàng quy định giữ đơn tối đa 0${policyWindow.maxHoldDays} ngày và mời khách chọn lại ngày hợp lệ trên form lịch bên dưới.\n`
+      : '';
+
     return {
-      toolsUsed: [`previewRedeliveryConfirmation(HITL:${code})`],
+      toolsUsed: [
+        requestedDateCheck.outOfRange
+          ? `redeliveryPolicyGuard(OUT_OF_RANGE:${code})`
+          : `previewRedeliveryCalendarForm(HITL:${code})`,
+      ],
       toolAugmentedContext:
-        `\n[YÊU CẦU XÁC NHẬN HẸN GIAO LẠI (HUMAN-IN-THE-LOOP)]:\n` +
+        `\n[MỞ FORM CHỌN LỊCH & XÁC NHẬN HẸN GIAO LẠI (HUMAN-IN-THE-LOOP)]:\n` +
         `- Mã vận đơn: ${code}\n` +
-        `- Thời gian hẹn giao lại: ${preferredTime}\n` +
+        `- Chính sách giữ đơn & lưu kho: ${policyWindow.holdPolicyText}\n` +
+        `- Phạm vi ngày cho phép chọn trên lịch: Từ ${policyWindow.formatViDate(policyWindow.minDate)} đến ${policyWindow.formatViDate(policyWindow.maxDate)} (tối đa 0${policyWindow.maxHoldDays} ngày miễn phí).\n` +
+        `- Ngày đề xuất mặc định trên form: ${policyWindow.formatViDate(validSelectedDate)} | Khung giờ: ${selectedTimeSlot}\n` +
+        outOfRangeNotice +
         (verifiedInfo?.itemName ? `- Hàng hóa: ${verifiedInfo.itemName}\n` : '') +
         (verifiedInfo?.receiverName ? `- Người nhận: ${verifiedInfo.receiverName}\n` : '') +
         (verifiedInfo?.receiverAddress ? `- Địa chỉ giao: ${verifiedInfo.receiverAddress}\n` : '') +
         (verifiedInfo?.statusText ? `- Trạng thái hiện tại: ${verifiedInfo.statusText}\n` : '') +
         `- Phí phát lại: Miễn phí (0 VNĐ, hỗ trợ tối đa 03 lần phát).\n` +
-        `- Trạng thái thực thi: CHƯA cập nhật lên hệ thống điều phối — đang chờ khách hàng bấm nút xác nhận.\n` +
-        `- HƯỚNG DẪN AI: Tóm tắt ngắn gọn lịch hẹn giao lại cho đơn ${code} vào ${preferredTime} (miễn phí 0 VNĐ) và mời anh/chị kiểm tra thẻ xác nhận bên dưới rồi bấm nút "Xác nhận hẹn giao lại" (hoặc nhắn "Xác nhận") để em gửi lệnh tới bưu tá và bưu cục phát. Tuyệt đối KHÔNG báo là đã lưu hay đã đồng bộ thành công ở bước này.\n`,
+        `- Trạng thái thực thi: CHƯA gọi API hẹn giao lại — đang chờ khách chọn ngày/giờ trên form lịch và bấm nút xác nhận.\n` +
+        `- HƯỚNG DẪN AI: Hỏi anh/chị muốn hẹn giao lại đơn ${code} vào ngày nào và khung giờ nào; nêu rõ chính sách bưu cục giữ đơn miễn phí tối đa 0${policyWindow.maxHoldDays} ngày (từ ${policyWindow.formatViDate(policyWindow.minDate)} đến ${policyWindow.formatViDate(policyWindow.maxDate)}, miễn phí 0 VNĐ, quá 0${policyWindow.maxHoldDays} ngày sẽ chuyển hoàn), và mời anh/chị chọn ngày trực tiếp trên form lịch bên dưới rồi bấm "Xác nhận hẹn giao lại" để hệ thống ghi nhận lên bưu tá và bưu cục phát. Tuyệt đối KHÔNG báo là đã lưu hay đã đồng bộ thành công ở bước này.\n`,
       citations: [],
       redeliveryConfirmation,
       actionChips: [
         { label: 'Xác nhận hẹn giao lại', query: `Xác nhận hẹn giao lại đơn ${code} vào ${preferredTime}` },
-        { label: 'Đổi khung giờ khác', query: `Đổi khung giờ hẹn giao lại đơn ${code}` },
         { label: 'Hủy hẹn giao lại', query: `Hủy yêu cầu hẹn giao lại đơn ${code}` },
       ],
       sessionPatch: {
         selectedCode: code,
         pendingIntent: 'REDELIVERY',
-        pendingData: { preferredTime },
+        pendingData: {
+          preferredTime,
+          selectedDate: validSelectedDate,
+          timeSlot: selectedTimeSlot,
+        },
       },
     };
   }
@@ -1180,13 +1399,13 @@ export class LogisticsOrchestratorService {
       .trim()
       .toUpperCase();
 
-    const pickupTime = (params.pickupTime && String(params.pickupTime).trim()) || 'Tối nay khoảng 19:30';
+    const pickupTime = (params.pickupTime && String(params.pickupTime).trim()) || 'Trong giờ mở cửa quầy giao dịch';
 
     if (!code) {
       return {
         toolsUsed: ['holdAtHubFlow(NEED_TRACKING_CODE)'],
         toolAugmentedContext:
-          `\n[YÊU CẦU MÃ VẬN ĐƠN ĐỂ GIỮ HÀNG TẠI BƯU CỤC (PUDO)]: Mời anh/chị cung cấp Mã vận đơn và thời gian dự kiến ghé quầy để hệ thống tạo mã PIN nhận hàng bảo mật ạ.\n`,
+          `\n[YÊU CẦU MÃ VẬN ĐƠN ĐỂ GIỮ HÀNG TẠI BƯU CỤC (PUDO)]: Mời anh/chị cung cấp Mã vận đơn và thời gian dự kiến ghé quầy để hệ thống ghi nhận giữ hàng miễn phí tại bưu cục (khi đến nhận chỉ cần đọc hoặc đưa xem mã vận đơn, không cần mã OTP).\n`,
         citations: [],
         sessionPatch: { pendingIntent: 'HOLD_AT_HUB', pendingData: { pickupTime } },
       };
@@ -1203,12 +1422,13 @@ export class LogisticsOrchestratorService {
       toolAugmentedContext:
         `\n[KẾT QUẢ ĐĂNG KÝ NHẬN HÀNG TẠI BƯU CỤC (HOLD AT HUB / PUDO) CHO VẬN ĐƠN ${code}]:\n` +
         `- Mã vận đơn: ${code}\n` +
-        `- Mã nhận hàng OTP/PIN bảo mật: ${holdRes.pickupOtpPin}\n` +
+        `- Thủ tục nhận tại quầy: Khách đến chỉ cần đưa xem hoặc đọc mã vận đơn ${code} cho nhân viên bưu cục (KHÔNG cần mã OTP hay mã PIN).\n` +
         `- Bưu cục lưu giữ: ${holdRes.destinationHub.name}\n` +
         `- Địa chỉ bưu cục: ${holdRes.destinationHub.address}\n` +
         `- Giờ mở cửa quầy giao dịch: ${holdRes.destinationHub.openingHours}\n` +
         `- Thời gian khách hẹn đến lấy: ${holdRes.pickupTime}\n` +
-        `- Thời hạn lưu kho miễn phí: ${holdRes.freeHoldDays} ngày\n`,
+        `- Thời hạn lưu kho miễn phí: ${holdRes.freeHoldDays} ngày (0 VNĐ)\n` +
+        `- HƯỚNG DẪN AI: Thông báo đã ghi nhận giữ đơn ${code} tại bưu cục, nêu rõ địa chỉ, giờ mở cửa, thời hạn giữ miễn phí ${holdRes.freeHoldDays} ngày và hướng dẫn khách khi đến quầy chỉ cần đưa xem hoặc đọc mã vận đơn ${code} là nhận được hàng (tuyệt đối KHÔNG tự bịa hay yêu cầu mã OTP/PIN).\n`,
       citations: [],
       actionChips: [{ label: `Kiểm tra đơn ${code}`, query: `Kiểm tra đơn ${code}` }],
       sessionPatch: { selectedCode: code, pendingIntent: undefined, pendingData: undefined },
@@ -1572,28 +1792,84 @@ export class LogisticsOrchestratorService {
     if (uiAction === 'CANCEL_ORDER' || stepAction === 'CANCEL_FORM') {
       return {
         toolsUsed: [],
-        toolAugmentedContext: `\n[HỦY YÊU CẦU TẠO ĐƠN HÀNG]: Đã hủy biểu mẫu tạo đơn theo yêu cầu của anh/chị.\n`,
+        toolAugmentedContext: `\n[HỦY YÊU CẦU TẠO ĐƠN HÀNG]: Đã hủy biểu mẫu tạo đơn và phiên thanh toán (nếu có) theo yêu cầu của anh/chị. Không có đơn hàng nào được tạo trên hệ thống.\n`,
         citations: [],
         orderFormRequested: false,
         orderFormData: undefined,
         orderConfirmation: undefined,
+        orderPaymentQr: undefined,
         actionChips: [
           { label: 'Tạo đơn ngay', query: 'Tạo đơn ngay' },
           { label: 'Tra cứu vận đơn', query: 'Tra cứu hành trình đơn hàng' },
         ],
-        sessionPatch: { pendingOrderData: undefined, pendingIntent: undefined },
+        sessionPatch: {
+          pendingOrderData: undefined,
+          pendingOrderPayment: undefined,
+          pendingIntent: undefined,
+        },
       };
     }
 
-    if (uiAction === 'CONFIRM_ORDER' && session.pendingOrderData) {
-      const pending = await this.toolsService.resolveOrderHubs(session.pendingOrderData);
-      const payer = pending.payer || 'SENDER';
+    const buildPendingPaymentResult = async (
+      pending: OrderDataDto,
+      opts?: { reuseExisting?: boolean; notice?: string },
+    ): Promise<OrchestrationResult> => {
+      const shippingFee = pending.shippingFee || 32000;
+      const existing = session.pendingOrderPayment;
+      const isExistingValid =
+        Boolean(opts?.reuseExisting) &&
+        Boolean(existing) &&
+        existing!.amount === Math.round(shippingFee) &&
+        Date.now() < new Date(existing!.expiresAt).getTime();
+
+      const paymentQr = isExistingValid
+        ? existing!
+        : await this.toolsService.buildOrderPaymentQr(pending, shippingFee);
+
+      return {
+        toolsUsed: ['generateShippingPaymentQr(VIETQR)'],
+        toolAugmentedContext:
+          `\n[YÊU CẦU THANH TOÁN CƯỚC VIETQR TRƯỚC KHI TẠO ĐƠN (NGƯỜI GỬI TRẢ CƯỚC)]:\n` +
+          (opts?.notice ? `- Lưu ý: ${opts.notice}\n` : '') +
+          `- Trạng thái đơn hàng: CHƯA TẠO ĐƠN (bắt buộc thanh toán trước khi hệ thống cấp mã vận đơn)\n` +
+          `- Số tiền cước cần thanh toán: ${paymentQr.amount.toLocaleString('vi-VN')} VNĐ\n` +
+          `- Tiền thu hộ COD (người nhận trả khi giao): ${paymentQr.codAmount.toLocaleString('vi-VN')} VNĐ\n` +
+          `- Ngân hàng thụ hưởng: ${paymentQr.bankName}\n` +
+          `- Số tài khoản: ${paymentQr.accountNumber}\n` +
+          `- Chủ tài khoản: ${paymentQr.accountName}\n` +
+          `- Nội dung chuyển khoản: ${paymentQr.transferMemo}\n` +
+          `- Mã tham chiếu thanh toán: ${paymentQr.paymentRef}\n` +
+          `- HƯỚNG DẪN AI: Thông báo rõ đơn hàng CHƯA được tạo; vì anh/chị chọn Người gửi trả cước nên vui lòng quét mã VietQR ngay bên dưới để thanh toán đúng số tiền và nội dung chuyển khoản, sau đó bấm nút "Tôi đã thanh toán — Tạo đơn" để hệ thống xác nhận và cấp mã vận đơn.\n`,
+        citations: [],
+        orderFormRequested: false,
+        orderFormData: undefined,
+        orderConfirmation: undefined,
+        orderPaymentQr: paymentQr,
+        actionChips: [
+          { label: 'Tôi đã thanh toán — Tạo đơn', query: 'Tôi đã thanh toán cước, xác nhận tạo đơn' },
+          { label: 'Hủy thanh toán', query: 'Hủy tạo đơn' },
+        ],
+        sessionPatch: {
+          pendingOrderData: pending,
+          pendingOrderPayment: paymentQr,
+          pendingIntent: 'CREATE_ORDER',
+        },
+      };
+    };
+
+    const finalizeAndCreateOrder = async (
+      pending: OrderDataDto,
+      paidPaymentRef?: string,
+    ): Promise<OrchestrationResult> => {
+      const payer = pending.payer === 'SENDER' ? 'SENDER' : 'RECEIVER';
       const shippingFee = pending.shippingFee || 32000;
       const creatorUserId = dto.userId || pending.senderPhone || dto.userPhone || 'retail_customer';
       const effectiveSenderPhone =
         pending.senderPhone ||
         dto.userPhone ||
         (dto.userId && /\d{9,11}/.test(dto.userId) ? dto.userId : undefined);
+      const isSenderPaid = payer === 'SENDER';
+      const shippingPaidAt = isSenderPaid ? new Date().toISOString() : undefined;
 
       const created = await this.toolsService.createRetailOrder({
         userId: creatorUserId,
@@ -1621,6 +1897,10 @@ export class LogisticsOrchestratorService {
         codAmount: pending.codAmount,
         payer,
         shippingFee,
+        shippingPaymentMethod: isSenderPaid ? 'VIETQR' : 'RECEIVER_COD',
+        shippingPaymentStatus: isSenderPaid ? 'PAID' : 'PAY_AT_DELIVERY',
+        shippingPaidAt,
+        shippingPaymentRef: isSenderPaid ? paidPaymentRef : undefined,
         notes: pending.notes,
       });
 
@@ -1636,7 +1916,9 @@ export class LogisticsOrchestratorService {
       };
 
       return {
-        toolsUsed: ['createRetailOrder(Auto-dispatch Courier)'],
+        toolsUsed: isSenderPaid
+          ? ['verifyShippingPayment(VIETQR)', 'createRetailOrder(Auto-dispatch Courier)']
+          : ['createRetailOrder(Auto-dispatch Courier)'],
         toolAugmentedContext:
           `\n[KẾT QUẢ TẠO ĐƠN HÀNG THÀNH CÔNG VỚI VAI TRÒ GIAO DỊCH VIÊN OPS BƯU CỤC]:\n` +
           `- Mã vận đơn chính thức (Dải Retail 333): ${created.trackingNumber}\n` +
@@ -1647,8 +1929,14 @@ export class LogisticsOrchestratorService {
           `- Điểm lấy hàng: ${pending.senderAddress}\n` +
           `- Điểm giao hàng: ${pending.receiverAddress}\n` +
           `- Hàng hóa: ${pending.itemName || 'Bưu phẩm tiêu chuẩn'}\n` +
-          `- Cước vận chuyển: ${shippingFee.toLocaleString('vi-VN')} VNĐ (${payer === 'SENDER' ? 'Người gửi thanh toán' : 'Người nhận thanh toán'})\n`,
+          `- Cước vận chuyển: ${shippingFee.toLocaleString('vi-VN')} VNĐ (${payer === 'SENDER' ? 'Người gửi thanh toán' : 'Người nhận thanh toán'})\n` +
+          (isSenderPaid
+            ? `- Thanh toán cước: Đã thanh toán qua VietQR (Mã GD: ${paidPaymentRef || 'VIETQR'})\n`
+            : ''),
         citations: [],
+        orderFormRequested: false,
+        orderConfirmation: undefined,
+        orderPaymentQr: undefined,
         shipmentCards: [newCard],
         actionChips: [
           { label: `Tra cứu đơn ${created.trackingNumber}`, query: `Tra cứu hành trình đơn ${created.trackingNumber}` },
@@ -1658,9 +1946,70 @@ export class LogisticsOrchestratorService {
           selectedCode: created.trackingNumber,
           lastShipments: [newCard, ...(session.lastShipments || [])],
           pendingOrderData: undefined,
+          pendingOrderPayment: undefined,
           pendingIntent: undefined,
         },
       };
+    };
+
+    if (uiAction === 'CONFIRM_ORDER_PAYMENT' || stepAction === 'CONFIRM_PAYMENT') {
+      if (!session.pendingOrderData) {
+        return {
+          toolsUsed: ['verifyShippingPayment(NO_PENDING_ORDER)'],
+          toolAugmentedContext:
+            `\n[KHÔNG CÓ ĐƠN HÀNG CHỜ THANH TOÁN]: Hiện phiên hội thoại không có đơn hàng nào đang chờ thanh toán. Mời anh/chị bấm "Tạo đơn ngay" để khởi tạo đơn mới ạ.\n`,
+          citations: [],
+          actionChips: [{ label: 'Tạo đơn ngay', query: 'Tạo đơn ngay' }],
+          sessionPatch: { pendingOrderPayment: undefined, pendingIntent: undefined },
+        };
+      }
+
+      const pending = await this.toolsService.resolveOrderHubs(session.pendingOrderData);
+      const payer = pending.payer === 'SENDER' ? 'SENDER' : 'RECEIVER';
+      if (payer === 'RECEIVER') {
+        return finalizeAndCreateOrder(pending);
+      }
+
+      const pendingPayment = session.pendingOrderPayment;
+      if (!pendingPayment) {
+        return buildPendingPaymentResult(pending, {
+          notice: 'Chưa có mã QR thanh toán cho đơn này. Em vừa tạo mã VietQR mới, anh/chị vui lòng thanh toán trước khi tạo đơn ạ.',
+        });
+      }
+
+      const requestedRef = dto.paymentRef?.trim().toUpperCase();
+      if (requestedRef && requestedRef !== pendingPayment.paymentRef.toUpperCase()) {
+        return buildPendingPaymentResult(pending, {
+          reuseExisting: true,
+          notice: 'Mã thanh toán anh/chị vừa xác nhận không khớp với mã VietQR mới nhất. Vui lòng sử dụng đúng mã VietQR bên dưới để thanh toán ạ.',
+        });
+      }
+
+      if (Date.now() > new Date(pendingPayment.expiresAt).getTime()) {
+        return buildPendingPaymentResult(pending, {
+          reuseExisting: false,
+          notice: 'Mã QR thanh toán trước đó đã hết hạn (quá 15 phút). Em đã tạo mã VietQR mới, anh/chị vui lòng quét mã mới và xác nhận để hoàn tất tạo đơn ạ.',
+        });
+      }
+
+      return finalizeAndCreateOrder(pending, pendingPayment.transferMemo);
+    }
+
+    if (
+      (uiAction === 'CONFIRM_ORDER' || stepAction === 'CONFIRM_ORDER' || stepAction === 'RESEND_PAYMENT_QR') &&
+      session.pendingOrderData
+    ) {
+      const pending = await this.toolsService.resolveOrderHubs(session.pendingOrderData);
+      const payer = pending.payer === 'SENDER' ? 'SENDER' : 'RECEIVER';
+
+      // Bắt buộc người gửi thanh toán cước qua VietQR trước khi tạo đơn chính thức
+      if (payer === 'SENDER') {
+        return buildPendingPaymentResult(pending, {
+          reuseExisting: stepAction === 'RESEND_PAYMENT_QR',
+        });
+      }
+
+      return finalizeAndCreateOrder(pending);
     }
 
     if (uiAction === 'SUBMIT_ORDER_FORM' && dto.orderData) {
@@ -1681,7 +2030,7 @@ export class LogisticsOrchestratorService {
             `- Thông số biểu mẫu vượt trần mạng lưới bưu cục (<= 70kg, <= 150cm/cạnh, D+R+C <= 300cm).\n` +
             `- HƯỚNG DẪN AI: Hướng dẫn anh/chị tách kiện hoặc chuyển dịch vụ xe tải FTL.\n`,
           citations: [],
-          sessionPatch: { pendingOrderData: undefined, pendingIntent: undefined },
+          sessionPatch: { pendingOrderData: undefined, pendingOrderPayment: undefined, pendingIntent: undefined },
         };
       }
 
@@ -1696,6 +2045,7 @@ export class LogisticsOrchestratorService {
         shippingFee += Math.ceil((chargeableWeightKg - baseWeight) / 0.5) * (isIntraCity ? 3500 : 5000);
       }
 
+      const resolvedPayer: 'SENDER' | 'RECEIVER' = order.payer === 'SENDER' ? 'SENDER' : 'RECEIVER';
       const pendingOrderData: OrderDataDto = {
         ...order,
         senderName: order.senderName?.trim() || userDisplayName || 'Khách gửi',
@@ -1708,10 +2058,11 @@ export class LogisticsOrchestratorService {
         widthCm,
         heightCm,
         codAmount: Number(order.codAmount) || 0,
-        payer: order.payer === 'RECEIVER' ? 'RECEIVER' : 'SENDER',
+        payer: resolvedPayer,
         shippingFee,
       };
 
+      const isSenderPays = resolvedPayer === 'SENDER';
       return {
         toolsUsed: ['previewOrderSummary(HITL)'],
         toolAugmentedContext:
@@ -1722,15 +2073,26 @@ export class LogisticsOrchestratorService {
           `- Địa chỉ giao hàng: ${pendingOrderData.receiverAddress || ''} (${receiverCity})\n` +
           `- Hàng hóa: ${pendingOrderData.itemName} (${weightKg} kg, ${lengthCm}x${widthCm}x${heightCm} cm)\n` +
           `- Tiền thu hộ COD: ${(pendingOrderData.codAmount || 0).toLocaleString('vi-VN')} VNĐ\n` +
-          `- Cước vận chuyển tạm tính: ${shippingFee.toLocaleString('vi-VN')} VNĐ\n`,
+          `- Cước vận chuyển tạm tính: ${shippingFee.toLocaleString('vi-VN')} VNĐ\n` +
+          `- Người trả cước: ${isSenderPays ? 'Người gửi thanh toán trước qua mã VietQR' : 'Người nhận thanh toán khi nhận hàng'}\n` +
+          (isSenderPays
+            ? `- HƯỚNG DẪN AI: Mời anh/chị kiểm tra lại thông tin trên thẻ xác nhận bên dưới. Vì anh/chị chọn Người gửi trả cước, sau khi bấm "Xác nhận & Lấy mã QR thanh toán", hệ thống sẽ gửi mã VietQR để anh/chị thanh toán cước trước — đơn hàng chỉ được tạo chính thức sau khi hoàn tất thanh toán ạ.\n`
+            : `- HƯỚNG DẪN AI: Mời anh/chị kiểm tra lại thông tin trên thẻ xác nhận bên dưới và bấm "Xác nhận tạo đơn" để hệ thống cấp mã vận đơn ạ.\n`),
         citations: [],
         orderConfirmation: pendingOrderData,
+        orderPaymentQr: undefined,
         actionChips: [
-          { label: 'Xác nhận tạo đơn', query: 'Xác nhận tạo đơn' },
+          isSenderPays
+            ? { label: 'Xác nhận & Lấy mã QR thanh toán', query: 'Xác nhận và lấy mã QR thanh toán' }
+            : { label: 'Xác nhận tạo đơn', query: 'Xác nhận tạo đơn' },
           { label: 'Chỉnh sửa thông tin', query: 'Tạo đơn ngay' },
           { label: 'Hủy tạo đơn', query: 'Hủy tạo đơn' },
         ],
-        sessionPatch: { pendingOrderData, pendingIntent: 'CREATE_ORDER' },
+        sessionPatch: {
+          pendingOrderData,
+          pendingOrderPayment: undefined,
+          pendingIntent: 'CREATE_ORDER',
+        },
       };
     }
 
@@ -2802,7 +3164,8 @@ export class LogisticsOrchestratorService {
       (trackRes.destinationHubName ? `- Bưu cục phát: ${trackRes.destinationHubName}\n` : '') +
       (trackRes.codAmount !== undefined ? `- Tiền thu hộ COD: ${trackRes.codAmount.toLocaleString('vi-VN')} VNĐ\n` : '') +
       `- Vị trí hiện tại: ${trackRes.currentLocation}\n` +
-      `- Thời gian dự kiến giao: ${trackRes.estimatedDelivery}\n` +
+      `- Ngày giờ hiện tại (lịch thật): ${formatVnCurrentDateTimeBanner()}\n` +
+      `- Thời gian dự kiến giao (tính theo tuyến & lịch thật): ${trackRes.estimatedDelivery}\n` +
       `- Lịch sử vận chuyển:\n${trackRes.timeline.map((t) => `  * ${t.time}: ${t.description}`).join('\n')}\n`;
 
     if (isOutForDelivery) {

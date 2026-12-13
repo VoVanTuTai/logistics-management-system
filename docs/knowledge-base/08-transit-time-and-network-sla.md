@@ -1,21 +1,22 @@
 # Thời Gian Toàn Trình, Lịch Tuyến Xe Tải Linehaul & Cam Kết SLA Mạng Lưới 3 Miền
 
-## 1. Thời Gian Toàn Trình Cam Kết (Service Level Agreement - SLA)
-Thời gian toàn trình được tính từ thời điểm bưu tá quét mã lấy hàng thành công tại điểm gửi cho đến khi giao kiện hàng thành công tới tay người nhận:
+## 1. Thời Gian Toàn Trình Cam Kết (Service Level Agreement - SLA) — Mạng Lưới 100% Đường Bộ
+Nexus Logistics vận hành mạng lưới **100% đường bộ** (Bưu tá xe máy giao nhận chặng đầu/cuối + Xe tải gom nội vùng + Xe tải trục Linehaul Bắc–Nam), **không khai thác vận tải đường hàng không**. Thời gian toàn trình được tính từ thời điểm bưu tá quét mã lấy hàng thành công tại điểm gửi cho đến khi giao kiện hàng thành công tới tay người nhận:
 
-| Tuyến vận chuyển | Dịch vụ Tiêu Chuẩn (Standard) | Dịch vụ Nhanh (Express) | Dịch vụ Hỏa Tốc (Same-day / Next-day AM) |
-| :--- | :---: | :---: | :---: |
-| **Nội thành Hà Nội / TP.HCM** | 24 giờ | 12 giờ | 04 - 06 giờ (Giao trong ca) |
-| **Ngoại thành Hà Nội / TP.HCM** | 24 - 36 giờ | 24 giờ | 08 - 12 giờ |
-| **Trục chính Hà Nội ⇄ TP.HCM** | 48 - 60 giờ (Xe tải Linehaul) | 36 - 48 giờ (Xe tải ghép) | **24 giờ (Đường bay Hỏa tốc Nội Bài - Tân Sơn Nhất)** |
-| **Hà Nội / TP.HCM ⇄ Đà Nẵng** | 36 - 48 giờ | 24 - 36 giờ | 18 - 24 giờ (Đường bay) |
-| **Liên tỉnh cùng Vùng / Miền** | 24 - 36 giờ | 24 giờ | Không áp dụng |
-| **Tuyến Huyện đảo, Vùng sâu vùng xa** | 72 - 96 giờ | 48 - 72 giờ | Không áp dụng |
+| Tuyến vận chuyển | Dịch vụ Tiêu Chuẩn (Standard) | Dịch vụ Hỏa Tốc 24h (Nội thành) |
+| :--- | :---: | :---: |
+| **Nội thành Hà Nội / TP.HCM / Đà Nẵng** | 24 – 36 giờ (1 ngày làm việc) | **Trong ngày / Tối đa 24 giờ** *(Ưu tiên gắn cờ Đỏ cam trên App Bưu tá)* |
+| **Ngoại thành Hà Nội / TP.HCM** | 24 – 36 giờ (1–2 ngày làm việc) | Không áp dụng *(dùng Tiêu chuẩn đường bộ)* |
+| **Liên tỉnh cùng Vùng / Miền (< 300 km)** | 24 – 36 giờ (1–2 ngày làm việc, xe tải gom) | Không áp dụng *(chỉ Hỏa tốc 24h tại Nội thành)* |
+| **Trục chính Hà Nội ⇄ TP.HCM** | 48 – 72 giờ (2–3 ngày làm việc, xe tải trục Linehaul) | Không áp dụng *(100% xe tải đường bộ, không có đường bay)* |
+| **Hà Nội / TP.HCM ⇄ Đà Nẵng** | 36 – 48 giờ (2 ngày làm việc, xe tải trục Linehaul) | Không áp dụng *(chỉ Hỏa tốc 24h tại Nội thành)* |
+| **Liên miền xa / Tuyến Huyện đảo, Vùng sâu vùng xa** | 72 – 96 giờ (3–4 ngày làm việc) | Không áp dụng |
 
-*Lưu ý:*
-- Dịch vụ Chuyển phát Hỏa tốc EMS trên tuyến trục Hà Nội ⇄ TP.HCM cam kết thời gian giao hàng tận tay người nhận trong vòng **24 giờ**.
-- Hoa quả tươi sống, nông sản mau hỏng bắt buộc phải gửi dịch vụ Hỏa tốc có đóng gói bảo quản, tuyệt đối không gửi qua dịch vụ chuyển phát chậm hoặc gói tiết kiệm vì nguy cơ thối hỏng.
-- Thời gian giao hàng tiêu chuẩn không tính Ngày Chủ Nhật và các ngày nghỉ Lễ, Tết theo quy định của Nhà nước (trừ trường hợp khách hàng đăng ký dịch vụ giao hỏa tốc 24/7 có phụ phí).
+*Lưu ý nghiệp vụ & Chính sách Hỏa tốc 24h Nội thành:*
+- **Phạm vi áp dụng Hỏa tốc 24h:** Dịch vụ Hỏa tốc 24h (giao trong ngày / tối đa 24 giờ) **CHỈ áp dụng cho đơn hàng Nội thành** (điểm gửi và điểm nhận cùng khu vực nội thành). Các tuyến ngoại thành, liên tỉnh và trục Bắc–Nam vận chuyển hoàn toàn bằng xe tải trung chuyển đường bộ (Linehaul), **không có dịch vụ Hỏa tốc 24h hay đường bay**.
+- **Nhận diện ưu tiên trên ứng dụng Bưu tá (Courier Mobile):** Mọi đơn hàng Hỏa tốc 24h nội thành tự động được **gắn cờ ưu tiên (`HỎA TỐC 24H`)** và hiển thị bằng **thẻ màu đỏ cam nhẹ nhạt** riêng biệt trên ứng dụng Bưu tá để bưu tá dễ dàng phân biệt với đơn Tiêu chuẩn, sắp xếp ưu tiên lấy và phát trước trong ca.
+- **Hàng nông sản, hoa quả tươi mau hỏng:** Chỉ khuyến nghị gửi bằng dịch vụ **Hỏa tốc 24h Nội thành** kèm bao bì bảo quản thích hợp; không nhận gửi liên tỉnh đường dài qua gói tiêu chuẩn đường bộ để tránh nguy cơ hư hỏng.
+- Thời gian giao hàng tiêu chuẩn không tính Ngày Chủ Nhật và các ngày nghỉ Lễ, Tết theo quy định của Nhà nước.
 
 ## 2. Lịch Vận Hành Tuyến Xe Tải Trục (Linehaul Network Schedule)
 Hệ thống xe tải trục Linehaul chạy theo lịch trình cố định nghiêm ngặt kết nối 3 Hub trung tâm vùng:

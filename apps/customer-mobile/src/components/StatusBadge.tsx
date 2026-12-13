@@ -13,6 +13,9 @@ export function formatStatusLabel(status: string): string {
   const s = String(status).trim().toUpperCase();
 
   switch (s) {
+    case 'AWAITING_PAYMENT':
+      return 'Chờ thanh toán (chưa tạo)';
+
     case 'CREATED':
     case 'PENDING':
     case 'REQUESTED':
@@ -68,6 +71,9 @@ export function StatusBadge({ status }: StatusBadgeProps): React.JSX.Element {
   const getStyle = () => {
     const s = String(status || '').trim().toUpperCase();
     switch (s) {
+      case 'AWAITING_PAYMENT':
+        return { bg: '#FFF7ED', text: '#C2410C', dot: '#EA580C' };
+
       case 'DELIVERED':
       case 'DELIVERY_SUCCESS':
         return { bg: colors.successLight, text: colors.success, dot: colors.success };

@@ -347,7 +347,13 @@ export class IntentRouterService {
 
   async route(dto: ChatRequestDto, session: ChatSessionContext): Promise<StructuredIntentResult> {
     // 1. Explicit UI action buttons always bypass LLM routing for 0ms precision
-    if (dto.action === 'OPEN_ORDER_FORM' || dto.action === 'SUBMIT_ORDER_FORM' || dto.action === 'CONFIRM_ORDER' || dto.action === 'CANCEL_ORDER') {
+    if (
+      dto.action === 'OPEN_ORDER_FORM' ||
+      dto.action === 'SUBMIT_ORDER_FORM' ||
+      dto.action === 'CONFIRM_ORDER' ||
+      dto.action === 'CONFIRM_ORDER_PAYMENT' ||
+      dto.action === 'CANCEL_ORDER'
+    ) {
       return {
         intent: 'CREATE_ORDER',
         confidence: 1.0,
@@ -378,8 +384,15 @@ export class IntentRouterService {
           action: dto.action,
           confirmed: dto.action === 'CONFIRM_REDELIVERY',
           cancelled: dto.action === 'CANCEL_REDELIVERY',
-          trackingCode: explicitCode || dto.selectedShipmentCode || session.selectedCode,
-          preferredTime: session.pendingData?.preferredTime,
+          trackingCode:
+            dto.redeliveryData?.trackingCode ||
+            explicitCode ||
+            dto.selectedShipmentCode ||
+            session.selectedCode,
+          selectedDate: dto.redeliveryData?.selectedDate || session.pendingData?.selectedDate,
+          timeSlot: dto.redeliveryData?.timeSlot || session.pendingData?.timeSlot,
+          preferredTime: dto.redeliveryData?.preferredTime || session.pendingData?.preferredTime,
+          redeliveryData: dto.redeliveryData,
         },
         source: 'explicit-action',
       };
@@ -399,6 +412,71 @@ export class IntentRouterService {
       normalizedQ.length <= 80 &&
       (/\b(?:khong huy|dung huy|thoi huy|giu lai|khong muon huy)\b/i.test(normalizedQ) ||
         (session.pendingIntent === 'CANCEL' && /\b(?:khong|thoi|huy yeu cau)\b/i.test(normalizedQ)));
+
+    if (session.pendingIntent === 'CREATE_ORDER' && session.pendingOrderPayment) {
+      const isCancelPayment =
+        normalizedQ.length <= 80 &&
+        /\b(?:huy thanh toan|huy tao don|khong tao nua|thoi khong tao|khong gui nua|huy don)\b/i.test(normalizedQ);
+      if (isCancelPayment) {
+        return {
+          intent: 'CREATE_ORDER',
+          confidence: 0.99,
+          params: { stepAction: 'CANCEL_FORM' },
+          source: 'deterministic-fallback',
+        };
+      }
+      const isResendQr =
+        normalizedQ.length <= 90 &&
+        /\b(?:gui lai ma qr|xem lai ma qr|gui ma qr|ma qr thanh toan|qr thanh toan|hien thi ma qr)\b/i.test(normalizedQ);
+      if (isResendQr) {
+        return {
+          intent: 'CREATE_ORDER',
+          confidence: 0.99,
+          params: { stepAction: 'RESEND_PAYMENT_QR' },
+          source: 'deterministic-fallback',
+        };
+      }
+      const isConfirmPaid =
+        normalizedQ.length <= 100 &&
+        /\b(?:da thanh toan|da chuyen khoan|chuyen khoan roi|thanh toan roi|thanh toan xong|chuyen tien roi|da ck|xac nhan thanh toan|toi da thanh toan)\b/i.test(
+          normalizedQ,
+        );
+      if (isConfirmPaid) {
+        return {
+          intent: 'CREATE_ORDER',
+          confidence: 0.99,
+          params: { stepAction: 'CONFIRM_PAYMENT' },
+          source: 'deterministic-fallback',
+        };
+      }
+    }
+
+    if (session.pendingIntent === 'CREATE_ORDER' && session.pendingOrderData && !session.pendingOrderPayment) {
+      const isCancelCreate =
+        normalizedQ.length <= 80 &&
+        /\b(?:huy tao don|khong tao nua|thoi khong tao|huy don)\b/i.test(normalizedQ);
+      if (isCancelCreate) {
+        return {
+          intent: 'CREATE_ORDER',
+          confidence: 0.99,
+          params: { stepAction: 'CANCEL_FORM' },
+          source: 'deterministic-fallback',
+        };
+      }
+      const isConfirmCreate =
+        normalizedQ.length <= 100 &&
+        /\b(?:xac nhan tao don|dong y tao don|xac nhan va lay ma qr|lay ma qr thanh toan|thanh toan qr|xac nhan don)\b/i.test(
+          normalizedQ,
+        );
+      if (isConfirmCreate) {
+        return {
+          intent: 'CREATE_ORDER',
+          confidence: 0.99,
+          params: { stepAction: 'CONFIRM_ORDER' },
+          source: 'deterministic-fallback',
+        };
+      }
+    }
 
     if (session.pendingIntent === 'CANCEL' && (isShortConfirmation || isKeepOrder)) {
       return {

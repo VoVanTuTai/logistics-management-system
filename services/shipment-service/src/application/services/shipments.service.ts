@@ -12,6 +12,7 @@ import {
 import type {
   CancelShipmentInput,
   ConfirmLabelReprintInput,
+  ConfirmShippingPaymentInput,
   CreateShipmentInput,
   JsonValue,
   Shipment,
@@ -50,6 +51,10 @@ export interface OpsShipmentScopeContext {
 
 @Injectable()
 export class ShipmentsService {
+  private readonly masterdataServiceUrl =
+    process.env.MASTERDATA_SERVICE_URL || 'http://localhost:3001';
+  private liveHubCatalogCache: { expiresAt: number; hubs: RoutingCatalogHub[] } | null = null;
+
   constructor(
     @Inject(ShipmentRepository)
     private readonly shipmentRepository: ShipmentRepository,
@@ -58,6 +63,40 @@ export class ShipmentsService {
     private readonly marketplaceWebhookSenderService: MarketplaceWebhookSenderService,
     private readonly pricingClientService: PricingClientService,
   ) { }
+
+  private async getLiveRoutingHubs(): Promise<RoutingCatalogHub[] | undefined> {
+    const now = Date.now();
+    if (this.liveHubCatalogCache && this.liveHubCatalogCache.expiresAt > now) {
+      return this.liveHubCatalogCache.hubs;
+    }
+
+    try {
+      const response = await fetch(`${this.masterdataServiceUrl}/hubs?isActive=true`, {
+        signal: AbortSignal.timeout(1500),
+      });
+      if (!response.ok) {
+        return this.liveHubCatalogCache?.hubs;
+      }
+      const rawHubs = (await response.json()) as unknown;
+      if (!Array.isArray(rawHubs) || rawHubs.length === 0) {
+        return this.liveHubCatalogCache?.hubs;
+      }
+      const parsed = rawHubs
+        .map((item) => parseMasterdataRoutingHub(item))
+        .filter((hub): hub is RoutingCatalogHub => Boolean(hub));
+      if (parsed.length > 0) {
+        this.liveHubCatalogCache = {
+          expiresAt: now + 60_000,
+          hubs: parsed,
+        };
+        return parsed;
+      }
+    } catch {
+      // Fallback silently to cached or static catalog when masterdata-service is unreachable
+    }
+
+    return this.liveHubCatalogCache?.hubs;
+  }
 
   list(
     filters: ShipmentListFilters = {},
@@ -111,7 +150,12 @@ export class ShipmentsService {
     const normalizedCode = this.normalizeCode(pricedInput.code ?? null);
     const receiverPhone = extractReceiverPhoneFromMetadata(pricedInput.metadata);
 
-    const enrichedMetadata = enrichShipmentMetadataCoordinates(pricedInput.metadata, pricedInput);
+    const liveRoutingHubs = await this.getLiveRoutingHubs();
+    const enrichedMetadata = enrichShipmentMetadataCoordinates(
+      pricedInput.metadata,
+      pricedInput,
+      liveRoutingHubs,
+    );
     const pickupCoords = extractPickupCoordinates(enrichedMetadata as unknown as JsonValue, pricedInput);
     const deliveryCoords = extractDeliveryCoordinates(enrichedMetadata as unknown as JsonValue, pricedInput);
 
@@ -119,12 +163,21 @@ export class ShipmentsService {
       enrichedMetadata,
       pricedInput.createdByType,
     );
-    const resolvedStatus: ShipmentCurrentStatus =
-      pricedInput.currentStatus ??
-      (isCounterOrder ? 'PICKUP_COMPLETED' : 'CREATED');
 
     const metaRecord = { ...asJsonRecord(enrichedMetadata) };
     enrichCommodityAndValidateCeilings(metaRecord);
+
+    const requiresPrepaidVietQr = requiresPrepaidVietQrPayment(
+      metaRecord,
+      isCounterOrder,
+    );
+    const resolvedStatus: ShipmentCurrentStatus =
+      pricedInput.currentStatus ??
+      (isCounterOrder
+        ? 'PICKUP_COMPLETED'
+        : requiresPrepaidVietQr
+          ? 'AWAITING_PAYMENT'
+          : 'CREATED');
     const opCode =
       metaRecord.operatorCode ||
       (metaRecord.createdBy as Record<string, unknown> | undefined)?.username ||
@@ -167,7 +220,10 @@ export class ShipmentsService {
       ? await this.createWithRequestedCode(inputWithOwnership, normalizedCode)
       : await this.createWithGeneratedCode(inputWithOwnership);
 
-    await this.shipmentOutboxService.enqueueShipmentCreated(shipment);
+    // Do not publish shipment.created into operational pipeline until VietQR payment is received
+    if (shipment.currentStatus !== 'AWAITING_PAYMENT') {
+      await this.shipmentOutboxService.enqueueShipmentCreated(shipment);
+    }
 
     return shipment;
   }
@@ -208,6 +264,81 @@ export class ShipmentsService {
         },
       },
       shouldStayLocked,
+    );
+  }
+
+  async confirmShippingPayment(
+    code: string,
+    input: ConfirmShippingPaymentInput = {},
+    opsScope?: OpsShipmentScopeContext,
+  ): Promise<Shipment> {
+    const normalizedCode = this.normalizeRequiredCode(code);
+    const shipment = await this.getByCode(normalizedCode, opsScope);
+    const metadata = asJsonRecord(shipment.metadata);
+    const existingPayment = asJsonRecord(metadata.payment);
+    const existingPricing = asJsonRecord(metadata.pricing);
+    const existingService = asJsonRecord(metadata.service);
+    const existingPkg = asJsonRecord(metadata.package);
+    const paidAt = new Date().toISOString();
+
+    const shippingFee =
+      toFiniteNumber(input.paidAmount) ??
+      toFiniteNumber(metadata.shippingFee) ??
+      toFiniteNumber(metadata.estimatedFee) ??
+      toFiniteNumber(existingPayment.shippingFee) ??
+      toFiniteNumber(existingService.fee) ??
+      toFiniteNumber(existingPricing.totalFee) ??
+      0;
+
+    const codAmount =
+      toFiniteNumber(metadata.codAmount) ??
+      toFiniteNumber(existingPayment.codAmount) ??
+      toFiniteNumber(existingPkg.codAmount) ??
+      0;
+
+    const paymentMethod = input.paymentMethod ?? 'VIETQR';
+    const transferRef =
+      input.transferRef?.trim() || `NEXUS CUOC ${normalizedCode}`;
+
+    const nextMetadata: JsonValue = {
+      ...metadata,
+      payerType: 'SENDER',
+      payer: 'SENDER',
+      paymentMethod,
+      shippingPaymentMethod: paymentMethod,
+      shippingPaymentStatus: 'PAID',
+      shippingPaidAt: paidAt,
+      shippingPaymentRef: transferRef,
+      payment: {
+        ...existingPayment,
+        payer: 'SENDER',
+        shippingFee,
+        codAmount,
+        shippingPaymentMethod: paymentMethod,
+        shippingPaymentStatus: 'PAID',
+        shippingPaidAt: paidAt,
+        shippingPaymentRef: transferRef,
+        paidBy: input.paidBy?.trim() || null,
+        receiverPayableAmount: codAmount,
+      },
+    } as unknown as JsonValue;
+
+    if (shipment.currentStatus === 'AWAITING_PAYMENT') {
+      const activatedShipment =
+        await this.shipmentRepository.updateCurrentStatusMetadataAndLock(
+          normalizedCode,
+          'CREATED',
+          nextMetadata,
+          shipment.isLocked,
+        );
+      await this.shipmentOutboxService.enqueueShipmentCreated(activatedShipment);
+      return activatedShipment;
+    }
+
+    return this.shipmentRepository.updateMetadataAndLock(
+      normalizedCode,
+      nextMetadata,
+      shipment.isLocked,
     );
   }
 
@@ -944,8 +1075,14 @@ function resolveCoordinateFallback(
   if (wardHub) return { latitude: wardHub.latitude, longitude: wardHub.longitude };
 
   const normHub = (hubCode || (partyRecord?.hubCode as string) || '').trim().toUpperCase();
-  if (normHub && DEFAULT_HUB_COORDINATES[normHub]) {
-    return DEFAULT_HUB_COORDINATES[normHub];
+  if (normHub) {
+    const matchedSpatialWard = SPATIAL_WARD_HUBS.find((w) => w.code === normHub);
+    if (matchedSpatialWard) {
+      return { latitude: matchedSpatialWard.latitude, longitude: matchedSpatialWard.longitude };
+    }
+    if (DEFAULT_HUB_COORDINATES[normHub]) {
+      return DEFAULT_HUB_COORDINATES[normHub];
+    }
   }
 
   const rawAddressText = [
@@ -1022,10 +1159,131 @@ function extractDeliveryCoordinates(
   return resolveCoordinateFallback(receiverRecord, hubCode);
 }
 
+export interface RoutingCatalogHub {
+  code: string;
+  name: string;
+  level: number;
+  province: string;
+  district?: string;
+  ward?: string;
+  parentHubCode?: string;
+  latitude: number;
+  longitude: number;
+  boundaryPolygon?: Array<[number, number]>;
+  isActive?: boolean;
+}
+
+const LEGACY_HUB_CODE_ALIASES: Record<string, string> = {
+  'HUB-HCM-001': '003079B001',
+  'HCM-001': '003079B001',
+  'HUB_HCM': '003079B001',
+  'HUB-HN-001': '001001B001',
+  'HN-001': '001001B001',
+  'HUB_HANOI': '001001B001',
+  'HUB-DN-001': '002048B001',
+  'DN-001': '002048B001',
+  'HUB_DANANG': '002048B001',
+  'HUB-CB-001': '001004B001',
+  'HUB_CAOBANG': '001004B001',
+  'HUB-HP-001': '001031B001',
+  'HUB-CT-001': '003092B001',
+  'HUB-DNA-001': '003075B001',
+  'HUB-TD-001': '003079B001',
+};
+
+const PROVINCE_63_TO_34_ALIASES: Record<string, string> = {
+  'hcm': 'ho chi minh',
+  'tphcm': 'ho chi minh',
+  'sai gon': 'ho chi minh',
+  'saigon': 'ho chi minh',
+  'ho chi minh': 'ho chi minh',
+  'binh duong': 'ho chi minh',
+  'ba ria vung tau': 'ho chi minh',
+  'ba ria - vung tau': 'ho chi minh',
+  'vung tau': 'ho chi minh',
+  'hn': 'ha noi',
+  'hanoi': 'ha noi',
+  'ha noi': 'ha noi',
+  'dn': 'da nang',
+  'danang': 'da nang',
+  'da nang': 'da nang',
+  'quang nam': 'da nang',
+  'thua thien hue': 'hue',
+  'thua thien - hue': 'hue',
+  'hue': 'hue',
+  'ha giang': 'tuyen quang',
+  'yen bai': 'lao cai',
+  'bac kan': 'thai nguyen',
+  'bac can': 'thai nguyen',
+  'bac giang': 'bac ninh',
+  'vinh phuc': 'phu tho',
+  'hoa binh': 'phu tho',
+  'hai duong': 'hai phong',
+  'thai binh': 'hung yen',
+  'ha nam': 'ninh binh',
+  'nam dinh': 'ninh binh',
+  'quang binh': 'quang tri',
+  'kon tum': 'quang ngai',
+  'binh dinh': 'gia lai',
+  'ninh thuan': 'khanh hoa',
+  'phu yen': 'dak lak',
+  'dak nong': 'lam dong',
+  'binh thuan': 'lam dong',
+  'binh phuoc': 'dong nai',
+  'long an': 'tay ninh',
+  'tien giang': 'dong thap',
+  'ben tre': 'vinh long',
+  'tra vinh': 'vinh long',
+  'kien giang': 'an giang',
+  'hau giang': 'can tho',
+  'soc trang': 'can tho',
+  'bac lieu': 'ca mau',
+};
+
+const PROVINCIAL_BRANCH_CATALOG: RoutingCatalogHub[] = [
+  { code: '001001B001', name: 'Bưu cục Hà Nội', level: 2, province: 'Thành phố Hà Nội', latitude: 21.028511, longitude: 105.854444 },
+  { code: '001004B001', name: 'Bưu cục Cao Bằng', level: 2, province: 'Tỉnh Cao Bằng', latitude: 22.6657, longitude: 106.2577 },
+  { code: '001008B001', name: 'Bưu cục Tuyên Quang', level: 2, province: 'Tỉnh Tuyên Quang', latitude: 21.8233, longitude: 105.2181 },
+  { code: '001011B001', name: 'Bưu cục Điện Biên', level: 2, province: 'Tỉnh Điện Biên', latitude: 21.386, longitude: 103.023 },
+  { code: '001012B001', name: 'Bưu cục Lai Châu', level: 2, province: 'Tỉnh Lai Châu', latitude: 22.3965, longitude: 103.4682 },
+  { code: '001014B001', name: 'Bưu cục Sơn La', level: 2, province: 'Tỉnh Sơn La', latitude: 21.3283, longitude: 103.9148 },
+  { code: '001015B001', name: 'Bưu cục Lào Cai', level: 2, province: 'Tỉnh Lào Cai', latitude: 22.4856, longitude: 103.9707 },
+  { code: '001019B001', name: 'Bưu cục Thái Nguyên', level: 2, province: 'Tỉnh Thái Nguyên', latitude: 21.5942, longitude: 105.8482 },
+  { code: '001020B001', name: 'Bưu cục Lạng Sơn', level: 2, province: 'Tỉnh Lạng Sơn', latitude: 21.8537, longitude: 106.7615 },
+  { code: '001022B001', name: 'Bưu cục Quảng Ninh', level: 2, province: 'Tỉnh Quảng Ninh', latitude: 20.9505, longitude: 107.0734 },
+  { code: '001024B001', name: 'Bưu cục Bắc Ninh', level: 2, province: 'Tỉnh Bắc Ninh', latitude: 21.1861, longitude: 106.0763 },
+  { code: '001025B001', name: 'Bưu cục Phú Thọ', level: 2, province: 'Tỉnh Phú Thọ', latitude: 21.3227, longitude: 105.228 },
+  { code: '001031B001', name: 'Bưu cục Hải Phòng', level: 2, province: 'Thành phố Hải Phòng', latitude: 20.8449, longitude: 106.6881 },
+  { code: '001033B001', name: 'Bưu cục Hưng Yên', level: 2, province: 'Tỉnh Hưng Yên', latitude: 20.6464, longitude: 106.0511 },
+  { code: '001037B001', name: 'Bưu cục Ninh Bình', level: 2, province: 'Tỉnh Ninh Bình', latitude: 20.2506, longitude: 105.9745 },
+  { code: '002038B001', name: 'Bưu cục Thanh Hóa', level: 2, province: 'Tỉnh Thanh Hóa', latitude: 19.8067, longitude: 105.7852 },
+  { code: '002040B001', name: 'Bưu cục Nghệ An', level: 2, province: 'Tỉnh Nghệ An', latitude: 18.6734, longitude: 105.6813 },
+  { code: '002042B001', name: 'Bưu cục Hà Tĩnh', level: 2, province: 'Tỉnh Hà Tĩnh', latitude: 18.3435, longitude: 105.9058 },
+  { code: '002044B001', name: 'Bưu cục Quảng Trị', level: 2, province: 'Tỉnh Quảng Trị', latitude: 16.8163, longitude: 107.1006 },
+  { code: '002046B001', name: 'Bưu cục Huế', level: 2, province: 'Thành phố Huế', latitude: 16.4637, longitude: 107.5909 },
+  { code: '002048B001', name: 'Bưu cục Đà Nẵng', level: 2, province: 'Thành phố Đà Nẵng', latitude: 16.06778, longitude: 108.22083 },
+  { code: '002051B001', name: 'Bưu cục Quảng Ngãi', level: 2, province: 'Tỉnh Quảng Ngãi', latitude: 15.1205, longitude: 108.7923 },
+  { code: '002052B001', name: 'Bưu cục Gia Lai', level: 2, province: 'Tỉnh Gia Lai', latitude: 13.9833, longitude: 108.0 },
+  { code: '002056B001', name: 'Bưu cục Khánh Hòa', level: 2, province: 'Tỉnh Khánh Hòa', latitude: 12.2388, longitude: 109.1967 },
+  { code: '002066B001', name: 'Bưu cục Đắk Lắk', level: 2, province: 'Tỉnh Đắk Lắk', latitude: 12.6667, longitude: 108.05 },
+  { code: '002068B001', name: 'Bưu cục Lâm Đồng', level: 2, province: 'Tỉnh Lâm Đồng', latitude: 11.9404, longitude: 108.4583 },
+  { code: '003075B001', name: 'Bưu cục Đồng Nai', level: 2, province: 'Tỉnh Đồng Nai', latitude: 10.9574, longitude: 106.8427 },
+  { code: '003079B001', name: 'Bưu cục Hồ Chí Minh', level: 2, province: 'Thành phố Hồ Chí Minh', latitude: 10.776889, longitude: 106.700806 },
+  { code: '003080B001', name: 'Bưu cục Tây Ninh', level: 2, province: 'Tỉnh Tây Ninh', latitude: 11.3101, longitude: 106.0983 },
+  { code: '003082B001', name: 'Bưu cục Đồng Tháp', level: 2, province: 'Tỉnh Đồng Tháp', latitude: 10.4577, longitude: 105.6331 },
+  { code: '003086B001', name: 'Bưu cục Vĩnh Long', level: 2, province: 'Tỉnh Vĩnh Long', latitude: 10.2537, longitude: 105.9722 },
+  { code: '003091B001', name: 'Bưu cục An Giang', level: 2, province: 'Tỉnh An Giang', latitude: 10.3759, longitude: 105.4185 },
+  { code: '003092B001', name: 'Bưu cục Cần Thơ', level: 2, province: 'Thành phố Cần Thơ', latitude: 10.0452, longitude: 105.7469 },
+  { code: '003096B001', name: 'Bưu cục Cà Mau', level: 2, province: 'Tỉnh Cà Mau', latitude: 9.1769, longitude: 105.1524 },
+];
+
 interface SpatialWardHub {
   code: string;
   name: string;
   parentHubCode: string;
+  province?: string;
+  district?: string;
+  ward?: string;
   latitude: number;
   longitude: number;
   boundaryPolygon: Array<[number, number]>;
@@ -1222,6 +1480,9 @@ const SPATIAL_WARD_HUBS: SpatialWardHub[] = [
     code: '04801W001',
     name: 'Bưu cục Phường Thạch Thang - Hải Châu',
     parentHubCode: '002048B001',
+    province: 'Thành phố Đà Nẵng',
+    district: 'Quận Hải Châu',
+    ward: 'Phường Thạch Thang',
     latitude: 16.0742,
     longitude: 108.2239,
     boundaryPolygon: [
@@ -1230,6 +1491,40 @@ const SPATIAL_WARD_HUBS: SpatialWardHub[] = [
       [16.082, 108.229],
       [16.068, 108.228],
       [16.067, 108.217],
+    ],
+  },
+  {
+    code: '04801W002',
+    name: 'Bưu cục Phường Thanh Bình - Hải Châu',
+    parentHubCode: '002048B001',
+    province: 'Thành phố Đà Nẵng',
+    district: 'Quận Hải Châu',
+    ward: 'Phường Thanh Bình',
+    latitude: 16.0635,
+    longitude: 108.2105,
+    boundaryPolygon: [
+      [16.056, 108.203],
+      [16.071, 108.204],
+      [16.072, 108.217],
+      [16.057, 108.216],
+      [16.056, 108.203],
+    ],
+  },
+  {
+    code: '04802W001',
+    name: 'Bưu cục Phường An Hải Bắc - Sơn Trà',
+    parentHubCode: '002048B001',
+    province: 'Thành phố Đà Nẵng',
+    district: 'Quận Sơn Trà',
+    ward: 'Phường An Hải Bắc',
+    latitude: 16.078,
+    longitude: 108.2365,
+    boundaryPolygon: [
+      [16.070, 108.229],
+      [16.086, 108.230],
+      [16.087, 108.246],
+      [16.071, 108.245],
+      [16.070, 108.229],
     ],
   },
 ];
@@ -1280,124 +1575,561 @@ function calculateHaversineDistanceKm(
   return R * c;
 }
 
-function resolveResponsibleHubByCoords(
-  coords: CoordinatePoint,
-  explicitHubCode?: string | null,
-  fallbackProvinceName?: string | null,
-): { hubCode: string; hubName: string; level: number } {
-  if (explicitHubCode && explicitHubCode.trim()) {
-    const norm = explicitHubCode.trim().toUpperCase();
-    const matchedWard = SPATIAL_WARD_HUBS.find((w) => w.code === norm);
-    if (matchedWard) {
-      return { hubCode: matchedWard.code, hubName: matchedWard.name, level: 3 };
-    }
-    // Respect explicit hub code passed from saved address or client selection
-    return { hubCode: norm, hubName: explicitHubCode.trim(), level: 2 };
-  }
-
-  // 1. Exact Boundary Polygon matching (Ray Casting)
-  for (const ward of SPATIAL_WARD_HUBS) {
-    if (ward.boundaryPolygon && isPointInPolygon(coords, ward.boundaryPolygon)) {
-      return { hubCode: ward.code, hubName: ward.name, level: 3 };
-    }
-  }
-
-  // 2. Secondary fallback: nearest Ward Hub within 3.5km
-  let nearestWard: SpatialWardHub | null = null;
-  let minDistance = Infinity;
-
-  for (const ward of SPATIAL_WARD_HUBS) {
-    const dist = calculateHaversineDistanceKm(
-      coords.latitude,
-      coords.longitude,
-      ward.latitude,
-      ward.longitude,
-    );
-    if (dist <= 3.5 && dist < minDistance) {
-      minDistance = dist;
-      nearestWard = ward;
-    }
-  }
-
-  if (nearestWard) {
-    return { hubCode: nearestWard.code, hubName: nearestWard.name, level: 3 };
-  }
-
-  // 2. Fallback to explicit hub or provincial hub
-  if (explicitHubCode && explicitHubCode.trim()) {
-    return { hubCode: explicitHubCode.trim().toUpperCase(), hubName: explicitHubCode.trim(), level: 2 };
-  }
-
-  // 3. Fallback based on province
-  const normProv = (fallbackProvinceName || '')
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase()
-    .trim();
-
-  if (normProv.includes('ha noi') || normProv.includes('hanoi')) {
-    return { hubCode: '001001B001', hubName: 'Bưu cục Hà Nội', level: 2 };
-  }
-  if (normProv.includes('da nang') || normProv.includes('danang')) {
-    return { hubCode: '002048B001', hubName: 'Bưu cục Đà Nẵng', level: 2 };
-  }
-
-  return { hubCode: '003079B001', hubName: 'Bưu cục Hồ Chí Minh', level: 2 };
-}
-
 function normalizeRoutingLocation(value: unknown): string {
   return String(value || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '')
     .replace(/đ/g, 'd').replace(/Đ/g, 'd').toLowerCase()
     .replace(/\s*\([^)]*\)\s*/g, ' ')
-    .replace(/^(?:thanh pho|tp\.?|tinh|phuong|xa|thi tran|quan|huyen)\s*/i, '').trim();
+    .replace(/^(?:thanh pho|tp\.?|tinh|phuong|p\.|xa|thi tran|tt\.|quan|q\.|huyen|h\.|thi xa|tx\.)\s*/i, '')
+    .replace(/\s+/g, ' ')
+    .trim();
 }
 
-function resolvePartyWardHub(party: Record<string, JsonValue>): SpatialWardHub | undefined {
-  const province = normalizeRoutingLocation(party.province || party.city || party.region);
-  const parentCode = /ha noi|hanoi/.test(province) ? '001001B001'
-    : /ho chi minh|hcm|sai gon/.test(province) ? '003079B001'
-    : /da nang/.test(province) ? '002048B001'
-    : /binh duong/.test(province) ? '003074B001' : undefined;
-  if (!parentCode) return undefined;
-  const rawWard = party.ward || String(party.address || party.addressDetail || '').match(/(?:Phường|Xã|Thị trấn)\s+[^,]+/i)?.[0];
+function canonicalizeProvince(value: unknown): string {
+  const norm = normalizeRoutingLocation(value).replace(/\s*-\s*/g, ' ');
+  if (!norm) return '';
+  return PROVINCE_63_TO_34_ALIASES[norm] ?? norm;
+}
+
+function normalizeDistrictTokens(value: unknown): string[] {
+  const raw = String(value || '').trim();
+  if (!raw) return [];
+  const pieces = raw.split(/[-,/|]+/);
+  const tokens = new Set<string>();
+  const whole = normalizeRoutingLocation(raw);
+  if (whole) tokens.add(whole);
+  for (const piece of pieces) {
+    const norm = normalizeRoutingLocation(piece);
+    if (norm) tokens.add(norm);
+  }
+  return Array.from(tokens);
+}
+
+function isHqOrRegionalHubCode(code?: string | null): boolean {
+  const normalized = (code || '').trim().toUpperCase();
+  return /^\d{3}HQ\d+$/.test(normalized) || /^\d{3}[A-Z]\d{3}$/.test(normalized);
+}
+
+function isProvincialHubCode(code?: string | null): boolean {
+  return /^\d{6}B\d+$/.test((code || '').trim().toUpperCase());
+}
+
+function isWardHubEntry(hub: RoutingCatalogHub): boolean {
+  const code = (hub.code || '').trim().toUpperCase();
+  if (isHqOrRegionalHubCode(code) || isProvincialHubCode(code)) return false;
+  return hub.level === 3 || /^\d{5}W\d+$/.test(code) || Boolean(hub.ward && hub.district);
+}
+
+function normalizeHubCodeAlias(code?: string | null): string | null {
+  const normalized = (code || '').trim().toUpperCase();
+  if (!normalized) return null;
+  return LEGACY_HUB_CODE_ALIASES[normalized] ?? normalized;
+}
+
+function inferSpatialWardMeta(hub: SpatialWardHub): RoutingCatalogHub {
+  const stripped = hub.name.replace(/^Bưu cục\s+/i, '');
+  const [wardPart, districtPart] = stripped.split(' - ').map((s) => s.trim());
+  const province =
+    hub.province ??
+    (hub.parentHubCode === '001001B001'
+      ? 'Thành phố Hà Nội'
+      : hub.parentHubCode === '002048B001'
+        ? 'Thành phố Đà Nẵng'
+        : hub.parentHubCode === '003074B001'
+          ? 'Tỉnh Bình Dương'
+          : 'Thành phố Hồ Chí Minh');
+  const inferredDistrict =
+    hub.district ??
+    districtPart ??
+    (hub.code === '07901W001' || hub.code === '07901W002'
+      ? 'Quận 1'
+      : hub.code === '07401W001'
+        ? 'Thành phố Dĩ An'
+        : undefined);
+  return {
+    code: hub.code,
+    name: hub.name,
+    level: 3,
+    province,
+    district: inferredDistrict,
+    ward: hub.ward ?? wardPart,
+    parentHubCode: hub.parentHubCode,
+    latitude: hub.latitude,
+    longitude: hub.longitude,
+    boundaryPolygon: hub.boundaryPolygon,
+    isActive: true,
+  };
+}
+
+function parseMasterdataRoutingHub(raw: unknown): RoutingCatalogHub | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const rec = raw as Record<string, unknown>;
+  const code = typeof rec.code === 'string' ? rec.code.trim().toUpperCase() : '';
+  if (!code) return null;
+
+  let addr: Record<string, unknown> = {};
+  if (typeof rec.address === 'string') {
+    try {
+      const parsed = JSON.parse(rec.address);
+      if (parsed && typeof parsed === 'object') addr = parsed as Record<string, unknown>;
+    } catch {
+      addr = {};
+    }
+  } else if (rec.address && typeof rec.address === 'object') {
+    addr = rec.address as Record<string, unknown>;
+  }
+
+  const name = typeof rec.name === 'string' && rec.name.trim() ? rec.name.trim() : code;
+  const province =
+    (typeof addr.province === 'string' && addr.province.trim()) ||
+    (typeof rec.province === 'string' && rec.province.trim()) ||
+    '';
+  const district =
+    (typeof rec.district === 'string' && rec.district.trim()) ||
+    (typeof addr.district === 'string' && addr.district.trim()) ||
+    undefined;
+  const ward =
+    (typeof rec.ward === 'string' && rec.ward.trim()) ||
+    (typeof addr.ward === 'string' && addr.ward.trim()) ||
+    undefined;
+  const parentHubCode =
+    (typeof rec.parentCode === 'string' && rec.parentCode.trim()) ||
+    (typeof addr.parentHubCode === 'string' && addr.parentHubCode.trim()) ||
+    undefined;
+  const level =
+    typeof rec.level === 'number'
+      ? rec.level
+      : /^\d{5}W\d+$/.test(code)
+        ? 3
+        : isProvincialHubCode(code)
+          ? 2
+          : isHqOrRegionalHubCode(code)
+            ? 1
+            : 2;
+
+  const fallbackSpatial = SPATIAL_WARD_HUBS.find((w) => w.code === code);
+  const fallbackProv = PROVINCIAL_BRANCH_CATALOG.find((p) => p.code === code);
+  const latitude =
+    typeof rec.latitude === 'number' && Number.isFinite(rec.latitude)
+      ? rec.latitude
+      : (fallbackSpatial?.latitude ?? fallbackProv?.latitude ?? 10.776889);
+  const longitude =
+    typeof rec.longitude === 'number' && Number.isFinite(rec.longitude)
+      ? rec.longitude
+      : (fallbackSpatial?.longitude ?? fallbackProv?.longitude ?? 106.700806);
+  const boundaryPolygon =
+    Array.isArray(rec.boundaryPolygon) && rec.boundaryPolygon.length >= 3
+      ? (rec.boundaryPolygon as Array<[number, number]>)
+      : fallbackSpatial?.boundaryPolygon;
+
+  return {
+    code,
+    name,
+    level,
+    province,
+    district,
+    ward,
+    parentHubCode,
+    latitude,
+    longitude,
+    boundaryPolygon,
+    isActive: rec.isActive !== false,
+  };
+}
+
+function buildEffectiveRoutingCatalog(liveHubs?: RoutingCatalogHub[]): RoutingCatalogHub[] {
+  const byCode = new Map<string, RoutingCatalogHub>();
+  for (const prov of PROVINCIAL_BRANCH_CATALOG) {
+    byCode.set(prov.code, prov);
+  }
+  for (const ward of SPATIAL_WARD_HUBS) {
+    byCode.set(ward.code, inferSpatialWardMeta(ward));
+  }
+  if (Array.isArray(liveHubs)) {
+    for (const hub of liveHubs) {
+      if (!hub?.code) continue;
+      if (hub.isActive === false) {
+        byCode.delete(hub.code);
+        continue;
+      }
+      const existing = byCode.get(hub.code);
+      byCode.set(hub.code, {
+        ...existing,
+        ...hub,
+        boundaryPolygon: hub.boundaryPolygon ?? existing?.boundaryPolygon,
+      });
+    }
+  }
+  return Array.from(byCode.values()).filter((h) => h.isActive !== false);
+}
+
+function parsePartyLocationFields(
+  party: Record<string, JsonValue>,
+  fallbackProvinceName?: string | null,
+): { province: string; ward: string; districtTokens: string[] } {
+  const fullAddress = [readString(party.address), readString(party.addressDetail)]
+    .filter(Boolean)
+    .join(', ');
+
+  let rawProvince = readString(party.province) ?? readString(party.city) ?? readString(party.region) ?? fallbackProvinceName ?? '';
+  if (!rawProvince && fullAddress) {
+    const normFull = fullAddress
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/đ/g, 'd')
+      .replace(/Đ/g, 'd')
+      .toLowerCase();
+    for (const prov of PROVINCIAL_BRANCH_CATALOG) {
+      const pNorm = normalizeRoutingLocation(prov.province);
+      if (pNorm && normFull.includes(pNorm)) {
+        rawProvince = prov.province;
+        break;
+      }
+    }
+    if (!rawProvince) {
+      for (const alias of Object.keys(PROVINCE_63_TO_34_ALIASES)) {
+        if (alias.length >= 4 && normFull.includes(alias)) {
+          rawProvince = alias;
+          break;
+        }
+      }
+    }
+  }
+
+  const rawWardField = readString(party.ward) ?? '';
+  const wardFromAddress =
+    fullAddress.match(/(?:Phường|P\.|Xã|Thị trấn|TT\.)\s*[^,()]+/i)?.[0] ?? '';
+  const rawWard = rawWardField || wardFromAddress;
   const ward = normalizeRoutingLocation(rawWard);
-  if (!ward) return undefined;
-  const candidates = SPATIAL_WARD_HUBS.filter((hub) => hub.parentHubCode === parentCode &&
-    normalizeRoutingLocation(hub.name.replace(/^Bưu cục\s+/i, '').split(' - ')[0]) === ward);
-  const district = normalizeRoutingLocation(party.district || String(rawWard || '').match(/\(([^)]+)\)/)?.[1]);
-  return candidates.find((hub) => !district || !hub.name.includes(' - ') ||
-    normalizeRoutingLocation(hub.name.split(' - ')[1]) === district);
+
+  const districtCandidates: string[] = [];
+  const explicitDistrict = readString(party.district);
+  if (explicitDistrict) districtCandidates.push(explicitDistrict);
+  const parenDistrict = rawWardField.match(/\(([^)]+)\)/)?.[1];
+  if (parenDistrict) districtCandidates.push(parenDistrict);
+  const addressDistrictMatch = fullAddress.match(
+    /(?:Quận|Q\.|Huyện|H\.|Thị xã|TX\.|Thành phố|TP\.)\s*[^,]+/gi,
+  );
+  if (addressDistrictMatch) {
+    for (const m of addressDistrictMatch) {
+      const normM = canonicalizeProvince(m);
+      if (normM && normM !== canonicalizeProvince(rawProvince)) {
+        districtCandidates.push(m);
+      }
+    }
+  }
+
+  const districtTokens = Array.from(
+    new Set(districtCandidates.flatMap((d) => normalizeDistrictTokens(d))),
+  );
+
+  return {
+    province: canonicalizeProvince(rawProvince),
+    ward,
+    districtTokens,
+  };
+}
+
+function readExplicitCoords(
+  partyRecord: Record<string, unknown> | null,
+  explicitLat?: number | null,
+  explicitLng?: number | null,
+): CoordinatePoint | null {
+  if (
+    typeof explicitLat === 'number' &&
+    typeof explicitLng === 'number' &&
+    Number.isFinite(explicitLat) &&
+    Number.isFinite(explicitLng) &&
+    explicitLat >= -90 &&
+    explicitLat <= 90 &&
+    explicitLng >= -180 &&
+    explicitLng <= 180
+  ) {
+    return { latitude: Number(explicitLat.toFixed(6)), longitude: Number(explicitLng.toFixed(6)) };
+  }
+  if (!partyRecord) return null;
+  const rawLat =
+    partyRecord.latitude ??
+    partyRecord.lat ??
+    (partyRecord.coordinate as Record<string, unknown> | undefined)?.latitude ??
+    (partyRecord.location as Record<string, unknown> | undefined)?.latitude;
+  const rawLng =
+    partyRecord.longitude ??
+    partyRecord.lng ??
+    (partyRecord.coordinate as Record<string, unknown> | undefined)?.longitude ??
+    (partyRecord.location as Record<string, unknown> | undefined)?.longitude;
+  const numLat = typeof rawLat === 'number' ? rawLat : typeof rawLat === 'string' && rawLat.trim() ? Number(rawLat) : null;
+  const numLng = typeof rawLng === 'number' ? rawLng : typeof rawLng === 'string' && rawLng.trim() ? Number(rawLng) : null;
+  if (
+    numLat !== null &&
+    numLng !== null &&
+    Number.isFinite(numLat) &&
+    Number.isFinite(numLng) &&
+    numLat >= -90 &&
+    numLat <= 90 &&
+    numLng >= -180 &&
+    numLng <= 180
+  ) {
+    return { latitude: Number(numLat.toFixed(6)), longitude: Number(numLng.toFixed(6)) };
+  }
+  return null;
+}
+
+function resolvePartyWardHub(
+  party: Record<string, JsonValue>,
+  catalog?: RoutingCatalogHub[],
+): SpatialWardHub | undefined {
+  const hubs = (catalog ?? buildEffectiveRoutingCatalog()).filter(isWardHubEntry);
+  const { province, ward, districtTokens } = parsePartyLocationFields(party);
+  if (!province || !ward) return undefined;
+  const candidates = hubs
+    .filter(
+      (hub) =>
+        canonicalizeProvince(hub.province) === province &&
+        normalizeRoutingLocation(hub.ward) === ward,
+    )
+    .sort((a, b) => a.code.localeCompare(b.code));
+  const matched = candidates.find((hub) => {
+    const hubDistrict = normalizeRoutingLocation(hub.district);
+    return districtTokens.length === 0 || !hubDistrict || districtTokens.includes(hubDistrict);
+  });
+  const chosen = matched ?? (candidates.length === 1 && !/^\d+$/.test(ward) ? candidates[0] : undefined);
+  if (!chosen) return undefined;
+  return {
+    code: chosen.code,
+    name: chosen.name,
+    parentHubCode: chosen.parentHubCode || '',
+    latitude: chosen.latitude,
+    longitude: chosen.longitude,
+    boundaryPolygon: chosen.boundaryPolygon ?? [],
+  };
+}
+
+function resolveResponsibleHubForParty(params: {
+  party: Record<string, JsonValue>;
+  explicitCoords: CoordinatePoint | null;
+  explicitHubCode?: string | null;
+  fallbackProvinceName?: string | null;
+  isDropOff?: boolean;
+  catalog: RoutingCatalogHub[];
+}): { hubCode: string; hubName: string; level: number; latitude: number; longitude: number } {
+  const { party, explicitCoords, explicitHubCode, fallbackProvinceName, isDropOff, catalog } = params;
+  const operational = catalog.filter((h) => h.isActive !== false && !isHqOrRegionalHubCode(h.code));
+  const normalizedExplicit = normalizeHubCodeAlias(explicitHubCode);
+
+  // 0. DROP_OFF (sender drops off directly at chosen branch): respect explicit hub selection
+  if (isDropOff && normalizedExplicit) {
+    const explicitMatch = operational.find((h) => h.code === normalizedExplicit);
+    if (explicitMatch) {
+      return {
+        hubCode: explicitMatch.code,
+        hubName: explicitMatch.name,
+        level: explicitMatch.level,
+        latitude: explicitMatch.latitude,
+        longitude: explicitMatch.longitude,
+      };
+    }
+    return {
+      hubCode: normalizedExplicit,
+      hubName: normalizedExplicit,
+      level: /^\d{5}W\d+$/.test(normalizedExplicit) ? 3 : 2,
+      latitude: explicitCoords?.latitude ?? 10.776889,
+      longitude: explicitCoords?.longitude ?? 106.700806,
+    };
+  }
+
+  const { province, ward, districtTokens } = parsePartyLocationFields(party, fallbackProvinceName);
+  const provinceHubs = province
+    ? operational.filter((h) => canonicalizeProvince(h.province) === province)
+    : operational;
+  const provinceWardHubs = provinceHubs
+    .filter(isWardHubEntry)
+    .sort((a, b) => a.code.localeCompare(b.code));
+
+  // 1. Exact Ward Hub match within the same province
+  if (ward && provinceWardHubs.length > 0) {
+    const exactWard = provinceWardHubs.filter(
+      (h) => normalizeRoutingLocation(h.ward) === ward,
+    );
+    const wardWithDistrict = exactWard.find((h) => {
+      const hubDistrict = normalizeRoutingLocation(h.district);
+      return districtTokens.length === 0 || !hubDistrict || districtTokens.includes(hubDistrict);
+    });
+    const chosenWard =
+      wardWithDistrict ??
+      (exactWard.length === 1 && !/^\d+$/.test(ward) ? exactWard[0] : undefined);
+    if (chosenWard) {
+      return {
+        hubCode: chosenWard.code,
+        hubName: chosenWard.name,
+        level: 3,
+        latitude: chosenWard.latitude,
+        longitude: chosenWard.longitude,
+      };
+    }
+  }
+
+  // 2. District Ward Hub match within the same province (exact district token, never substring)
+  if (districtTokens.length > 0 && provinceWardHubs.length > 0) {
+    const districtMatch = provinceWardHubs.find((h) => {
+      const hubDistrict = normalizeRoutingLocation(h.district);
+      return Boolean(hubDistrict) && districtTokens.includes(hubDistrict);
+    });
+    if (districtMatch) {
+      return {
+        hubCode: districtMatch.code,
+        hubName: districtMatch.name,
+        level: 3,
+        latitude: districtMatch.latitude,
+        longitude: districtMatch.longitude,
+      };
+    }
+  }
+
+  // 3. Real GPS spatial matching (ONLY when caller supplied real coordinates, never synthetic province fallback)
+  if (explicitCoords) {
+    const spatialPool = province ? provinceWardHubs : operational.filter(isWardHubEntry);
+    for (const hub of spatialPool) {
+      if (hub.boundaryPolygon && isPointInPolygon(explicitCoords, hub.boundaryPolygon)) {
+        return {
+          hubCode: hub.code,
+          hubName: hub.name,
+          level: 3,
+          latitude: hub.latitude,
+          longitude: hub.longitude,
+        };
+      }
+    }
+
+    let nearestWard: RoutingCatalogHub | null = null;
+    let minDistance = Infinity;
+    for (const hub of spatialPool) {
+      const dist = calculateHaversineDistanceKm(
+        explicitCoords.latitude,
+        explicitCoords.longitude,
+        hub.latitude,
+        hub.longitude,
+      );
+      if (dist <= 3.5 && dist < minDistance) {
+        minDistance = dist;
+        nearestWard = hub;
+      }
+    }
+    if (nearestWard) {
+      return {
+        hubCode: nearestWard.code,
+        hubName: nearestWard.name,
+        level: 3,
+        latitude: nearestWard.latitude,
+        longitude: nearestWard.longitude,
+      };
+    }
+  }
+
+  // 4. Explicit Ward Hub in the same province (only when it does not contradict the parsed district)
+  if (normalizedExplicit) {
+    const explicitWard = provinceWardHubs.find((h) => h.code === normalizedExplicit);
+    if (explicitWard) {
+      const hubDistrict = normalizeRoutingLocation(explicitWard.district);
+      if (districtTokens.length === 0 || !hubDistrict || districtTokens.includes(hubDistrict)) {
+        return {
+          hubCode: explicitWard.code,
+          hubName: explicitWard.name,
+          level: 3,
+          latitude: explicitWard.latitude,
+          longitude: explicitWard.longitude,
+        };
+      }
+    }
+  }
+
+  // 5. Canonical Provincial Branch Hub for the party's province (covers all 34 provinces + 63 legacy aliases)
+  if (province) {
+    const provincialHub = provinceHubs.find((h) => isProvincialHubCode(h.code));
+    if (provincialHub) {
+      return {
+        hubCode: provincialHub.code,
+        hubName: provincialHub.name,
+        level: 2,
+        latitude: provincialHub.latitude,
+        longitude: provincialHub.longitude,
+      };
+    }
+  }
+
+  // 6. Explicit hub code fallback if no province was supplied
+  if (normalizedExplicit) {
+    const knownExplicit = operational.find((h) => h.code === normalizedExplicit);
+    if (knownExplicit) {
+      return {
+        hubCode: knownExplicit.code,
+        hubName: knownExplicit.name,
+        level: knownExplicit.level,
+        latitude: knownExplicit.latitude,
+        longitude: knownExplicit.longitude,
+      };
+    }
+    return {
+      hubCode: normalizedExplicit,
+      hubName: normalizedExplicit,
+      level: /^\d{5}W\d+$/.test(normalizedExplicit) ? 3 : 2,
+      latitude: explicitCoords?.latitude ?? 10.776889,
+      longitude: explicitCoords?.longitude ?? 106.700806,
+    };
+  }
+
+  return {
+    hubCode: '003079B001',
+    hubName: 'Bưu cục Hồ Chí Minh',
+    level: 2,
+    latitude: 10.776889,
+    longitude: 106.700806,
+  };
 }
 
 export function enrichShipmentMetadataCoordinates(
   metadata: JsonValue | null | undefined,
   input?: CreateShipmentInput,
+  liveHubs?: RoutingCatalogHub[],
 ): Record<string, JsonValue> {
   const meta: Record<string, JsonValue> = { ...asJsonRecord(metadata) };
   const sender: Record<string, JsonValue> = { ...asJsonRecord(meta.sender) };
   const receiver: Record<string, JsonValue> = { ...asJsonRecord(meta.receiver) };
   const routing: Record<string, JsonValue> = { ...asJsonRecord(meta.routing) };
 
-  const pickupCoords = extractPickupCoordinates(metadata, input);
-  const deliveryCoords = extractDeliveryCoordinates(metadata, input);
+  const catalog = buildEffectiveRoutingCatalog(liveHubs);
+  const explicitPickupCoords = readExplicitCoords(sender, input?.pickupLatitude, input?.pickupLongitude);
+  const explicitDeliveryCoords = readExplicitCoords(receiver, input?.deliveryLatitude, input?.deliveryLongitude);
 
   const senderProv = readString(sender.province) ?? readString(sender.region);
   const receiverProv = readString(receiver.province) ?? readString(receiver.region);
 
   const pickupType = meta.pickupType || asJsonRecord(meta.service).pickupType;
-  const originWard = pickupType === 'DROP_OFF' ? undefined : resolvePartyWardHub(sender);
-  const destinationWard = resolvePartyWardHub(receiver);
-  const originHub = originWard ? { hubCode: originWard.code, hubName: originWard.name, level: 3 } : resolveResponsibleHubByCoords(
-    pickupCoords,
-    readString(sender.hubCode) ?? readString(routing.originHubCode) ?? readString(meta.originHubCode),
-    senderProv,
-  );
+  const originHub = resolveResponsibleHubForParty({
+    party: sender,
+    explicitCoords: explicitPickupCoords,
+    explicitHubCode: readString(sender.hubCode) ?? readString(routing.originHubCode) ?? readString(meta.originHubCode),
+    fallbackProvinceName: senderProv,
+    isDropOff: pickupType === 'DROP_OFF',
+    catalog,
+  });
 
-  const destHub = destinationWard ? { hubCode: destinationWard.code, hubName: destinationWard.name, level: 3 } : resolveResponsibleHubByCoords(
-    deliveryCoords,
-    readString(receiver.hubCode) ?? readString(routing.destinationHubCode) ?? readString(meta.destinationHubCode),
-    receiverProv,
-  );
+  const destHub = resolveResponsibleHubForParty({
+    party: receiver,
+    explicitCoords: explicitDeliveryCoords,
+    explicitHubCode: readString(receiver.hubCode) ?? readString(routing.destinationHubCode) ?? readString(meta.destinationHubCode),
+    fallbackProvinceName: receiverProv,
+    isDropOff: false,
+    catalog,
+  });
+
+  const pickupCoords: CoordinatePoint = explicitPickupCoords ?? {
+    latitude: originHub.latitude,
+    longitude: originHub.longitude,
+  };
+  const deliveryCoords: CoordinatePoint = explicitDeliveryCoords ?? {
+    latitude: destHub.latitude,
+    longitude: destHub.longitude,
+  };
 
   sender.latitude = (sender.latitude as number | undefined) ?? pickupCoords.latitude;
   sender.longitude = (sender.longitude as number | undefined) ?? pickupCoords.longitude;
@@ -1541,4 +2273,64 @@ function enrichCommodityAndValidateCeilings(meta: Record<string, JsonValue>): vo
     meta.commodityGroup = 'GENERAL';
     meta.dispatchTier = 'STANDARD_COURIER';
   }
+}
+
+function requiresPrepaidVietQrPayment(
+  meta: Record<string, unknown>,
+  isCounterOrder: boolean,
+): boolean {
+  if (isCounterOrder) {
+    return false;
+  }
+
+  const payment = asJsonRecord(meta.payment);
+  const service = asJsonRecord(meta.service);
+  const pricing = asJsonRecord(meta.pricing);
+
+  const rawPayer = String(
+    meta.payerType ?? meta.payer ?? payment.payer ?? '',
+  ).trim().toUpperCase();
+  if (rawPayer !== 'SENDER') {
+    return false;
+  }
+
+  const rawMethod = String(
+    meta.shippingPaymentMethod ??
+      payment.shippingPaymentMethod ??
+      meta.paymentMethod ??
+      '',
+  ).trim().toUpperCase();
+  if (rawMethod !== 'VIETQR') {
+    return false;
+  }
+
+  const rawStatus = String(
+    meta.shippingPaymentStatus ?? payment.shippingPaymentStatus ?? '',
+  ).trim().toUpperCase();
+  if (rawStatus === 'PAID' || Boolean(meta.shippingPaidAt ?? payment.shippingPaidAt)) {
+    return false;
+  }
+
+  const shippingFee =
+    toFiniteNumber(meta.shippingFee) ??
+    toFiniteNumber(meta.estimatedFee) ??
+    toFiniteNumber(payment.shippingFee) ??
+    toFiniteNumber(service.fee) ??
+    toFiniteNumber(pricing.totalFee) ??
+    0;
+
+  return shippingFee > 0;
+}
+
+function toFiniteNumber(value: unknown): number | null {
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    return value;
+  }
+  if (typeof value === 'string' && value.trim().length > 0) {
+    const parsed = Number(value);
+    if (Number.isFinite(parsed)) {
+      return parsed;
+    }
+  }
+  return null;
 }

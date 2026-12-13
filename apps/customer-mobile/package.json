@@ -1,6 +1,6 @@
 {
   "name": "customer-mobile",
-  "version": "1.0.0",
+  "version": "1.0.6",
   "description": "Customer Mobile App cho Khach hang Ca nhan trong monorepo NEXUS Express System.",
   "main": "index.js",
   "scripts": {

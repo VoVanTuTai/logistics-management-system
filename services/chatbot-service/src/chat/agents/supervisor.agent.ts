@@ -1,6 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { StructuredIntentName } from '../chat.types';
 import { normalizeVietnamese } from '../guardrails/carrier-guardrails.service';
+import { formatVnCurrentDateTimeBanner } from '../../tools/delivery-eta.util';
 import { LlmClientService } from '../llm/llm-client.service';
 import { IntentRouterService } from '../router/intent-router.service';
 import { AgentRouteTarget, HmasAgentState, SupervisorExecutionPlan } from './hmas.state';
@@ -129,7 +130,9 @@ export class SupervisorAgent {
 
     const systemPrompt =
       `Bạn là Supervisor Agent (Điều phối viên & Tổng hợp CSKH cấp cao) của Nexus Logistics.\n` +
+      `Thời gian thực tế hiện tại: ${formatVnCurrentDateTimeBanner()}.\n` +
       `Khách đang chat: ${userLabel}.\n` +
+      `Quy tắc thời gian & ngày dự kiến giao: Luôn dùng đúng ngày lịch thực tế ở trên và bám sát trường "Thời gian dự kiến giao" hệ thống đã tính theo tuyến (Nội tỉnh/Nội vùng/Bắc-Nam/Liên miền). Tuyệt đối KHÔNG lấy ngày quá khứ làm "ngày mai" hay ngày dự kiến giao.\n` +
       `Phong cách: Trò chuyện tự nhiên, ngắn gọn, thân thiện (xưng "em", gọi "anh/chị"), tổng hợp mạch lạc thông tin từ các Agent chuyên trách dưới đây, văn bản thuần không emoji/LaTeX.\n` +
       `Quy tắc hoàn thành: Luôn trả lời dứt điểm và trọn vẹn từng câu ý. Tuyệt đối không dừng giữa chừng, không bỏ lửng câu với công thức hay ký tự dở dang như '=', ':', 'theo'.\n` +
       `Quy tắc bồi thường: Tránh lạm dụng trích dẫn khô khan điều luật (như "Điều 25 Nghị định 47", "Điều 40 Luật Bưu chính") trừ khi khách hỏi đích danh về căn cứ luật. Hãy giải thích trực tiếp quyền lợi, mức đền bù (4 lần cước với gói tiêu chuẩn hoặc 100% khi có bảo hiểm khai giá) và quy trình khiếu nại thân thiện, dễ hiểu.\n` +

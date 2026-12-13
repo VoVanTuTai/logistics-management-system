@@ -202,8 +202,16 @@ export function cleanCustomerNote(note?: string | null): string | undefined {
   cleaned = cleaned.replace(/thuộc\s+(?:Hub|bưu cục)\s+[A-Z0-9_-]+[^.,;|\n]*/gi, '');
   cleaned = cleaned.replace(/theo\s+phân\s+vùng\s*:[^.,;|\n]*/gi, '');
 
-  // Trim separators
-  cleaned = cleaned.replace(/^\s*[-|•,;:]\s*/, '').replace(/\s*[-|•,;:]\s*$/, '').trim();
+  // Strip N/A placeholders and internal operator prefixes
+  cleaned = cleaned.replace(/(?:^|\s*-\s*)N\/A(?=\s*[-|]|$)/gi, '');
+
+  // Trim separators & duplicate dashes/pipes
+  cleaned = cleaned
+    .replace(/\s*[-|]\s*[-|]\s*/g, ' | ')
+    .replace(/^\s*[-|•,;:]+\s*/, '')
+    .replace(/\s*[-|•,;:]+\s*$/, '')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
 
   // If note was purely internal dispatch mechanics, filter it completely
   const lower = cleaned.toLowerCase();

@@ -1,5 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { ChatResponseDto } from '../rag/rag.types';
+import { EmbeddingService } from '../rag/embedding.service';
+import { KnowledgeService } from '../rag/knowledge.service';
 import { HmasGraphOrchestrator } from './agents/hmas-graph.orchestrator';
 import { ChatRequestDto } from './dto/chat-request.dto';
 import { CarrierGuardrailsService } from './guardrails/carrier-guardrails.service';
@@ -15,6 +17,8 @@ export class ChatService {
     private readonly llmClient: LlmClientService,
     private readonly hmasGraph: HmasGraphOrchestrator,
     private readonly toolsService: LogisticsToolsService,
+    private readonly knowledgeService?: KnowledgeService,
+    private readonly embeddingService?: EmbeddingService,
   ) {}
 
   async handleMessage(dto: ChatRequestDto): Promise<ChatResponseDto> {
@@ -90,6 +94,7 @@ export class ChatService {
         orderFormRequested: result.orderFormRequested,
         orderFormData: result.orderFormData,
         orderConfirmation: result.orderConfirmation,
+        orderPaymentQr: result.orderPaymentQr,
         claimFormRequested: result.claimFormRequested,
         claimFormData: result.claimFormData,
         redeliveryConfirmation: result.redeliveryConfirmation,
@@ -121,5 +126,29 @@ export class ChatService {
 
   async checkMultiAgentHealth() {
     return this.llmClient.checkMultiAgentHealth(this.sessionStore.getHealthInfo());
+  }
+
+  async getMonitoringOverview(probe = false) {
+    const kbStatus = this.knowledgeService?.getStatus();
+    const vectorStats = kbStatus?.vectorStore;
+    return this.llmClient.getMonitoringSnapshot({
+      probe,
+      sessionHealth: this.sessionStore.getHealthInfo(),
+      activeMemorySessions: this.sessionStore.getActiveMemorySessionCount(),
+      knowledgeBase: {
+        totalMarkdownFiles: kbStatus?.totalMarkdownFiles ?? 0,
+        files: kbStatus?.files ?? [],
+        totalChunks: vectorStats?.totalChunks ?? 0,
+        dimensions: vectorStats?.dimensions ?? 3072,
+        embeddingModel:
+          this.embeddingService?.getModelName() ??
+          vectorStats?.model ??
+          'models/gemini-embedding-001',
+        updatedAt: vectorStats?.updatedAt ?? null,
+      },
+      embeddingConfigured: Boolean(
+        process.env.GEMINI_API_KEY || this.embeddingService?.isApiKeyConfigured(),
+      ),
+    });
   }
 }

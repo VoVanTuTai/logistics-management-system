@@ -1,5 +1,5 @@
 import { OrderDataDto } from './dto/chat-request.dto';
-import { ActionChipDto, Citation, RedeliveryConfirmationDto, ShipmentCardDto } from '../rag/rag.types';
+import { ActionChipDto, Citation, OrderPaymentQrDto, RedeliveryConfirmationDto, ShipmentCardDto } from '../rag/rag.types';
 
 export interface ChatHistoryMessage {
   role: 'user' | 'assistant';
@@ -25,6 +25,8 @@ export interface ChatPendingData {
   dimensions?: { length: number; width: number; height: number };
   newAddress?: string;
   preferredTime?: string;
+  selectedDate?: string;
+  timeSlot?: string;
   pickupTime?: string;
   newReceiverName?: string;
   newReceiverPhone?: string;
@@ -50,6 +52,7 @@ export interface ChatSessionContext {
   pendingIntent?: PendingIntentType;
   pendingData?: ChatPendingData;
   pendingOrderData?: OrderDataDto;
+  pendingOrderPayment?: OrderPaymentQrDto;
   lastPricingParams?: {
     fromCity?: string;
     toCity?: string;
@@ -129,6 +132,9 @@ export interface GuardrailEvaluation {
   maxWeightKg: number;
   maxSingleDimCm: number;
   maxSumDimsCm: number;
+  maskedQuestion?: string;
+  piiRedacted?: boolean;
+  piiCategories?: string[];
 }
 
 export interface OrchestrationResult {
@@ -140,6 +146,7 @@ export interface OrchestrationResult {
   orderFormRequested?: boolean;
   orderFormData?: OrderDataDto;
   orderConfirmation?: OrderDataDto;
+  orderPaymentQr?: OrderPaymentQrDto;
   claimFormRequested?: boolean;
   claimFormData?: {
     trackingCode?: string;
@@ -161,5 +168,5 @@ export interface OrchestrationResult {
 }
 
 export interface OrderCreationState {
-  action?: 'OPEN_ORDER_FORM' | 'SUBMIT_ORDER_FORM' | 'CONFIRM_ORDER' | 'CANCEL_ORDER';
+  action?: 'OPEN_ORDER_FORM' | 'SUBMIT_ORDER_FORM' | 'CONFIRM_ORDER' | 'CONFIRM_ORDER_PAYMENT' | 'CANCEL_ORDER';
 }

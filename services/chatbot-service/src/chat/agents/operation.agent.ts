@@ -2,6 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { LogisticsOrchestratorService } from '../handlers/logistics-orchestrator.service';
 import { LlmClientService } from '../llm/llm-client.service';
 import { normalizeVietnamese } from '../guardrails/carrier-guardrails.service';
+import { formatVnCurrentDateTimeBanner } from '../../tools/delivery-eta.util';
 import { HmasAgentState } from './hmas.state';
 
 /**
@@ -47,6 +48,7 @@ export class OperationAgent {
         orderFormRequested: execResult.orderFormRequested,
         orderFormData: execResult.orderFormData,
         orderConfirmation: execResult.orderConfirmation,
+        orderPaymentQr: execResult.orderPaymentQr,
         claimFormRequested: execResult.claimFormRequested,
         claimFormData: execResult.claimFormData,
         redeliveryConfirmation: execResult.redeliveryConfirmation,
@@ -79,6 +81,7 @@ export class OperationAgent {
       orderFormRequested: execResult.orderFormRequested,
       orderFormData: execResult.orderFormData,
       orderConfirmation: execResult.orderConfirmation,
+      orderPaymentQr: execResult.orderPaymentQr,
       claimFormRequested: execResult.claimFormRequested,
       claimFormData: execResult.claimFormData,
       redeliveryConfirmation: execResult.redeliveryConfirmation,
@@ -97,7 +100,9 @@ export class OperationAgent {
 
     return (
       `Bạn là Operation Agent (Chuyên viên Điều phối Vận đơn & Cước phí) của Nexus Logistics.\n` +
+      `Thời gian thực tế hiện tại: ${formatVnCurrentDateTimeBanner()}.\n` +
       `Khách đang chat: ${userLabel}.\n` +
+      `Quy tắc thời gian & ngày dự kiến giao: Luôn dựa vào thời gian thực tế hiện tại ở trên và trường "Thời gian dự kiến giao" do hệ thống tính toán theo quy chuẩn tuyến (Nội tỉnh 1 ngày, Liên tỉnh cùng vùng 1–2 ngày, Trục Bắc-Nam 2–3 ngày, Liên miền xa 3–4 ngày làm việc kể từ khi lấy hàng). Tuyệt đối KHÔNG tự suy diễn "ngày mai" từ ngày tạo đơn trong quá khứ và KHÔNG báo ngày giao đã qua.\n` +
       `Phong cách: Tự nhiên, thân thiện, ngắn gọn (xưng "em", gọi "anh/chị"), dựa trên lịch sử hội thoại và dữ liệu thời gian thực dưới đây, văn bản thuần không emoji/LaTeX.\n` +
       (toolContext ? `\n=== DỮ LIỆU THỜI GIAN THỰC TỪ HỆ THỐNG LOGISTICS ===\n${toolContext}` : '')
     );

@@ -653,3 +653,252 @@ test('logged-in customer can track an order they created even when sender/receiv
   assert.equal(strangerTrack.shipmentCards?.length, 0);
   assert.match(strangerTrack.toolAugmentedContext, /YÊU CẦU BẮT BUỘC CUNG CẤP SỐ ĐIỆN THOẠI NGƯỜI NHẬN/);
 });
+
+test('redelivery calendar form enforces 5-day holding policy and calls API only after in-form confirmation', async () => {
+  const scheduledCalls: any[] = [];
+  const handler = orchestrator({
+    trackShipment: async (code) => ({
+      found: true,
+      trackingNumber: code,
+      status: 'OUT_FOR_DELIVERY',
+      statusText: 'Bưu tá đang trên đường giao hàng',
+      itemName: 'Tai nghe Bluetooth',
+      receiverName: 'Anh Tài',
+      receiverPhone: '0909000001',
+      receiverAddress: '45 Lê Duẩn, Phường Bến Nghé, Quận 1, TP. Hồ Chí Minh',
+      timeline: [],
+    }),
+    scheduleRedelivery: async (input) => {
+      scheduledCalls.push(input);
+      return {
+        success: true,
+        trackingNumber: input.trackingNumber,
+        scheduledTime: input.preferredTime,
+        apiSynced: true,
+        carrierSop: { shipperInstruction: 'Mang về kho', opsInstruction: 'Quét tồn', feePolicy: 'Miễn phí' },
+        message: 'OK',
+      };
+    },
+  });
+
+  const s = session();
+
+  // 1. Customer asks to reschedule without picking a date -> returns 5-day policy calendar form, NO API call
+  const r1 = await router.route({ message: 'Tôi muốn hẹn giao lại đơn 333732877053' }, s);
+  const res1 = await handler.execute({ message: 'Tôi muốn hẹn giao lại đơn 333732877053' }, s, r1);
+  assert.equal(scheduledCalls.length, 0);
+  assert.equal(res1.redeliveryConfirmation?.trackingCode, '333732877053');
+  assert.equal(res1.redeliveryConfirmation?.maxHoldDays, 5);
+  assert.ok(res1.redeliveryConfirmation?.minDate);
+  assert.ok(res1.redeliveryConfirmation?.maxDate);
+  assert.ok((res1.redeliveryConfirmation?.allowedDates?.length || 0) >= 5);
+  assert.match(res1.redeliveryConfirmation?.holdPolicyText || '', /05 ngày/);
+  assert.match(res1.toolAugmentedContext, /MỞ FORM CHỌN LỊCH & XÁC NHẬN HẸN GIAO LẠI/);
+  Object.assign(s, res1.sessionPatch);
+
+  // 2. Trying to confirm with a date outside the 5-day holding policy is BLOCKED (still 0 API calls)
+  const outOfRangeDto = {
+    message: 'Xác nhận hẹn giao lại đơn 333732877053 vào 01/01/2099',
+    action: 'CONFIRM_REDELIVERY' as const,
+    redeliveryData: {
+      trackingCode: '333732877053',
+      selectedDate: '2099-01-01',
+      timeSlot: 'Sáng (08:30 - 11:30)',
+      preferredTime: 'Sáng (08:30 - 11:30) - Ngày 01/01/2099',
+    },
+  };
+  const rBad = await router.route(outOfRangeDto, s);
+  const resBad = await handler.execute(outOfRangeDto, s, rBad);
+  assert.equal(scheduledCalls.length, 0);
+  assert.ok(resBad.redeliveryConfirmation);
+  assert.match(resBad.toolAugmentedContext, /CẢNH BÁO VƯỢT CHÍNH SÁCH LƯU KHO/);
+
+  // 3. Selecting a valid date inside allowedDates and confirming inside the form calls scheduleRedelivery API
+  const pickedDate = res1.redeliveryConfirmation!.allowedDates![1].isoDate;
+  const confirmDto = {
+    message: `Xác nhận hẹn giao lại đơn 333732877053 vào Chiều (13:30 - 17:30) - Ngày ${pickedDate}`,
+    action: 'CONFIRM_REDELIVERY' as const,
+    redeliveryData: {
+      trackingCode: '333732877053',
+      selectedDate: pickedDate,
+      timeSlot: 'Chiều (13:30 - 17:30)',
+      preferredTime: `Chiều (13:30 - 17:30) - Ngày ${pickedDate}`,
+    },
+  };
+  const rOk = await router.route(confirmDto, s);
+  const resOk = await handler.execute(confirmDto, s, rOk);
+  assert.equal(scheduledCalls.length, 1);
+  assert.equal(scheduledCalls[0].trackingNumber, '333732877053');
+  assert.equal(scheduledCalls[0].scheduledDate, pickedDate);
+  assert.equal(scheduledCalls[0].timeSlot, 'Chiều (13:30 - 17:30)');
+  assert.equal(resOk.redeliveryConfirmation, undefined);
+});
+
+test('CREATE_ORDER with payer=SENDER requires VietQR payment before creating shipment and persists PAID status after confirmation', async (t) => {
+  const createdPayloads: any[] = [];
+  t.mock.method(globalThis, 'fetch', async (url: any, options: any) => {
+    const u = String(url);
+    if (u.includes('/cod/bank-info')) {
+      return Response.json({
+        bankName: 'MBBank',
+        accountNumber: '0869500573',
+        accountName: 'VO VAN TU TAI',
+        bin: '970422',
+      });
+    }
+    if (options?.method === 'POST' && u.endsWith('/shipments')) {
+      const payload = JSON.parse(options.body);
+      createdPayloads.push(payload);
+      return Response.json({ code: payload.code, metadata: payload.metadata });
+    }
+    return Response.json([]);
+  });
+
+  const tools = new LogisticsToolsService();
+  const handler = new LogisticsOrchestratorService(tools, {} as any, {} as any, {} as any, {} as any);
+  const router = new IntentRouterService({ hasAnyLlmKey: () => false } as any);
+  const formatter = new ResponseFormatterService();
+  const s = session();
+
+  const orderData = {
+    senderName: 'Nguyễn Văn A',
+    senderPhone: '0909123456',
+    senderCity: 'TP. Hồ Chí Minh',
+    senderWard: 'Phường An Phú Đông',
+    senderAddress: '300 Hà Huy Giáp',
+    receiverName: 'Trần Thị B',
+    receiverPhone: '0912345678',
+    receiverCity: 'Hà Nội',
+    receiverWard: 'Phường Dịch Vọng',
+    receiverAddress: '25 Tràng Tiền',
+    itemName: 'Áo khoác gió',
+    weightKg: 2,
+    lengthCm: 20,
+    widthCm: 15,
+    heightCm: 10,
+    codAmount: 350000,
+    payer: 'SENDER' as const,
+  };
+
+  // 1. Submit form -> returns preview card with payer=SENDER, NO shipment created
+  const rSubmit = await router.route({ message: 'Tạo đơn', action: 'SUBMIT_ORDER_FORM', orderData }, s);
+  const resSubmit = await handler.execute({ message: 'Tạo đơn', action: 'SUBMIT_ORDER_FORM', orderData }, s, rSubmit);
+  assert.equal(createdPayloads.length, 0);
+  assert.equal(resSubmit.orderConfirmation?.payer, 'SENDER');
+  assert.equal(resSubmit.orderPaymentQr, undefined);
+  assert.ok(resSubmit.actionChips?.some((c) => c.label.includes('QR')));
+  Object.assign(s, resSubmit.sessionPatch);
+
+  // 2. CONFIRM_ORDER with payer=SENDER MUST NOT create shipment — returns VietQR payment card instead
+  const rConfirm = await router.route({ message: 'Xác nhận và lấy mã QR thanh toán', action: 'CONFIRM_ORDER' }, s);
+  const resQr = await handler.execute({ message: 'Xác nhận và lấy mã QR thanh toán', action: 'CONFIRM_ORDER' }, s, rConfirm);
+  assert.equal(createdPayloads.length, 0);
+  assert.equal(resQr.shipmentCards, undefined);
+  assert.ok(resQr.orderPaymentQr);
+  assert.equal(resQr.orderPaymentQr?.bankName, 'MBBank');
+  assert.equal(resQr.orderPaymentQr?.accountNumber, '0869500573');
+  assert.equal(resQr.orderPaymentQr?.amount, resSubmit.orderConfirmation?.shippingFee);
+  assert.match(resQr.orderPaymentQr?.transferMemo || '', /^NEXUS CUOC CB/);
+  assert.match(resQr.orderPaymentQr?.qrUrl || '', /https:\/\/img\.vietqr\.io\/image\/970422-0869500573-compact2\.png/);
+  const qrPrompt = formatter.formatOrderPaymentQrPrompt(resQr.toolAugmentedContext);
+  assert.ok(qrPrompt);
+  assert.match(qrPrompt!, /chưa được tạo/i);
+  assert.ok(qrPrompt!.includes(resQr.orderPaymentQr!.transferMemo));
+  Object.assign(s, resQr.sessionPatch);
+
+  // 3. Re-calling CONFIRM_ORDER without payment still MUST NOT create shipment
+  const resRepeatConfirm = await handler.execute(
+    { message: 'Xác nhận tạo đơn', action: 'CONFIRM_ORDER' },
+    s,
+    { intent: 'CREATE_ORDER', params: { uiAction: 'CONFIRM_ORDER' }, confidence: 1, source: 'explicit-action' },
+  );
+  assert.equal(createdPayloads.length, 0);
+  assert.ok(resRepeatConfirm.orderPaymentQr);
+  Object.assign(s, resRepeatConfirm.sessionPatch);
+
+  // 4. Mismatched paymentRef is rejected and does NOT create shipment
+  const resWrongRef = await handler.execute(
+    { message: 'Tôi đã thanh toán', action: 'CONFIRM_ORDER_PAYMENT', paymentRef: 'CB_INVALID' },
+    s,
+    { intent: 'CREATE_ORDER', params: { uiAction: 'CONFIRM_ORDER_PAYMENT' }, confidence: 1, source: 'explicit-action' },
+  );
+  assert.equal(createdPayloads.length, 0);
+  assert.ok(resWrongRef.orderPaymentQr);
+
+  // 5. Confirming payment with matching paymentRef creates shipment with shippingPaymentStatus=PAID
+  const activePayment = s.pendingOrderPayment!;
+  const rPaid = await router.route(
+    { message: 'Tôi đã thanh toán cước, xác nhận tạo đơn', action: 'CONFIRM_ORDER_PAYMENT', paymentRef: activePayment.paymentRef },
+    s,
+  );
+  const resCreated = await handler.execute(
+    { message: 'Tôi đã thanh toán cước, xác nhận tạo đơn', action: 'CONFIRM_ORDER_PAYMENT', paymentRef: activePayment.paymentRef },
+    s,
+    rPaid,
+  );
+  assert.equal(createdPayloads.length, 1);
+  assert.equal(resCreated.orderPaymentQr, undefined);
+  assert.ok(resCreated.shipmentCards?.[0]?.code);
+  assert.equal(createdPayloads[0].metadata.payer, 'SENDER');
+  assert.equal(createdPayloads[0].metadata.shippingPaymentStatus, 'PAID');
+  assert.equal(createdPayloads[0].metadata.shippingPaymentMethod, 'VIETQR');
+  assert.equal(createdPayloads[0].metadata.shippingPaymentRef, activePayment.transferMemo);
+  assert.equal(createdPayloads[0].metadata.payment.shippingPaymentStatus, 'PAID');
+  assert.equal(resCreated.sessionPatch.pendingOrderPayment, undefined);
+  assert.equal(resCreated.sessionPatch.pendingOrderData, undefined);
+  const receipt = formatter.formatCreatedOrderReceipt(resCreated.toolAugmentedContext);
+  assert.ok(receipt);
+  assert.match(receipt!, /Đã thanh toán qua VietQR/);
+});
+
+test('CREATE_ORDER with payer=RECEIVER still creates order directly on CONFIRM_ORDER without QR gate', async (t) => {
+  const createdPayloads: any[] = [];
+  t.mock.method(globalThis, 'fetch', async (url: any, options: any) => {
+    if (options?.method === 'POST' && String(url).endsWith('/shipments')) {
+      const payload = JSON.parse(options.body);
+      createdPayloads.push(payload);
+      return Response.json({ code: payload.code, metadata: payload.metadata });
+    }
+    return Response.json([]);
+  });
+
+  const tools = new LogisticsToolsService();
+  const handler = new LogisticsOrchestratorService(tools, {} as any, {} as any, {} as any, {} as any);
+  const s = session();
+
+  const preview = await handler.execute(
+    {
+      message: 'Tạo đơn',
+      action: 'SUBMIT_ORDER_FORM',
+      orderData: {
+        senderName: 'Shop A',
+        senderPhone: '0909123456',
+        senderCity: 'TP. Hồ Chí Minh',
+        senderAddress: '10 Lê Lợi',
+        receiverName: 'Khách B',
+        receiverPhone: '0912345678',
+        receiverCity: 'Hà Nội',
+        receiverAddress: '20 Phố Huế',
+        itemName: 'Sách',
+        weightKg: 1,
+        codAmount: 100000,
+        payer: 'RECEIVER',
+      },
+    },
+    s,
+    intent('CREATE_ORDER'),
+  );
+  Object.assign(s, preview.sessionPatch);
+  assert.equal(createdPayloads.length, 0);
+
+  const created = await handler.execute(
+    { message: 'Xác nhận tạo đơn', action: 'CONFIRM_ORDER' },
+    s,
+    intent('CREATE_ORDER'),
+  );
+  assert.equal(createdPayloads.length, 1);
+  assert.equal(created.orderPaymentQr, undefined);
+  assert.ok(created.shipmentCards?.[0]?.code);
+  assert.equal(createdPayloads[0].metadata.payer, 'RECEIVER');
+  assert.equal(createdPayloads[0].metadata.shippingPaymentStatus, 'PAY_AT_DELIVERY');
+});

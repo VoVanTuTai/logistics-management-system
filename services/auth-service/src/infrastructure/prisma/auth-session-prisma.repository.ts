@@ -45,6 +45,26 @@ export class AuthSessionPrismaRepository extends AuthSessionRepository {
     return record ? this.toEntity(record) : null;
   }
 
+  async findByAccessTokenHash(
+    accessTokenHash: string,
+  ): Promise<AuthSession | null> {
+    const record = await this.prisma.authSession.findUnique({
+      where: { accessTokenHash },
+    });
+
+    return record ? this.toEntity(record) : null;
+  }
+
+  async findByRefreshTokenHash(
+    refreshTokenHash: string,
+  ): Promise<AuthSession | null> {
+    const record = await this.prisma.authSession.findUnique({
+      where: { refreshTokenHash },
+    });
+
+    return record ? this.toEntity(record) : null;
+  }
+
   async findActiveByAccessTokenHash(
     accessTokenHash: string,
   ): Promise<AuthSession | null> {
@@ -112,6 +132,25 @@ export class AuthSessionPrismaRepository extends AuthSessionRepository {
     });
 
     return this.toEntity(record);
+  }
+
+  async revokeAllActiveByUserId(
+    userId: string,
+    reason: string,
+  ): Promise<number> {
+    const result = await this.prisma.authSession.updateMany({
+      where: {
+        userId,
+        status: 'ACTIVE',
+      },
+      data: {
+        status: 'REVOKED',
+        revokeReason: reason,
+        revokedAt: new Date(),
+      },
+    });
+
+    return result.count;
   }
 
   private toEntity(record: PrismaAuthSessionRecord): AuthSession {

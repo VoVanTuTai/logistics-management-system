@@ -33,10 +33,12 @@ export class VietnamAdministrativeUnitsService {
         throw new Error('Vietnam province API returned an invalid payload.');
       }
 
-      const provinces = payload
-        .map(mapProvince)
-        .filter((province): province is VietnamProvince => Boolean(province))
-        .sort((left, right) => left.code - right.code);
+      const provinces = ensureOperationalWards(
+        payload
+          .map(mapProvince)
+          .filter((province): province is VietnamProvince => Boolean(province))
+          .sort((left, right) => left.code - right.code),
+      );
 
       if (provinces.length === 0) {
         throw new Error('Vietnam province API returned no valid provinces.');
@@ -130,7 +132,7 @@ function mapWard(value: unknown, provinceCode: number, districtName?: string): V
 }
 
 const FALLBACK_PROVINCES: VietnamProvince[] = [
-  ['Thành phố Hà Nội', 1, 'ha_noi', ['Phường Hàng Bạc (Quận Hoàn Kiếm)', 'Phường Tràng Tiền (Quận Hoàn Kiếm)', 'Phường Điện Biên (Quận Ba Đình)', 'Phường Kim Mã (Quận Ba Đình)', 'Phường Dịch Vọng (Quận Cầu Giấy)', 'Phường Mỹ Đình 1 (Quận Nam Từ Liêm)', 'Phường Ô Chợ Dừa (Quận Đống Đa)']],
+  ['Thành phố Hà Nội', 1, 'ha_noi', ['Phường Hàng Bài (Quận Hoàn Kiếm)', 'Phường Hàng Bạc (Quận Hoàn Kiếm)', 'Phường Tràng Tiền (Quận Hoàn Kiếm)', 'Phường Điện Biên (Quận Ba Đình)', 'Phường Kim Mã (Quận Ba Đình)', 'Phường Dịch Vọng (Quận Cầu Giấy)', 'Phường Trung Liệt (Quận Đống Đa)', 'Phường Mỹ Đình 1 (Quận Nam Từ Liêm)', 'Phường Ô Chợ Dừa (Quận Đống Đa)']],
   ['Tỉnh Cao Bằng', 4, 'cao_bang', ['Phường Thục Phán', 'Phường Nùng Trí Cao', 'Phường Đề Thám', 'Phường Hợp Giang', 'Phường Tân Giang', 'Xã Hòa An', 'Xã Quảng Hòa']],
   ['Tỉnh Tuyên Quang', 8, 'tuyen_quang', ['Phường Minh Xuân', 'Phường Tân Quang', 'Phường Phan Thiết', 'Phường Ỷ La']],
   ['Tỉnh Điện Biên', 11, 'dien_bien', ['Phường Điện Biên Phủ', 'Phường Mường Thanh', 'Phường Nam Thanh', 'Phường Him Lam']],
@@ -150,14 +152,14 @@ const FALLBACK_PROVINCES: VietnamProvince[] = [
   ['Tỉnh Hà Tĩnh', 42, 'ha_tinh', ['Phường Thành Sen', 'Phường Bắc Hà', 'Phường Nam Hà']],
   ['Tỉnh Quảng Trị', 44, 'quang_tri', ['Phường Đông Hà', 'Phường 1', 'Phường 2', 'Phường 3']],
   ['Thành phố Huế', 46, 'hue', ['Phường Thuận Hóa', 'Phường Phú Hội', 'Phường Vĩnh Ninh']],
-  ['Thành phố Đà Nẵng', 48, 'da_nang', ['Phường Hải Châu 1 (Quận Hải Châu)', 'Phường Hải Châu 2 (Quận Hải Châu)', 'Phường Thạch Thang (Quận Hải Châu)', 'Phường Phước Mỹ (Quận Sơn Trà)']],
+  ['Thành phố Đà Nẵng', 48, 'da_nang', ['Phường Hải Châu 1 (Quận Hải Châu)', 'Phường Hải Châu 2 (Quận Hải Châu)', 'Phường Thạch Thang (Quận Hải Châu)', 'Phường Thanh Bình (Quận Hải Châu)', 'Phường An Hải Bắc (Quận Sơn Trà)', 'Phường Phước Mỹ (Quận Sơn Trà)']],
   ['Tỉnh Quảng Ngãi', 51, 'quang_ngai', ['Phường Quảng Ngãi', 'Phường Lê Hồng Phong', 'Phường Trần Hưng Đạo']],
   ['Tỉnh Gia Lai', 52, 'gia_lai', ['Phường Pleiku', 'Phường Hội Thương', 'Phường Hoa Lư']],
   ['Tỉnh Khánh Hòa', 56, 'khanh_hoa', ['Phường Nha Trang', 'Phường Lộc Thọ', 'Phường Phước Tiến']],
   ['Tỉnh Đắk Lắk', 66, 'dak_lak', ['Phường Buôn Ma Thuột', 'Phường Tân Lợi', 'Phường Thắng Lợi']],
   ['Tỉnh Lâm Đồng', 68, 'lam_dong', ['Phường Xuân Hương - Đà Lạt', 'Phường 1 (Đà Lạt)', 'Phường 2 (Đà Lạt)']],
   ['Tỉnh Đồng Nai', 75, 'dong_nai', ['Phường Trấn Biên', 'Phường Trung Dũng (Biên Hòa)', 'Phường Quyết Thắng']],
-  ['Thành phố Hồ Chí Minh', 79, 'ho_chi_minh', ['Phường Bến Nghé (Quận 1)', 'Phường Bến Thành (Quận 1)', 'Phường Tân Định (Quận 1)', 'Phường Võ Thị Sáu (Quận 3)', 'Phường Thảo Điền (TP. Thủ Đức)', 'Phường Tân Phong (Quận 7)']],
+  ['Thành phố Hồ Chí Minh', 79, 'ho_chi_minh', ['Phường Bến Nghé (Quận 1)', 'Phường Bến Thành (Quận 1)', 'Phường An Nhơn (Quận Gò Vấp)', 'Phường An Phú Đông (Quận 12)', 'Phường 13 (Quận 3)', 'Phường 13 (Quận Tân Bình)', 'Phường 2 (Quận 5)', 'Phường Tân Định (Quận 1)', 'Phường Võ Thị Sáu (Quận 3)', 'Phường Thảo Điền (TP. Thủ Đức)', 'Phường Tân Phong (Quận 7)']],
   ['Tỉnh Tây Ninh', 80, 'tay_ninh', ['Phường Tân Ninh', 'Phường 1', 'Phường 2']],
   ['Tỉnh Đồng Tháp', 82, 'dong_thap', ['Phường Cao Lãnh', 'Phường 1', 'Phường 2']],
   ['Tỉnh Vĩnh Long', 86, 'vinh_long', ['Phường Long Châu', 'Phường 1', 'Phường 2']],
@@ -187,3 +189,58 @@ const FALLBACK_PROVINCES: VietnamProvince[] = [
     })),
   };
 });
+
+const OPERATIONAL_REQUIRED_WARDS: Record<number, VietnamWard[]> = {
+  79: [
+    {
+      code: 26876,
+      name: 'Phường An Nhơn (Quận Gò Vấp)',
+      codename: 'phuong_an_nhon_quan_go_vap',
+      divisionType: 'phường',
+      provinceCode: 79,
+    },
+    {
+      code: 27133,
+      name: 'Phường 13 (Quận 3)',
+      codename: 'phuong_13_quan_3',
+      divisionType: 'phường',
+      provinceCode: 79,
+    },
+  ],
+};
+
+function normalizeWardLookup(name: string): string {
+  return name
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd')
+    .replace(/Đ/g, 'd')
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function ensureOperationalWards(provinces: VietnamProvince[]): VietnamProvince[] {
+  return provinces.map((province) => {
+    const requiredWards = OPERATIONAL_REQUIRED_WARDS[province.code];
+    if (!requiredWards || requiredWards.length === 0) {
+      return province;
+    }
+
+    const existingNames = new Set(
+      province.wards.map((ward) => normalizeWardLookup(ward.name)),
+    );
+    const missing = requiredWards.filter(
+      (ward) => !existingNames.has(normalizeWardLookup(ward.name)),
+    );
+
+    if (missing.length === 0) {
+      return province;
+    }
+
+    return {
+      ...province,
+      wards: [...missing, ...province.wards],
+    };
+  });
+}

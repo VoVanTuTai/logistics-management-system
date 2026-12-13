@@ -6,6 +6,12 @@ import {
   isPickupTimelineEvent,
   isDeliveryTimelineEvent,
 } from '../../utils/trackingUtils';
+import {
+  resolveOrderPayment,
+  type PayerType,
+  type ShippingPaymentMethod,
+  type ShippingPaymentStatus,
+} from '../../utils/shippingPayment';
 
 export interface TimelineEventResponse {
   id: string;
@@ -69,6 +75,12 @@ export interface PublicOrderView {
   serviceType: string | null;
   codAmount: number | null;
   estimatedFee: number | null;
+  payerType?: PayerType;
+  shippingPaymentMethod?: ShippingPaymentMethod | null;
+  shippingPaymentStatus?: ShippingPaymentStatus;
+  shippingPaidAt?: string | null;
+  shippingPaymentRef?: string | null;
+  receiverPayableAmount?: number;
   currency: string | null;
   deliveryNote: string | null;
   source: string | null;
@@ -193,6 +205,22 @@ export const trackingApi = {
         } : null;
 
         let order = publicData.order ?? null;
+        if (order) {
+          const resolvedPay = resolveOrderPayment(
+            order,
+            Number(order.estimatedFee || 0),
+            Number(order.codAmount || 0),
+          );
+          order = {
+            ...order,
+            payerType: resolvedPay.payerType,
+            shippingPaymentMethod: resolvedPay.shippingPaymentMethod,
+            shippingPaymentStatus: resolvedPay.shippingPaymentStatus,
+            shippingPaidAt: resolvedPay.shippingPaidAt,
+            shippingPaymentRef: resolvedPay.shippingPaymentRef,
+            receiverPayableAmount: resolvedPay.receiverPayableAmount,
+          };
+        }
         if (!order) {
           try {
             const directShipment = await apiClient<any>(`/public/shipment/shipments/${code}`, {
@@ -204,6 +232,7 @@ export const trackingApi = {
               const s = meta.sender || {};
               const r = meta.receiver || {};
               const codAmount = Number(meta.codAmount ?? p.codAmount ?? directShipment.codAmount ?? 0);
+              const resolvedPay = resolveOrderPayment(meta, Number(meta.estimatedFee || meta.shippingFee || 0), codAmount);
               order = {
                 code: directShipment.code,
                 statusCode: directShipment.currentStatus,
@@ -242,8 +271,14 @@ export const trackingApi = {
                   declaredValue: Number(p.declaredValue) || null,
                 },
                 serviceType: meta.service?.type || meta.serviceType || 'TIÊU CHUẨN',
-                codAmount,
-                estimatedFee: Number(meta.estimatedFee || meta.shippingFee) || 0,
+                codAmount: resolvedPay.codAmount,
+                estimatedFee: resolvedPay.shippingFee,
+                payerType: resolvedPay.payerType,
+                shippingPaymentMethod: resolvedPay.shippingPaymentMethod,
+                shippingPaymentStatus: resolvedPay.shippingPaymentStatus,
+                shippingPaidAt: resolvedPay.shippingPaidAt,
+                shippingPaymentRef: resolvedPay.shippingPaymentRef,
+                receiverPayableAmount: resolvedPay.receiverPayableAmount,
                 currency: 'VND',
                 deliveryNote: meta.deliveryNote || meta.notes || null,
                 source: 'PUBLIC_PORTAL',
@@ -286,6 +321,7 @@ export const trackingApi = {
             const s = meta.sender || {};
             const r = meta.receiver || {};
             const codAmount = Number(meta.codAmount ?? p.codAmount ?? directShipment.codAmount ?? 0);
+            const resolvedPay = resolveOrderPayment(meta, Number(meta.estimatedFee || meta.shippingFee || 0), codAmount);
             return {
               shipmentCode,
               current: {
@@ -332,8 +368,14 @@ export const trackingApi = {
                   declaredValue: Number(p.declaredValue) || null,
                 },
                 serviceType: meta.service?.type || meta.serviceType || 'TIÊU CHUẨN',
-                codAmount,
-                estimatedFee: Number(meta.estimatedFee || meta.shippingFee) || 0,
+                codAmount: resolvedPay.codAmount,
+                estimatedFee: resolvedPay.shippingFee,
+                payerType: resolvedPay.payerType,
+                shippingPaymentMethod: resolvedPay.shippingPaymentMethod,
+                shippingPaymentStatus: resolvedPay.shippingPaymentStatus,
+                shippingPaidAt: resolvedPay.shippingPaidAt,
+                shippingPaymentRef: resolvedPay.shippingPaymentRef,
+                receiverPayableAmount: resolvedPay.receiverPayableAmount,
                 currency: 'VND',
                 deliveryNote: meta.deliveryNote || meta.notes || null,
                 source: 'PUBLIC_PORTAL',
@@ -386,6 +428,11 @@ export const trackingApi = {
       const s = meta.sender || {};
       const r = meta.receiver || {};
       const p = meta.package || {};
+      const resolvedPay = resolveOrderPayment(
+        meta,
+        Number(meta.estimatedFee || meta.shippingFee || meta.service?.fee || 0),
+        Number(meta.codAmount || p.codAmount || 0),
+      );
       order = {
         code: shipmentData.code,
         statusCode: shipmentData.currentStatus,
@@ -424,8 +471,14 @@ export const trackingApi = {
           declaredValue: Number(p.declaredValue) || null,
         },
         serviceType: meta.service?.type || meta.serviceType || 'TIÊU CHUẨN',
-        codAmount: Number(meta.codAmount || p.codAmount) || 0,
-        estimatedFee: Number(meta.estimatedFee || meta.shippingFee || meta.service?.fee) || 0,
+        codAmount: resolvedPay.codAmount,
+        estimatedFee: resolvedPay.shippingFee,
+        payerType: resolvedPay.payerType,
+        shippingPaymentMethod: resolvedPay.shippingPaymentMethod,
+        shippingPaymentStatus: resolvedPay.shippingPaymentStatus,
+        shippingPaidAt: resolvedPay.shippingPaidAt,
+        shippingPaymentRef: resolvedPay.shippingPaymentRef,
+        receiverPayableAmount: resolvedPay.receiverPayableAmount,
         currency: 'VND',
         deliveryNote: meta.deliveryNote || meta.notes || null,
         source: 'CUSTOMER_PORTAL',

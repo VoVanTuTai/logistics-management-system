@@ -34,6 +34,16 @@ export class ChatController {
   }
 
   /**
+   * Endpoint giám sát chỉ đọc (Read-Only) toàn bộ model AI, RAG Vector Store, Session Memory & Guardrails cho Admin Portal
+   */
+  @Get('monitoring/overview')
+  @HttpCode(HttpStatus.OK)
+  async getMonitoringOverview(@Query('probe') probe?: string) {
+    const shouldProbe = probe === 'true' || probe === '1';
+    return this.chatService.getMonitoringOverview(shouldProbe);
+  }
+
+  /**
    * Endpoint hỏi đáp chuẩn REST (JSON response)
    */
   @Post('message')
