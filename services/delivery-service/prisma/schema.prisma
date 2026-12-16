@@ -24,6 +24,7 @@ enum NdrStatus {
   CREATED
   RESCHEDULED
   RETURN_REQUESTED
+  RESOLVED
 }
 
 enum ReturnStatus {

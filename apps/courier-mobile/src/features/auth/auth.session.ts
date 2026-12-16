@@ -126,13 +126,26 @@ export async function hydrateAuthSession(): Promise<void> {
     return;
   }
 
+  const todayVn = getTodayDateString();
+  if (session.sessionDate && session.sessionDate !== todayVn) {
+    await deleteSessionRaw();
+    useAppStore.getState().setGuest();
+    useAppStore
+      .getState()
+      .setGlobalError(
+        'Phiên làm việc trong ngày đã kết thúc (00:00). Vui lòng đăng nhập lại cho ngày làm việc mới.',
+      );
+    return;
+  }
+
   useAppStore.getState().setSession(session);
 }
 
 export function getTodayDateString(date: Date = new Date()): string {
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, '0');
-  const day = String(date.getDate()).padStart(2, '0');
+  const vnTime = new Date(date.getTime() + 7 * 60 * 60 * 1000);
+  const year = vnTime.getUTCFullYear();
+  const month = String(vnTime.getUTCMonth() + 1).padStart(2, '0');
+  const day = String(vnTime.getUTCDate()).padStart(2, '0');
   return `${year}-${month}-${day}`;
 }
 

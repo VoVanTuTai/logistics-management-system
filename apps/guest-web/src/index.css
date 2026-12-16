@@ -127,5 +127,148 @@
   .animate-chat-in {
     animation: chatWindowIn 0.18s cubic-bezier(0.16, 1, 0.3, 1) forwards;
   }
+
+  /* Header Create Order CTA: System Blue + Crisp Luminous Border + Pointing Hand Cue */
+  .nexus-header-cta {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.45rem;
+    padding: 0.55rem 1.05rem;
+    border-radius: 0.65rem;
+    border: 1.5px solid #93c5fd;
+    background: linear-gradient(135deg, #2563eb 0%, #1d4ed8 100%);
+    color: #ffffff;
+    font-size: 0.75rem;
+    font-weight: 800;
+    letter-spacing: 0.02em;
+    white-space: nowrap;
+    cursor: pointer;
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.28),
+      0 0 0 2px rgba(37, 99, 235, 0.14),
+      0 6px 16px rgba(37, 99, 235, 0.28);
+    transition:
+      transform 0.2s cubic-bezier(0.22, 1, 0.36, 1),
+      background 0.2s ease,
+      border-color 0.2s ease,
+      box-shadow 0.2s ease;
+  }
+
+  .nexus-header-cta:hover {
+    transform: translateY(-1px);
+    background: linear-gradient(135deg, #3b82f6 0%, #2563eb 100%);
+    border-color: #bae6fd;
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.4),
+      0 0 0 3px rgba(56, 189, 248, 0.24),
+      0 10px 22px rgba(37, 99, 235, 0.38);
+  }
+
+  .nexus-header-cta:active {
+    transform: translateY(0) scale(0.97);
+  }
+
+  .nexus-header-cta__sheen {
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    overflow: hidden;
+    pointer-events: none;
+  }
+
+  .nexus-header-cta__sheen::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(
+      115deg,
+      transparent 30%,
+      rgba(255, 255, 255, 0.24) 50%,
+      transparent 70%
+    );
+    transform: translateX(-120%);
+    animation: headerCtaSheen 4.2s ease-in-out infinite;
+  }
+
+  .nexus-header-cta__hand {
+    position: absolute;
+    right: -8px;
+    bottom: -9px;
+    width: 20px;
+    height: 20px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    pointer-events: none;
+    z-index: 5;
+    animation: headerHandPoint 2s cubic-bezier(0.45, 0, 0.55, 1) infinite;
+    filter: drop-shadow(0 2px 4px rgba(15, 23, 42, 0.32));
+  }
+
+  .nexus-header-cta__hand::before {
+    content: '';
+    position: absolute;
+    top: 1px;
+    left: 2px;
+    width: 10px;
+    height: 10px;
+    border-radius: 9999px;
+    border: 1.5px solid #60a5fa;
+    opacity: 0;
+    animation: headerHandRipple 2s ease-out infinite;
+  }
+
+  .nexus-header-cta:hover .nexus-header-cta__hand {
+    animation-duration: 1.2s;
+  }
+
+  @keyframes headerCtaSheen {
+    0%, 58% {
+      transform: translateX(-120%);
+    }
+    100% {
+      transform: translateX(120%);
+    }
+  }
+
+  @keyframes headerHandPoint {
+    0%, 100% {
+      transform: translate(3px, 3px) rotate(-10deg) scale(1);
+    }
+    45% {
+      transform: translate(-1px, -1px) rotate(-14deg) scale(0.92);
+    }
+    60% {
+      transform: translate(-2px, -2px) rotate(-14deg) scale(0.87);
+    }
+    80% {
+      transform: translate(2px, 2px) rotate(-10deg) scale(1);
+    }
+  }
+
+  @keyframes headerHandRipple {
+    0%, 38% {
+      opacity: 0;
+      transform: scale(0.45);
+    }
+    54% {
+      opacity: 0.85;
+      transform: scale(0.95);
+    }
+    88%, 100% {
+      opacity: 0;
+      transform: scale(1.85);
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .nexus-header-cta__sheen::after,
+    .nexus-header-cta__hand,
+    .nexus-header-cta__hand::before {
+      animation: none;
+    }
+  }
 }
 

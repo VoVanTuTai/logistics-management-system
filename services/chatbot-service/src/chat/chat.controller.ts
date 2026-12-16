@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Header, HttpCode, HttpStatus, Post, Res } from '@nestjs/common';
+import { Body, Controller, Get, Header, HttpCode, HttpStatus, Post, Query, Res } from '@nestjs/common';
 import type { Response } from 'express';
 import { ChatService } from './chat.service';
 import { KnowledgeService } from '../rag/knowledge.service';
@@ -12,12 +12,35 @@ export class ChatController {
   ) {}
 
   /**
+   * Endpoint tra cứu danh sách phiếu khiếu nại của khách hàng / theo vận đơn
+   */
+  @Get('tickets')
+  @HttpCode(HttpStatus.OK)
+  async listTickets(
+    @Query('phone') phone?: string,
+    @Query('shipmentCode') shipmentCode?: string,
+    @Query('userId') userId?: string,
+  ) {
+    return this.chatService.listTickets(phone, shipmentCode, userId);
+  }
+
+  /**
    * Endpoint kiểm tra trạng thái sức khỏe của 4 AI Agents (Big Four Multi-Agent Matrix)
    */
   @Get('multi-agent-health')
   @HttpCode(HttpStatus.OK)
   async getMultiAgentHealth() {
     return this.chatService.checkMultiAgentHealth();
+  }
+
+  /**
+   * Endpoint giám sát chỉ đọc (Read-Only) toàn bộ model AI, RAG Vector Store, Session Memory & Guardrails cho Admin Portal
+   */
+  @Get('monitoring/overview')
+  @HttpCode(HttpStatus.OK)
+  async getMonitoringOverview(@Query('probe') probe?: string) {
+    const shouldProbe = probe === 'true' || probe === '1';
+    return this.chatService.getMonitoringOverview(shouldProbe);
   }
 
   /**

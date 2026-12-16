@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Alert,
   Linking,
@@ -15,17 +15,23 @@ import { Ionicons } from '@expo/vector-icons';
 import { AppHeader } from '../../components/AppHeader';
 import { CourierRatingModal } from '../../components/CourierRatingModal';
 import { CustomerComplaintsModal } from '../../components/CustomerComplaintsModal';
+import { ShippingPaymentModal } from '../../components/ShippingPaymentModal';
 import { StatusBadge } from '../../components/StatusBadge';
 import { TrackingTimeline } from '../../components/TrackingTimeline';
+import { resolveOrderPayment } from '../../utils/shippingPayment';
 import type { RootStackParamList } from '../../navigation/types';
 import { trackingApi } from '../../services/api/tracking.api';
 import { shipmentApi } from '../../services/api/shipment.api';
+import { ratingsApi } from '../../services/api/ratings.api';
 import { authStore } from '../../store/authStore';
 import { colors, shadows, spacing } from '../../theme';
 import type { ShipmentStatus, TrackingEvent } from '../../types';
 import { copyToClipboard } from '../../utils/clipboard';
 import { mapTimelineEventsForCustomer } from '../../utils/customerTrackingMapper';
-import { resolveCourierForOrder, formatCourierPhone } from '../../utils/courierResolver';
+import {
+  resolveCourierFromShipment,
+  formatCourierPhone,
+} from '../../utils/courierResolver';
 
 import { printOrShareShippingLabel } from '../../services/shippingLabelPrinter';
 
@@ -37,6 +43,10 @@ function formatVnd(val: number): string {
 
 export function OrderDetailScreen({ route, navigation }: Props): React.JSX.Element {
   const { order } = route.params;
+  const [liveMetadata, setLiveMetadata] = useState(order.metadata);
+  const [liveAssignments, setLiveAssignments] = useState(order.courierAssignments);
+  const liveRequestId = useRef(0);
+  const liveInFlight = useRef(0);
   const [liveStatus, setLiveStatus] = useState<ShipmentStatus | string>(order.status);
   const [liveTimeline, setLiveTimeline] = useState<TrackingEvent[]>(order.timeline || []);
   const [refreshing, setRefreshing] = useState(false);
@@ -44,14 +54,42 @@ export function OrderDetailScreen({ route, navigation }: Props): React.JSX.Eleme
   const [receiptStatus, setReceiptStatus] = useState<'UNCONFIRMED' | 'CONFIRMED' | 'REPORTED_NOT_RECEIVED'>('UNCONFIRMED');
   const [showRatingModal, setShowRatingModal] = useState<boolean>(false);
   const [showComplaintsModal, setShowComplaintsModal] = useState<boolean>(false);
+  const [showPaymentModal, setShowPaymentModal] = useState<boolean>(false);
+  const [localShippingPaid, setLocalShippingPaid] = useState<boolean>(false);
   const [hasRated, setHasRated] = useState<boolean>(false);
   const [cancelling, setCancelling] = useState<boolean>(false);
+
+  const resolvedPay = resolveOrderPayment(
+    (order.metadata as Record<string, any>) || {
+      payerType: order.payerType,
+      shippingPaymentMethod: order.shippingPaymentMethod,
+      shippingPaymentStatus: order.shippingPaymentStatus,
+      shippingFee: order.shippingFeeVnd,
+      codAmount: order.codAmountVnd,
+    },
+    order.shippingFeeVnd,
+    order.codAmountVnd,
+  );
+  const effectiveShippingPaymentStatus = localShippingPaid
+    ? 'PAID'
+    : resolvedPay.shippingPaymentStatus;
+  const showPayShippingButton =
+    order.category === 'SENT' &&
+    resolvedPay.payerType === 'SENDER' &&
+    effectiveShippingPaymentStatus === 'UNPAID' &&
+    String(liveStatus).toUpperCase() !== 'CANCELLED';
 
   const canCancel =
     order.category === 'SENT' &&
     !['DELIVERED', 'COMPLETED', 'RETURN_STARTED', 'RETURN_COMPLETED', 'RETURNED', 'RETURNING', 'CANCELLED', 'DELIVERING', 'OUT_FOR_DELIVERY'].includes(
       String(liveStatus).toUpperCase(),
     );
+
+  const isDelivered =
+    ['DELIVERED', 'COMPLETED', 'DELIVERY_SUCCESS'].includes(String(liveStatus).toUpperCase()) ||
+    ['DELIVERED', 'COMPLETED', 'DELIVERY_SUCCESS'].includes(String(order.status).toUpperCase());
+
+  const isReceiver = order.category === 'RECEIVED';
 
   const handleCancelOrder = () => {
     Alert.alert(
@@ -90,34 +128,59 @@ export function OrderDetailScreen({ route, navigation }: Props): React.JSX.Eleme
     order.receiver.composedAddress || order.receiver.addressDetail || 'Chưa có địa chỉ nhận';
 
   const fetchLiveTracking = async () => {
-    try {
-      const res = await trackingApi.getTracking(order.code);
-      if (res.current?.currentStatusCode) {
-        setLiveStatus(res.current.currentStatusCode);
-      }
+    if (liveInFlight.current !== 0 && liveInFlight.current === liveRequestId.current) return;
+    const requestId = ++liveRequestId.current;
+    liveInFlight.current = requestId;
+    const token = authStore.getAccessToken();
+    const [tracking, shipment] = await Promise.allSettled([
+      trackingApi.getTracking(order.code),
+      token ? shipmentApi.getShipmentByCode(token, order.code) : Promise.reject(new Error('Missing session')),
+    ]);
+    if (requestId !== liveRequestId.current) return;
+    liveInFlight.current = 0;
+    if (tracking.status === 'fulfilled') {
+      const res = tracking.value;
+      if (res.current?.currentStatusCode) setLiveStatus(res.current.currentStatusCode);
       if (res.timeline && res.timeline.length > 0) {
-        const mapped = mapTimelineEventsForCustomer(
-          res.timeline,
-          senderAddressText,
-          receiverAddressText,
-        );
-        setLiveTimeline(mapped);
+        setLiveTimeline(mapTimelineEventsForCustomer(res.timeline, senderAddressText, receiverAddressText));
       }
-    } catch {
-      // Keep existing timeline & status
-    } finally {
-      setRefreshing(false);
     }
+    if (shipment.status === 'fulfilled') {
+      setLiveMetadata(shipment.value.metadata);
+      setLiveAssignments(shipment.value.courierAssignments);
+      setLiveStatus(shipment.value.currentStatus);
+    } else {
+      setLiveAssignments({ status: 'UNAVAILABLE', pickup: null, delivery: null });
+    }
+    setRefreshing(false);
   };
 
   useEffect(() => {
-    fetchLiveTracking();
-    const interval = setInterval(() => {
-      fetchLiveTracking();
-    }, 8000);
-
-    return () => clearInterval(interval);
+    setLiveMetadata(order.metadata);
+    setLiveAssignments(order.courierAssignments);
+    setLiveStatus(order.status);
+    void fetchLiveTracking();
+    const interval = setInterval(() => { void fetchLiveTracking(); }, 8000);
+    return () => { ++liveRequestId.current; clearInterval(interval); };
   }, [order.code]);
+
+  useEffect(() => {
+    let mounted = true;
+    if (isReceiver && isDelivered) {
+      ratingsApi
+        .getRatingForShipment(order.code)
+        .then((existing) => {
+          if (mounted && existing) {
+            setHasRated(true);
+            setReceiptStatus('CONFIRMED');
+          }
+        })
+        .catch(() => {});
+    }
+    return () => {
+      mounted = false;
+    };
+  }, [order.code, isReceiver, isDelivered]);
 
   const onRefresh = () => {
     setRefreshing(true);
@@ -135,23 +198,33 @@ export function OrderDetailScreen({ route, navigation }: Props): React.JSX.Eleme
     }
   };
 
-  const courier = resolveCourierForOrder({
-    receiverHubCode: order.receiver.hubCode,
-    timelineNotes: liveTimeline.map((t) => t.noteText || t.title || ''),
-  });
+  const courierResolution = resolveCourierFromShipment(String(liveStatus), liveMetadata, liveAssignments);
+  const courier = courierResolution.courier;
+  const activeOrFallbackCourier = courier || { name: 'Bưu tá phụ trách', phone: '' };
 
   const handleCallCourier = () => {
-    Linking.openURL(`tel:${courier.phone}`).catch(() => {
-      Alert.alert('Thông tin bưu tá', `Bưu tá: ${courier.name}\nSố điện thoại: ${courier.phone}`);
+    const target = courier || activeOrFallbackCourier;
+    if (!target.phone) return;
+    Linking.openURL(`tel:${target.phone}`).catch(() => {
+      Alert.alert('Thông tin bưu tá', `Bưu tá: ${target.name}\nSố điện thoại: ${target.phone}`);
     });
   };
 
   const handleCopyCourierPhone = () => {
-    copyToClipboard(courier.phone);
-    Alert.alert('Đã sao chép', `Đã sao chép số điện thoại ${courier.phone} vào bộ nhớ tạm.`);
+    const target = courier || activeOrFallbackCourier;
+    if (!target.phone) return;
+    copyToClipboard(target.phone);
+    Alert.alert('Đã sao chép', `Đã sao chép số điện thoại ${target.phone} vào bộ nhớ tạm.`);
   };
 
   const handleConfirmReceived = () => {
+    if (!isDelivered) {
+      Alert.alert(
+        'Chưa thể xác nhận',
+        'Kiện hàng đang trong hành trình vận chuyển. Bạn chỉ có thể xác nhận nhận hàng và đánh giá bưu tá sau khi đơn hàng được giao đến nơi.',
+      );
+      return;
+    }
     Alert.alert(
       'Xác nhận nhận hàng',
       'Bạn xác nhận đã nhận được kiện hàng này nguyên vẹn từ bưu tá?',
@@ -184,10 +257,10 @@ export function OrderDetailScreen({ route, navigation }: Props): React.JSX.Eleme
       'Bạn chưa nhận được kiện hàng này từ bưu tá? Bạn muốn gọi ngay cho bưu tá hay gửi yêu cầu kiểm tra tới bưu cục?',
       [
         { text: 'Đóng', style: 'cancel' },
-        {
-          text: `Gọi bưu tá (${courier.phone})`,
+        ...(activeOrFallbackCourier.phone ? [{
+          text: `Gọi bưu tá (${activeOrFallbackCourier.phone})`,
           onPress: handleCallCourier,
-        },
+        }] : []),
         {
           text: 'Báo chưa nhận',
           style: 'destructive',
@@ -206,9 +279,11 @@ export function OrderDetailScreen({ route, navigation }: Props): React.JSX.Eleme
         title="Chi tiết đơn hàng"
         onBackPress={() => navigation.goBack()}
         rightAction={
-          <TouchableOpacity style={styles.shareBtn} onPress={handlePrintWaybill}>
-            <Ionicons name="print-outline" size={20} color={colors.primary} />
-          </TouchableOpacity>
+          String(liveStatus).toUpperCase() !== 'AWAITING_PAYMENT' ? (
+            <TouchableOpacity style={styles.shareBtn} onPress={handlePrintWaybill}>
+              <Ionicons name="print-outline" size={20} color={colors.primary} />
+            </TouchableOpacity>
+          ) : undefined
         }
       />
 
@@ -301,64 +376,112 @@ export function OrderDetailScreen({ route, navigation }: Props): React.JSX.Eleme
         {/* RECEIVER COD & DELIVERY NOTICE BANNER */}
         {order.category === 'RECEIVED' ? (
           <View style={styles.receiverNoticeCard}>
-            <Text style={styles.receiverNoticeTitle}>THÔNG BÁO NHẬN HÀNG</Text>
+            <View style={styles.receiverNoticeHeader}>
+              <Ionicons name="information-circle-outline" size={18} color={colors.primary} />
+              <Text style={styles.receiverNoticeTitle}>THÔNG BÁO NHẬN HÀNG</Text>
+            </View>
             <Text style={styles.receiverNoticeDesc}>
-              Bưu phẩm đang được điều phối giao. Quý khách chỉ thanh toán số tiền COD bên dưới cho bưu tá khi nhận kiện:
+              {courierResolution.isDelivery
+                ? 'Bưu phẩm đang được điều phối giao. Quý khách chỉ thanh toán số tiền COD bên dưới cho bưu tá khi nhận kiện:'
+                : 'Đơn hàng đang trong quy trình gom lấy & trung chuyển. Quý khách vui lòng chuẩn bị số tiền COD dự kiến khi nhận kiện:'}
             </Text>
             <View style={styles.receiverNoticeAmountRow}>
-              <Text style={styles.receiverNoticeAmountLabel}>Số tiền cần thanh toán (COD):</Text>
+              <Text style={styles.receiverNoticeAmountLabel}>
+                {resolvedPay.payerType === 'RECEIVER'
+                  ? 'Tổng tiền cần trả (COD + Cước):'
+                  : 'Số tiền cần thanh toán (COD):'}
+              </Text>
               <Text style={styles.receiverNoticeAmountVal}>
-                {order.codAmountVnd > 0 ? formatVnd(order.codAmountVnd) : '0đ (Không thu tiền)'}
+                {resolvedPay.receiverPayableAmount > 0
+                  ? formatVnd(resolvedPay.receiverPayableAmount)
+                  : '0đ (Không thu tiền)'}
               </Text>
             </View>
           </View>
         ) : null}
 
-        {/* COURIER INFO CARD */}
-        <View style={styles.card}>
-          <View style={styles.cardHeader}>
-            <Ionicons name="bicycle-outline" size={20} color={colors.primary} />
-            <Text style={styles.cardTitle}>Bưu tá phát hàng phụ trách</Text>
-          </View>
-
-          <View style={styles.courierCardContent}>
-            <View style={styles.courierAvatarCircle}>
-              <Ionicons name="person" size={22} color={colors.primary} />
+        {/* COURIER / TRANSIT INFO CARD */}
+        {courierResolution.isInTransit || courierResolution.isUnassigned ? (
+          <View style={styles.card}>
+            <View style={styles.cardHeader}>
+              <Ionicons name="swap-horizontal-outline" size={20} color={colors.primary} />
+              <Text style={styles.cardTitle}>{courierResolution.cardTitle}</Text>
             </View>
-            <View style={styles.courierInfoBlock}>
-              <View style={styles.courierNameBadgeRow}>
-                <Text style={styles.courierNameText}>{courier.name}</Text>
-                <View style={styles.activeShipperBadge}>
-                  <Text style={styles.activeShipperBadgeText}>Shipper Tuyến</Text>
-                </View>
+            <View style={styles.inTransitCardContent}>
+              <Text style={styles.inTransitDesc}>{courierResolution.statusDescription}</Text>
+              <View style={styles.inTransitHubRow}>
+                <Text style={styles.inTransitHubLabel}>{courierResolution.isInTransit ? 'Bưu cục kế tiếp: ' : 'Bưu cục phụ trách: '}</Text>
+                <Text style={styles.inTransitHubVal}>{courierResolution.hubLabel}</Text>
               </View>
-              <Text style={styles.courierPhoneText}>SĐT: {formatCourierPhone(courier.phone)}</Text>
-              <Text style={styles.courierHubText}>{courier.hubName}</Text>
-            </View>
-
-            <View style={styles.courierActionsCol}>
-              <TouchableOpacity
-                style={styles.callBtn}
-                activeOpacity={0.8}
-                onPress={handleCallCourier}
-              >
-                <Ionicons name="call" size={16} color="#FFFFFF" />
-                <Text style={styles.callBtnText}>Gọi</Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={styles.copyPhoneBtn}
-                activeOpacity={0.7}
-                onPress={handleCopyCourierPhone}
-              >
-                <Ionicons name="copy-outline" size={14} color={colors.textSecondary} />
-              </TouchableOpacity>
             </View>
           </View>
-        </View>
+        ) : courier ? (
+          <View style={styles.card}>
+            <View style={styles.cardHeader}>
+              <Ionicons
+                name={courierResolution.isPickup ? 'cube-outline' : 'bicycle-outline'}
+                size={20}
+                color={colors.primary}
+              />
+              <Text style={styles.cardTitle}>{courierResolution.cardTitle}</Text>
+            </View>
 
-        {/* RECEIPT CONFIRMATION SECTION (FOR RECEIVER) */}
-        {order.category === 'RECEIVED' ? (
-          <View style={styles.receiptCard}>
+            <View style={styles.courierCardContent}>
+              <View style={styles.courierAvatarCircle}>
+                <Ionicons name="person" size={22} color={colors.primary} />
+              </View>
+              <View style={styles.courierInfoBlock}>
+                <View style={styles.courierNameBadgeRow}>
+                  <Text style={styles.courierNameText}>{courier.name}</Text>
+                  <View
+                    style={[
+                      styles.activeShipperBadge,
+                      {
+                        backgroundColor: courierResolution.badgeBg,
+                        borderColor: courierResolution.badgeBorder,
+                      },
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.activeShipperBadgeText,
+                        { color: courierResolution.badgeTextColor },
+                      ]}
+                    >
+                      {courierResolution.badgeLabel}
+                    </Text>
+                  </View>
+                </View>
+                <Text style={styles.courierPhoneText}>{courier.phone ? 'SĐT: ' + formatCourierPhone(courier.phone) : 'Chưa có số liên hệ'}</Text>
+                <Text style={styles.courierHubText}>{courierResolution.hubLabel}</Text>
+                <Text style={styles.courierHubText}>{courierResolution.statusDescription}</Text>
+              </View>
+
+              {courier.phone ? <View style={styles.courierActionsCol}>
+                <TouchableOpacity
+                  style={styles.callBtn}
+                  activeOpacity={0.8}
+                  onPress={handleCallCourier}
+                >
+                  <Ionicons name="call" size={16} color="#FFFFFF" />
+                  <Text style={styles.callBtnText}>Gọi</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={styles.copyPhoneBtn}
+                  activeOpacity={0.7}
+                  onPress={handleCopyCourierPhone}
+                >
+                  <Ionicons name="copy-outline" size={14} color={colors.textSecondary} />
+                </TouchableOpacity>
+              </View> : null}
+            </View>
+          </View>
+        ) : null}
+
+        {/* RECEIPT CONFIRMATION & RATING SECTION (CHỈ DÀNH CHO NGƯỜI NHẬN SAU KHI GIAO HÀNG THÀNH CÔNG) */}
+        {isReceiver ? (
+          isDelivered ? (
+            <View style={styles.receiptCard}>
             <View style={styles.receiptHeader}>
               <Ionicons
                 name={
@@ -424,18 +547,18 @@ export function OrderDetailScreen({ route, navigation }: Props): React.JSX.Eleme
             ) : receiptStatus === 'REPORTED_NOT_RECEIVED' ? (
               <View style={styles.reportedBox}>
                 <Text style={styles.reportedText}>
-                  Hệ thống đã ghi nhận phản ánh của bạn. Bưu cục đang kiểm tra lại với bưu tá {courier.name}.
+                  Hệ thống đã ghi nhận phản ánh của bạn. Bưu cục đang kiểm tra lại với bưu tá {activeOrFallbackCourier.name}.
                 </Text>
-                <TouchableOpacity
+                {activeOrFallbackCourier.phone ? <TouchableOpacity
                   style={styles.callShipperLink}
                   activeOpacity={0.8}
                   onPress={handleCallCourier}
                 >
                   <Ionicons name="call-outline" size={14} color="#DC2626" />
                   <Text style={styles.callShipperLinkText}>
-                    Bấm để gọi trực tiếp cho shipper ({formatCourierPhone(courier.phone)})
+                    Bấm để gọi trực tiếp cho shipper ({formatCourierPhone(activeOrFallbackCourier.phone)})
                   </Text>
-                </TouchableOpacity>
+                </TouchableOpacity> : null}
 
                 <TouchableOpacity
                   style={[styles.receiptBtn, { backgroundColor: '#DC2626', marginTop: 10, justifyContent: 'center' }]}
@@ -475,7 +598,19 @@ export function OrderDetailScreen({ route, navigation }: Props): React.JSX.Eleme
               </View>
             )}
           </View>
-        ) : null}
+        ) : (
+          <View style={[styles.receiptCard, { backgroundColor: '#F8FAFC', borderColor: '#E2E8F0' }]}>
+            <View style={styles.receiptHeader}>
+              <Ionicons name="information-circle-outline" size={20} color="#64748B" />
+              <Text style={[styles.receiptTitle, { color: '#475569' }]}>
+                ĐANG VẬN CHUYỂN ĐẾN NGƯỜI NHẬN
+              </Text>
+            </View>
+            <Text style={{ fontSize: 13, color: '#64748B', lineHeight: 18, marginTop: 4 }}>
+              Kiện hàng đang trong hành trình luân chuyển đến bạn. Bạn sẽ có thể xác nhận nhận hàng và đánh giá thái độ bưu tá ngay sau khi kiện hàng được giao thành công.
+            </Text>
+          </View>
+        )) : null}
 
         {/* 4. ITEM & PACKAGE INFO */}
         <View style={styles.card}>
@@ -504,15 +639,59 @@ export function OrderDetailScreen({ route, navigation }: Props): React.JSX.Eleme
             <View style={styles.infoRow}>
               <Text style={styles.infoLabel}>Tiền thu hộ (COD):</Text>
               <Text style={[styles.infoVal, { color: colors.primary }]}>
-                {formatVnd(order.codAmountVnd)}
+                {formatVnd(resolvedPay.codAmount)}
               </Text>
             </View>
             <View style={styles.infoRow}>
               <Text style={styles.infoLabel}>Cước vận chuyển:</Text>
               <Text style={styles.infoVal}>
-                {order.category === 'RECEIVED' ? 'Người gửi đã thanh toán' : formatVnd(order.shippingFeeVnd)}
+                {order.category === 'RECEIVED' && resolvedPay.payerType === 'SENDER'
+                  ? 'Người gửi đã thanh toán'
+                  : formatVnd(resolvedPay.shippingFee)}
               </Text>
             </View>
+            <View style={styles.infoRow}>
+              <Text style={styles.infoLabel}>Bên thanh toán cước:</Text>
+              <Text
+                style={[
+                  styles.infoVal,
+                  {
+                    color:
+                      resolvedPay.payerType === 'RECEIVER'
+                        ? '#B45309'
+                        : effectiveShippingPaymentStatus === 'PAID'
+                          ? '#047857'
+                          : '#B45309',
+                  },
+                ]}
+              >
+                {resolvedPay.payerType === 'RECEIVER'
+                  ? 'Người nhận trả khi nhận'
+                  : effectiveShippingPaymentStatus === 'PAID'
+                    ? 'Người gửi đã thanh toán'
+                    : 'Chờ người gửi thanh toán'}
+              </Text>
+            </View>
+            <View style={styles.infoRow}>
+              <Text style={styles.infoLabel}>Người nhận trả lúc giao:</Text>
+              <Text style={[styles.infoVal, { color: '#047857', fontWeight: '800' }]}>
+                {resolvedPay.receiverPayableAmount > 0
+                  ? formatVnd(resolvedPay.receiverPayableAmount)
+                  : '0đ (Không thu tiền)'}
+              </Text>
+            </View>
+            {showPayShippingButton ? (
+              <TouchableOpacity
+                activeOpacity={0.85}
+                style={styles.payShippingBtn}
+                onPress={() => setShowPaymentModal(true)}
+              >
+                <Ionicons name="qr-code-outline" size={18} color="#FFFFFF" />
+                <Text style={styles.payShippingBtnText}>
+                  Thanh toán cước VietQR ({formatVnd(resolvedPay.shippingFee)})
+                </Text>
+              </TouchableOpacity>
+            ) : null}
             {order.category === 'RECEIVED' ? (
               <View style={styles.privacyNoticeBox}>
                 <Text style={styles.privacyNoticeText}>
@@ -532,29 +711,16 @@ export function OrderDetailScreen({ route, navigation }: Props): React.JSX.Eleme
           <Text style={{ fontSize: 12, color: '#64748B', lineHeight: 18, marginBottom: 12 }}>
             Kiện hàng được bảo hiểm theo Quy chuẩn Nexus Logistics. Bạn có thể giục phát, khiếu nại bể vỡ hoặc theo dõi hồ sơ đền bù bất cứ lúc nào.
           </Text>
-          <View style={{ flexDirection: 'row', gap: 10 }}>
-            <TouchableOpacity
-              style={[styles.receiptBtn, { backgroundColor: '#0284C7', flex: 1, justifyContent: 'center' }]}
-              activeOpacity={0.8}
-              onPress={() => setShowComplaintsModal(true)}
-            >
-              <Ionicons name="chatbubbles-outline" size={16} color="#FFFFFF" />
-              <Text style={{ color: '#FFFFFF', fontWeight: '700', fontSize: 13 }}>
-                Khiếu nại bưu kiện
-              </Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              style={[styles.receiptBtn, { backgroundColor: '#F8FAFC', borderWidth: 1, borderColor: '#CBD5E1', flex: 1, justifyContent: 'center' }]}
-              activeOpacity={0.8}
-              onPress={() => setShowRatingModal(true)}
-            >
-              <Ionicons name="star" size={16} color="#EAB308" />
-              <Text style={{ color: '#0F172A', fontWeight: '600', fontSize: 13 }}>
-                Đánh giá bưu tá
-              </Text>
-            </TouchableOpacity>
-          </View>
+          <TouchableOpacity
+            style={[styles.receiptBtn, { backgroundColor: '#0284C7', justifyContent: 'center' }]}
+            activeOpacity={0.8}
+            onPress={() => setShowComplaintsModal(true)}
+          >
+            <Ionicons name="chatbubbles-outline" size={16} color="#FFFFFF" />
+            <Text style={{ color: '#FFFFFF', fontWeight: '700', fontSize: 13 }}>
+              Khiếu nại bưu kiện
+            </Text>
+          </TouchableOpacity>
         </View>
 
         {/* 6. CANCEL ORDER (BEFORE COURIER HANDOVER) */}
@@ -587,8 +753,8 @@ export function OrderDetailScreen({ route, navigation }: Props): React.JSX.Eleme
         visible={showRatingModal}
         onClose={() => setShowRatingModal(false)}
         shipmentCode={order.code}
-        courierName={courier.name}
-        courierPhone={courier.phone}
+        courierName={activeOrFallbackCourier.name}
+        courierPhone={activeOrFallbackCourier.phone}
         customerPhone={order.receiver.phone}
         onRatingSubmitted={() => setHasRated(true)}
       />
@@ -598,6 +764,21 @@ export function OrderDetailScreen({ route, navigation }: Props): React.JSX.Eleme
         visible={showComplaintsModal}
         onClose={() => setShowComplaintsModal(false)}
         prefilledShipmentCode={order.code}
+      />
+
+      <ShippingPaymentModal
+        visible={showPaymentModal}
+        orderCode={order.code}
+        shippingFee={resolvedPay.shippingFee}
+        codAmount={resolvedPay.codAmount}
+        onClose={() => setShowPaymentModal(false)}
+        onPaymentConfirmed={() => {
+          setLocalShippingPaid(true);
+          if (String(liveStatus).toUpperCase() === 'AWAITING_PAYMENT') {
+            setLiveStatus('CREATED');
+          }
+          void fetchLiveTracking();
+        }}
       />
     </View>
   );
@@ -821,6 +1002,35 @@ const styles = StyleSheet.create({
     flex: 1,
     lineHeight: 15,
   },
+  inTransitCardContent: {
+    paddingVertical: 4,
+  },
+  inTransitDesc: {
+    fontSize: 12.5,
+    color: colors.textSecondary,
+    lineHeight: 18,
+    marginBottom: 8,
+  },
+  inTransitHubRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#EFF6FF',
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: '#DBEAFE',
+  },
+  inTransitHubLabel: {
+    fontSize: 11.5,
+    fontWeight: '700',
+    color: '#1E40AF',
+  },
+  inTransitHubVal: {
+    fontSize: 12,
+    fontWeight: '800',
+    color: '#1D4ED8',
+  },
   courierCardContent: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1003,6 +1213,23 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '800',
     color: '#DC2626',
+  },
+  payShippingBtn: {
+    marginTop: 8,
+    backgroundColor: colors.primary,
+    borderRadius: 12,
+    paddingVertical: 12,
+    paddingHorizontal: 14,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    ...shadows.sm,
+  },
+  payShippingBtnText: {
+    color: '#FFFFFF',
+    fontSize: 13,
+    fontWeight: '800',
   },
 });
 

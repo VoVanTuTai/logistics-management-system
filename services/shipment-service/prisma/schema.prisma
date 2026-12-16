@@ -8,6 +8,7 @@ datasource db {
 }
 
 enum ShipmentCurrentStatus {
+  AWAITING_PAYMENT
   CREATED
   UPDATED
   PICKUP_COMPLETED
@@ -281,6 +282,11 @@ model CompensationClaim {
   packageDescription         String
   damageDescription          String?
   evidencePhotos             Json?
+  beneficiaryBankName        String?
+  beneficiaryBankCode        String?
+  beneficiaryAccountNumber   String?
+  beneficiaryAccountHolder   String?
+  payoutTransactionRef       String?
   merchantPaidAt             DateTime?
   hubDeductedAt              DateTime?
   createdAt                  DateTime             @default(now())
@@ -296,6 +302,8 @@ model CompensationClaim {
 
 model CskhTicket {
   id                         String               @id @default(cuid())
+  customerUserId             String?
+  idempotencyKey             String?              @unique
   ticketCode                 String               @unique
   shipmentCode               String
   customerName               String
@@ -309,6 +317,9 @@ model CskhTicket {
   description                String
   assignedHubCode            String?
   assignedHubName            String?
+  routingStage               String?
+  routingBasis               String?
+  routingReason              String?
   assignedAgent              String?
   slaDeadline                DateTime?
   slaLimitHours              Int                  @default(24)
@@ -325,6 +336,8 @@ model CskhTicket {
 
   @@index([shipmentCode])
   @@index([customerPhone])
+  @@index([customerUserId])
+  @@index([assignedHubCode])
   @@index([status])
   @@index([category])
   @@map("cskh_tickets")

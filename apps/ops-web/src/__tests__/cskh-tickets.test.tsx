@@ -1,3 +1,5 @@
+import { opsApiClient } from '../services/api/client';
+import { opsEndpoints } from '../services/api/endpoints';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import React from 'react';
 import { BrowserRouter } from 'react-router-dom';
@@ -7,6 +9,7 @@ import {
   addCskhInternalNoteApi,
   computeCskhStats,
   createCskhTicketApi,
+  escalateCskhTicketToClaimApi,
   fetchCskhTicketsApi,
   readCskhTickets,
   updateCskhTicketStatusApi,
@@ -17,6 +20,23 @@ describe('Customer Service (CSKH) & Ticket Management Suite', () => {
   beforeEach(() => {
     localStorage.clear();
     vi.restoreAllMocks();
+    // This suite is isolated from running developer servers and never writes via localhost.
+    const records = JSON.parse(JSON.stringify(readCskhTickets()));
+    vi.spyOn(opsApiClient, 'request').mockImplementation((async (path: string, options: any = {}) => {
+      if (path === opsEndpoints.cskh.list && (!options.method || options.method === 'GET')) return records;
+      if (path === opsEndpoints.cskh.create && options.method === 'POST') {
+        const item = { ...options.body, id: 'server-ticket', ticketCode: 'TCK-202612-ABC123', status: 'NEW', notes: [], createdAt: new Date().toISOString() };
+        records.push(item); return item;
+      }
+      const record = records.find((item: any) => path.includes(item.id));
+      if (!record) throw new Error('Not found');
+      if (path.endsWith('/notes')) record.notes.push({ id: 'note-1', content: options.body.content, createdAt: new Date().toISOString() });
+      if (options.method === 'PATCH') {
+        record.status = options.body.status; record.resolutionSummary = options.body.resolutionSummary;
+        if (record.status === 'RESOLVED') record.resolvedAt = new Date().toISOString();
+      }
+      return record;
+    }) as any);
   });
 
   it('initializes seed tickets and computes operational SLA stats correctly', () => {
@@ -46,14 +66,14 @@ describe('Customer Service (CSKH) & Ticket Management Suite', () => {
       slaLimitHours: 4,
     });
 
-    expect(newTicket.ticketCode).toMatch(/^TCK-202609-\d+/);
+    expect(newTicket.ticketCode).toMatch(/^TCK-\d{6}-[A-Z0-9]+$/);
     expect(newTicket.status).toBe('NEW');
     expect(newTicket.priority).toBe('P1_CRITICAL');
 
     // 2. Add note
     const notedTicket = await addCskhInternalNoteApi(newTicket.id, 'Đã điều phối shipper giao gấp.');
-    expect(notedTicket.notes.length).toBe(2);
-    expect(notedTicket.notes[1].content).toContain('Đã điều phối shipper');
+    expect(notedTicket.notes.length).toBe(1);
+    expect(notedTicket.notes[0].content).toContain('Đã điều phối shipper');
 
     // 3. Update status to IN_PROGRESS
     const inProgressTicket = await updateCskhTicketStatusApi(
@@ -104,4 +124,12 @@ describe('Customer Service (CSKH) & Ticket Management Suite', () => {
     // Should filter and show AI Chatbot tickets
     expect(screen.getByText(/TCK-202609-001/i)).toBeInTheDocument();
   });
+  it('does not substitute demo tickets or local-only claims when the server is unavailable', async () => {
+    vi.mocked(opsApiClient.request).mockRejectedValue(new Error('Server unavailable'));
+    await expect(fetchCskhTicketsApi()).rejects.toThrow('Server unavailable');
+    await expect(createCskhTicketApi({ title: 'Test' })).rejects.toThrow('Server unavailable');
+    await expect(updateCskhTicketStatusApi('ticket-1', 'RESOLVED')).rejects.toThrow('Server unavailable');
+    await expect(escalateCskhTicketToClaimApi('ticket-1')).rejects.toThrow('Server unavailable');
+  });
+
 });

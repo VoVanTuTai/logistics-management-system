@@ -20,9 +20,9 @@ export function TopupVietQRModal({
 
   const dueAmount = Math.max(50000, Math.abs(netBalance));
   const transferUser = username || 'SHOP';
-  const qrUrl = `https://img.vietqr.io/image/970422-123456789-compact2.png?amount=${dueAmount}&addInfo=${encodeURIComponent(
+  const qrUrl = `https://img.vietqr.io/image/970422-0869500573-compact2.png?amount=${dueAmount}&addInfo=${encodeURIComponent(
     `NO CUOC ${transferUser}`,
-  )}&accountName=${encodeURIComponent('NEXUS LOGISTICS')}`;
+  )}&accountName=${encodeURIComponent('VO VAN TU TAI')}`;
 
   const handleConfirm = () => {
     onClose();
@@ -94,13 +94,13 @@ export function TopupVietQRModal({
             }}
           >
             <div>
-              <strong>Ngân hàng thụ hưởng:</strong> MBBank (Ngân hàng Quân Đội)
+              <strong>Ngân hàng thụ hưởng:</strong> MBBank (Ngân hàng TMCP Quân Đội)
             </div>
             <div>
-              <strong>Số tài khoản:</strong> 123456789
+              <strong>Số tài khoản:</strong> 0869500573
             </div>
             <div>
-              <strong>Chủ tài khoản:</strong> CÔNG TY CỔ PHẦN NEXUS LOGISTICS
+              <strong>Chủ tài khoản:</strong> VO VAN TU TAI
             </div>
             <div>
               <strong>Số tiền nợ cần thanh toán:</strong>{' '}

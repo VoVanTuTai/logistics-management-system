@@ -19,6 +19,7 @@ export interface VehicleDepartureRecord {
   vehicle: VehicleLabelInfo;
   sealCodes: VehicleDepartureSeal[];
   proofPhotoUri: string;
+  proofPhotoUris?: string[];
   vehicleStatus: VehicleLoadStatus;
   bagItems: VehicleLoadedBag[];
   looseShipments: VehicleLoadedLooseShipment[];
@@ -108,6 +109,11 @@ function normalizeRecord(value: unknown): VehicleDepartureRecord | null {
     },
     sealCodes,
     proofPhotoUri,
+    proofPhotoUris: Array.isArray(value.proofPhotoUris)
+      ? value.proofPhotoUris
+          .map(stringValue)
+          .filter((item): item is string => item !== null)
+      : [proofPhotoUri],
     vehicleStatus: value.vehicleStatus === 'IN_TRANSIT' ? 'IN_TRANSIT' : 'OPEN',
     bagItems: Array.isArray(value.bagItems)
       ? value.bagItems

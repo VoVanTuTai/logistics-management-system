@@ -6,6 +6,8 @@
     "build": "prisma generate --schema prisma/schema.prisma && tsc -p tsconfig.json",
     "db:prepare": "prisma generate --schema prisma/schema.prisma && prisma db push --schema prisma/schema.prisma",
     "start": "node dist/main.js",
+    "test:batch-query": "node --test -r ts-node/register src/application/services/tasks-batch-query.spec.ts",
+    "test:redelivery": "node --test -r ts-node/register src/application/services/redelivery-dispatch.spec.ts",
     "start:dev": "npm run db:prepare && ts-node src/main.ts"
   },
   "dependencies": {

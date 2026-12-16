@@ -23,9 +23,15 @@ export function useHubScope(): UseHubScopeReturn {
   const hubsQuery = useHubsQuery(accessToken, {});
   const allHubs = hubsQuery.data ?? [];
 
+  const primaryHub = useMemo(() => {
+    const primaryCode = assignedHubCodes[0]?.trim().toUpperCase();
+    if (!primaryCode) return null;
+    return allHubs.find((h) => h.code.trim().toUpperCase() === primaryCode) ?? null;
+  }, [allHubs, assignedHubCodes]);
+
   const actor = useMemo(() => {
-    return resolveOpsActor(username, roles, assignedHubCodes);
-  }, [username, roles, assignedHubCodes]);
+    return resolveOpsActor(username, roles, assignedHubCodes, primaryHub?.level);
+  }, [username, roles, assignedHubCodes, primaryHub?.level]);
 
   const hubScope = useMemo(() => {
     return resolveHubScope(allHubs, assignedHubCodes, actor, roles);

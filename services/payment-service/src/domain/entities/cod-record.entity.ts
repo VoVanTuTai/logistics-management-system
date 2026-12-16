@@ -101,7 +101,7 @@ export interface SePaySettlementWebhookResult {
   provider: 'SEPAY';
   providerEventId: string;
   action: 'confirmed' | 'duplicate' | 'ignored';
-  referenceType: 'SETTLEMENT' | 'SHIPMENT' | null;
+  referenceType: 'SETTLEMENT' | 'SHIPMENT' | 'SHIPPING_FEE' | null;
   settlementCode: string | null;
   settlementId: string | null;
   shipmentCode: string | null;
@@ -231,6 +231,23 @@ export interface CodSettlementQr {
   status: CodSettlementStatus;
   qrUrl: string;
   transferMemo: string;
+}
+
+export type ErpAccountingFormat = 'MISA' | 'SAP' | 'GENERIC';
+
+export interface CodErpExportQuery extends CodDailySettlementQuery {
+  format?: string | null;
+  bankCode?: string | null;
+}
+
+export interface CodErpExportResult {
+  filename: string;
+  format: ErpAccountingFormat;
+  reportDate: string;
+  bankCode: string;
+  rowCount: number;
+  totalAmount: number;
+  csv: string;
 }
 
 export interface CodSettlementPaymentEvent {

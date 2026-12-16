@@ -12,13 +12,13 @@ import type {
 } from '@prisma/client';
 
 export interface CreateDisputeInput {
-  submittedBy: string;
-  partyCode: string;
-  partyName: string;
+  submittedBy?: string;
+  partyCode?: string;
+  partyName?: string;
   cctvVideoUrl?: string;
   cctvTimestampRange?: string;
   handoverSlipUrl?: string;
-  notes: string;
+  notes?: string;
 }
 
 export interface ResolveFoundInput {
@@ -155,13 +155,23 @@ export class InvestigationsService {
     await this.prisma.investigationDispute.create({
       data: {
         investigationCaseId: item.id,
-        submittedBy: input.submittedBy,
-        partyCode: input.partyCode,
-        partyName: input.partyName,
-        cctvVideoUrl: input.cctvVideoUrl,
-        cctvTimestampRange: input.cctvTimestampRange,
-        handoverSlipUrl: input.handoverSlipUrl,
-        notes: input.notes,
+        submittedBy: input.submittedBy?.trim() || 'Người vận hành',
+        partyCode:
+          input.partyCode?.trim() ||
+          item.suspectPartyCode ||
+          item.destinationHubCode ||
+          item.originHubCode ||
+          'UNKNOWN',
+        partyName:
+          input.partyName?.trim() ||
+          item.suspectPartyName ||
+          item.destinationHubName ||
+          item.originHubName ||
+          'Đơn vị giải trình',
+        cctvVideoUrl: input.cctvVideoUrl ?? null,
+        cctvTimestampRange: input.cctvTimestampRange ?? null,
+        handoverSlipUrl: input.handoverSlipUrl ?? null,
+        notes: input.notes?.trim() || 'Nộp bằng chứng giải trình bổ sung',
         status: 'PENDING_REVIEW',
       },
     });
@@ -221,6 +231,17 @@ export class InvestigationsService {
     const now = new Date();
     const claimCode = `CLM-202609-${String(Date.now()).slice(-3)}`;
 
+    const shipment = await this.prisma.shipment.findUnique({
+      where: { code: item.shipmentCode },
+      select: { metadata: true },
+    });
+    const shipmentMeta = (shipment?.metadata as Record<string, any>) || {};
+    const metaBank =
+      shipmentMeta?.senderBankAccount ??
+      shipmentMeta?.bankAccount ??
+      shipmentMeta?.sender?.bankAccount ??
+      null;
+
     // 1. Create corresponding claim
     await this.prisma.compensationClaim.create({
       data: {
@@ -250,6 +271,14 @@ export class InvestigationsService {
         declaredWeightKg: item.declaredWeightKg,
         packageDescription: item.packageDescription,
         damageDescription: 'Kiện hàng thất lạc, kết thúc 24h giải trình không tìm thấy.',
+        beneficiaryBankName: metaBank?.bankName ? String(metaBank.bankName).trim() : null,
+        beneficiaryBankCode: metaBank?.bankCode ? String(metaBank.bankCode).trim().toUpperCase() : null,
+        beneficiaryAccountNumber: metaBank?.accountNumber
+          ? String(metaBank.accountNumber).trim().replace(/\s+/g, '')
+          : null,
+        beneficiaryAccountHolder: metaBank?.accountHolder
+          ? String(metaBank.accountHolder).trim().toUpperCase()
+          : null,
       },
     });
 

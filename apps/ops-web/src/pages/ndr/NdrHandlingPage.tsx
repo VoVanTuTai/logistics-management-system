@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import { ReturnBlockManagementPage } from '../function-groups/operations-platform/return-block/ReturnBlockManagementPage';
 import {
@@ -22,7 +23,7 @@ import {
   useReturnDecisionMutation,
 } from '../../features/ndr/ndr.api';
 import type { NdrCaseListItemDto } from '../../features/ndr/ndr.types';
-import { useTasksQuery } from '../../features/tasks/tasks.api';
+import { useTasksQuery, useCourierOptionsQuery, tasksClient } from '../../features/tasks/tasks.api';
 import type { TaskListItemDto } from '../../features/tasks/tasks.types';
 import { getErrorMessage } from '../../services/api/errors';
 import { useAuthStore } from '../../store/authStore';
@@ -38,24 +39,15 @@ import './NdrHandlingPage.css';
 type NdrTabType = 'ALL' | 'PENDING' | 'RESCHEDULED' | 'RETURN' | 'RESOLVED';
 
 export function NdrHandlingPage(): React.JSX.Element {
-  const [mainModuleTab, setMainModuleTab] = useState<string>(() => {
-    try {
-      const p = new URLSearchParams(window.location.search);
-      return p.get('tab') === 'return-block' ? 'return-block' : 'ndr';
-    } catch {
-      return 'ndr';
-    }
-  });
+  const [searchParams, setSearchParams] = useSearchParams();
+  const mainModuleTab = searchParams.get('tab') === 'return-block' ? 'return-block' : 'ndr';
 
   const handleSwitchTab = (tab: string) => {
-    setMainModuleTab(tab);
-    try {
-      const url = new URL(window.location.href);
-      url.searchParams.set('tab', tab);
-      window.history.replaceState(null, '', url.toString());
-    } catch {
-      // ignore
-    }
+    setSearchParams((current) => {
+      const next = new URLSearchParams(current);
+      next.set('tab', tab);
+      return next;
+    });
   };
 
   const accessToken = useAuthStore((state) => state.session?.tokens.accessToken ?? null);
@@ -64,6 +56,24 @@ export function NdrHandlingPage(): React.JSX.Element {
   // Queries
   const ndrQuery = useNdrCasesQuery(accessToken);
   const tasksQuery = useTasksQuery(accessToken, {});
+  const couriersQuery = useCourierOptionsQuery(accessToken);
+  const [dispatchItem, setDispatchItem] = useState<NdrCaseListItemDto | null>(null);
+  const [dispatchCourierId, setDispatchCourierId] = useState('');
+  const [dispatchBusy, setDispatchBusy] = useState(false);
+  const [dispatchError, setDispatchError] = useState('');
+
+  const dispatchRedelivery = async () => {
+    if (!dispatchItem || !dispatchCourierId || dispatchBusy) return;
+    setDispatchBusy(true);
+    setDispatchError('');
+    try {
+      await tasksClient.redeliver(accessToken, { ndrCaseId: dispatchItem.id, courierId: dispatchCourierId });
+      setToastMessage(`Đã điều phối đơn ${dispatchItem.shipmentCode} vào danh sách giao của bưu tá ${dispatchCourierId}.`);
+      setDispatchItem(null);
+      await Promise.all([queryClient.invalidateQueries({ queryKey: queryKeys.tasks }), queryClient.invalidateQueries({ queryKey: queryKeys.ndr })]);
+    } catch (error) { setDispatchError(getErrorMessage(error)); }
+    finally { setDispatchBusy(false); }
+  };
 
   // Build Courier Map
   const courierByShipmentCode = useMemo(
@@ -252,6 +262,22 @@ export function NdrHandlingPage(): React.JSX.Element {
   return (
     <div className="ndr-page">
       {/* Unified Module Tabs Bar */}
+      {dispatchItem && <div className="ndr-modal-backdrop" role="dialog" aria-modal="true" aria-label="Điều phối giao lại">
+        <div className="ndr-modal" style={{ padding: 24, maxWidth: 520 }}>
+          <h3>Điều phối giao lại — {dispatchItem.shipmentCode}</h3>
+          <p>Lịch hẹn: {dispatchItem.rescheduleAt ? new Date(dispatchItem.rescheduleAt).toLocaleString('vi-VN') : 'Chưa có lịch'}. Chỉ điều phối khi đã tới lịch, kiện đã hoàn kho và được kiểm tồn.</p>
+          <label className="ndr-form-label" htmlFor="redelivery-courier">Bưu tá phụ trách giao lại</label>
+          <select id="redelivery-courier" className="ndr-form-input" value={dispatchCourierId} onChange={(e) => setDispatchCourierId(e.target.value)} disabled={dispatchBusy || couriersQuery.isLoading}>
+            <option value="">Chọn bưu tá cùng bưu cục</option>
+            {(couriersQuery.data ?? []).map((courier) => <option key={courier.courierId} value={courier.courierId}>{courier.label}</option>)}
+          </select>
+          {(dispatchError || couriersQuery.isError) && <p role="alert">{dispatchError || 'Không tải được danh sách bưu tá. Vui lòng thử lại.'}</p>}
+          <div style={{ display: 'flex', gap: 8, marginTop: 16 }}>
+            <button type="button" className="ndr-btn" disabled={dispatchBusy} onClick={() => setDispatchItem(null)}>Đóng</button>
+            <button type="button" className="ndr-btn ndr-btn-primary" disabled={!dispatchCourierId || dispatchBusy} onClick={dispatchRedelivery}>{dispatchBusy ? 'Đang điều phối...' : 'Điều phối vào app courier'}</button>
+          </div>
+        </div>
+      </div>}
       <div className="ops-unified-sub-tabs" role="tablist">
         <button
           type="button"
@@ -546,6 +572,7 @@ export function NdrHandlingPage(): React.JSX.Element {
           courierByShipmentCode={courierByShipmentCode}
           onOpenReschedule={handleOpenReschedule}
           onOpenReturn={handleOpenReturn}
+          onOpenDispatch={(item) => { setDispatchItem(item); setDispatchCourierId(''); setDispatchError(''); }}
           isLoading={ndrQuery.isLoading}
         />
       </div>

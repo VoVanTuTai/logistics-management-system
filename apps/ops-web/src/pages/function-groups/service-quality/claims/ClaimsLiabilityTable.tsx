@@ -48,6 +48,7 @@ export type ClaimsColumnKey =
   | 'insurance'
   | 'claimAmount'
   | 'approvedAmount'
+  | 'bankAccount'
   | 'responsible'
   | 'penaltyAmount'
   | 'rootCause'
@@ -64,6 +65,7 @@ export const DEFAULT_CLAIMS_COL_WIDTHS: Record<ClaimsColumnKey, number> = {
   insurance: 140,
   claimAmount: 135,
   approvedAmount: 135,
+  bankAccount: 195,
   responsible: 195,
   penaltyAmount: 125,
   rootCause: 165,
@@ -81,6 +83,7 @@ export const MIN_CLAIMS_COL_WIDTHS: Record<ClaimsColumnKey, number> = {
   insurance: 110,
   claimAmount: 110,
   approvedAmount: 110,
+  bankAccount: 150,
   responsible: 145,
   penaltyAmount: 105,
   rootCause: 130,
@@ -98,6 +101,7 @@ export const CLAIMS_COLUMN_LABELS: Record<ClaimsColumnKey, string> = {
   insurance: 'Bảo hiểm & Khai giá',
   claimAmount: 'Số tiền yêu cầu',
   approvedAmount: 'Số tiền duyệt đền',
+  bankAccount: 'TK nhận bồi thường',
   responsible: 'Đơn vị chịu trách nhiệm & Tỷ lệ',
   penaltyAmount: 'Phạt khấu trừ',
   rootCause: 'Nguyên nhân tổn thất',
@@ -115,6 +119,7 @@ export const DEFAULT_VISIBLE_CLAIMS_COLUMNS: Record<ClaimsColumnKey, boolean> = 
   insurance: false,
   claimAmount: true,
   approvedAmount: true,
+  bankAccount: true,
   responsible: true,
   penaltyAmount: false,
   rootCause: false,
@@ -156,6 +161,11 @@ export function exportClaimsToExcel(claimsToExport: CompensationClaim[], filenam
     'Cước vận chuyển (đ)',
     'Số tiền yêu cầu bồi thường (đ)',
     'Số tiền bồi thường được duyệt (đ)',
+    'Ngân hàng nhận bồi thường',
+    'Số tài khoản nhận bồi thường',
+    'Chủ tài khoản nhận bồi thường',
+    'Nội dung chuyển khoản chuẩn',
+    'Mã giao dịch / UNC Kế toán',
     'Bên chịu trách nhiệm',
     'Mã đơn vị chịu lỗi',
     'Tên đơn vị chịu lỗi',
@@ -187,6 +197,11 @@ export function exportClaimsToExcel(claimsToExport: CompensationClaim[], filenam
       c.shippingFee || 0,
       c.claimRequestedAmount || 0,
       c.approvedCompensationAmount || 0,
+      `"${(c.beneficiaryBankName || 'Chưa cung cấp').replace(/"/g, '""')}"`,
+      c.beneficiaryAccountNumber ? `="${c.beneficiaryAccountNumber.replace(/"/g, '""')}"` : '"Chưa cung cấp"',
+      `"${(c.beneficiaryAccountHolder || c.customerName || '').replace(/"/g, '""')}"`,
+      `"NEXUS BT ${c.claimCode}"`,
+      `"${(c.payoutTransactionRef || '').replace(/"/g, '""')}"`,
       `"${RESPONSIBLE_PARTY_LABELS[c.responsibleParty] || c.responsibleParty}"`,
       `"${c.responsibleEntityCode || ''}"`,
       `"${(c.responsibleEntityName || '').replace(/"/g, '""')}"`,
@@ -221,6 +236,8 @@ export interface ClaimsLiabilityTableProps {
   onSettle: (claimId: string) => void;
   onBatchApprove?: (claimIds: string[]) => void;
   onBatchSettle?: (claimIds: string[]) => void;
+  onExportAccounting?: (claimsToExport: CompensationClaim[]) => Promise<void> | void;
+  isExportingAccounting?: boolean;
   isLoading?: boolean;
 }
 
@@ -232,6 +249,8 @@ export function ClaimsLiabilityTable({
   onSettle,
   onBatchApprove,
   onBatchSettle,
+  onExportAccounting,
+  isExportingAccounting,
   isLoading,
 }: ClaimsLiabilityTableProps): React.JSX.Element {
   // Column Visibility
@@ -303,9 +322,25 @@ export function ClaimsLiabilityTable({
 
   const handleExportSelected = () => {
     const selectedClaims = claims.filter((c) => selectedIds.includes(c.id));
+    const targetClaims = selectedClaims.length > 0 ? selectedClaims : claims;
+    if (onExportAccounting) {
+      void onExportAccounting(targetClaims);
+      return;
+    }
     exportClaimsToExcel(
-      selectedClaims.length > 0 ? selectedClaims : claims,
-      `ho-so-boi-thuong-${new Date().toISOString().slice(0, 10)}.csv`
+      targetClaims,
+      `ke-toan-boi-thuong-${new Date().toISOString().slice(0, 10)}.csv`
+    );
+  };
+
+  const handleExportAllFiltered = () => {
+    if (onExportAccounting) {
+      void onExportAccounting(claims);
+      return;
+    }
+    exportClaimsToExcel(
+      claims,
+      `ke-toan-boi-thuong-${new Date().toISOString().slice(0, 10)}.csv`
     );
   };
 
@@ -334,11 +369,16 @@ export function ClaimsLiabilityTable({
             <button
               type="button"
               className="claims-btn-excel"
-              onClick={() => exportClaimsToExcel(claims)}
-              title="Xuất toàn bộ kết quả lọc ra file Excel (.csv)"
+              onClick={handleExportAllFiltered}
+              disabled={isExportingAccounting}
+              title="Xuất file Excel chuyển Kế toán và tự động chuyển trạng thái các hồ sơ sang Đã bồi thường"
             >
               <Download size={13} />
-              <span>Xuất Excel ({claims.length})</span>
+              <span>
+                {isExportingAccounting
+                  ? 'Đang xuất & cập nhật...'
+                  : `Xuất Excel kế toán (${claims.length})`}
+              </span>
             </button>
           )}
         </div>
@@ -403,9 +443,15 @@ export function ClaimsLiabilityTable({
               type="button"
               className="claims-btn-batch-export"
               onClick={handleExportSelected}
+              disabled={isExportingAccounting}
+              title="Xuất Excel chuyển Kế toán & tự động đổi trạng thái sang Đã bồi thường"
             >
               <Download size={13} />
-              <span>Xuất Excel {selectedIds.length} hồ sơ đã chọn</span>
+              <span>
+                {isExportingAccounting
+                  ? 'Đang xuất...'
+                  : `Xuất Excel kế toán (${selectedIds.length} hồ sơ)`}
+              </span>
             </button>
 
             <button
@@ -597,6 +643,24 @@ export function ClaimsLiabilityTable({
                     className="table-col-resizer"
                     onMouseDown={(e) => handleMouseDown('approvedAmount', e)}
                     onDoubleClick={() => resetColumnWidth('approvedAmount')}
+                  />
+                </th>
+              )}
+
+              {/* Beneficiary Bank Account */}
+              {visibleColumns.bankAccount && (
+                <th
+                  style={{
+                    width: widths.bankAccount,
+                    minWidth: widths.bankAccount,
+                    maxWidth: widths.bankAccount,
+                  }}
+                >
+                  <span>{CLAIMS_COLUMN_LABELS.bankAccount}</span>
+                  <span
+                    className="table-col-resizer"
+                    onMouseDown={(e) => handleMouseDown('bankAccount', e)}
+                    onDoubleClick={() => resetColumnWidth('bankAccount')}
                   />
                 </th>
               )}
@@ -863,6 +927,41 @@ export function ClaimsLiabilityTable({
                           </span>
                         ) : (
                           <span style={{ color: '#94a3b8', fontSize: 11.5 }}>Chưa duyệt</span>
+                        )}
+                      </td>
+                    )}
+
+                    {/* Beneficiary Bank Account */}
+                    {visibleColumns.bankAccount && (
+                      <td>
+                        {claim.beneficiaryAccountNumber ? (
+                          <div
+                            style={{ display: 'inline-flex', alignItems: 'center', gap: 5, whiteSpace: 'nowrap' }}
+                            title={`${claim.beneficiaryBankName || ''} • ${claim.beneficiaryAccountNumber} • ${claim.beneficiaryAccountHolder || ''}`}
+                          >
+                            <span style={{ fontWeight: 700, color: '#0f172a', fontSize: 11.5 }}>
+                              {claim.beneficiaryBankName || 'NH'}
+                            </span>
+                            <span style={{ color: '#94a3b8' }}>•</span>
+                            <span className="claims-code-mono" style={{ fontSize: 11.5 }}>
+                              {claim.beneficiaryAccountNumber}
+                            </span>
+                          </div>
+                        ) : (
+                          <span
+                            style={{
+                              fontSize: 11,
+                              fontWeight: 700,
+                              color: '#b45309',
+                              background: '#fffbeb',
+                              border: '1px solid #fde68a',
+                              padding: '2px 6px',
+                              borderRadius: 4,
+                            }}
+                            title="Chưa có STK ngân hàng nhận bồi thường — Bấm Chi tiết để bổ sung"
+                          >
+                            Chưa có STK
+                          </span>
                         )}
                       </td>
                     )}

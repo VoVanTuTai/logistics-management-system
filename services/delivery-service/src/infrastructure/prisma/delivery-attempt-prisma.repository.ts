@@ -37,7 +37,13 @@ export class DeliveryAttemptPrismaRepository extends DeliveryAttemptRepository {
       occurredAt: input.occurredAt,
     };
 
-    const record = await this.prisma.deliveryAttempt.create({ data });
+    const record = input.status === 'DELIVERED'
+      ? await this.prisma.$transaction(async (tx) => {
+          const attempt = await tx.deliveryAttempt.create({ data });
+          await resolveDeliveryNdr(tx, attempt.shipmentCode, attempt.occurredAt);
+          return attempt;
+        })
+      : await this.prisma.deliveryAttempt.create({ data });
 
     return this.toEntity(record);
   }
@@ -46,16 +52,20 @@ export class DeliveryAttemptPrismaRepository extends DeliveryAttemptRepository {
     id: string,
     input: UpdateDeliveredAttemptInput,
   ): Promise<DeliveryAttempt> {
-    const record = await this.prisma.deliveryAttempt.update({
-      where: { id },
-      data: {
-        status: 'DELIVERED',
-        locationCode: input.locationCode ?? null,
-        actor: input.actor ?? null,
-        note: input.note ?? null,
-        occurredAt: input.occurredAt,
-        failReasonCode: null,
-      },
+    const record = await this.prisma.$transaction(async (tx) => {
+      const attempt = await tx.deliveryAttempt.update({
+        where: { id },
+        data: {
+          status: 'DELIVERED',
+          locationCode: input.locationCode ?? null,
+          actor: input.actor ?? null,
+          note: input.note ?? null,
+          occurredAt: input.occurredAt,
+          failReasonCode: null,
+        },
+      });
+      await resolveDeliveryNdr(tx, attempt.shipmentCode, attempt.occurredAt);
+      return attempt;
     });
 
     return this.toEntity(record);
@@ -96,4 +106,11 @@ export class DeliveryAttemptPrismaRepository extends DeliveryAttemptRepository {
       updatedAt: record.updatedAt,
     };
   }
+}
+
+async function resolveDeliveryNdr(tx: Prisma.TransactionClient, shipmentCode: string, occurredAt: Date): Promise<void> {
+  await tx.ndrCase.updateMany({
+    where: { shipmentCode, status: { in: ['PENDING_RESOLUTION', 'CREATED', 'RESCHEDULED'] }, createdAt: { lte: occurredAt } },
+    data: { status: 'RESOLVED' },
+  });
 }

@@ -1,4 +1,5 @@
 export interface NdrCaseListItemDto {
+  rescheduleAt?: string | null;
   id: string;
   shipmentCode: string;
   status: string;
@@ -14,6 +15,7 @@ export interface NdrCaseListItemDto {
 }
 
 export interface NdrCaseDetailDto {
+  rescheduleAt?: string | null;
   id: string;
   shipmentCode: string;
   status: string;

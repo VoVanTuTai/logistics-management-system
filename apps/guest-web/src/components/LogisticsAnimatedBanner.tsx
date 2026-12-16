@@ -13,7 +13,6 @@ import {
   Package,
   Layers,
   PhoneCall,
-  Gift,
   Search,
   Calculator,
   MapPin,
@@ -21,11 +20,12 @@ import {
   User,
   Lock,
   RefreshCw,
-  Barcode,
   X,
   Phone,
 } from 'lucide-react';
 import { NexusBrandLogo, NexusBrandMark } from './NexusBrandLogo';
+import { CustomerAppDownload } from './CustomerAppDownload';
+import './LogisticsAnimatedBanner.css';
 
 interface PromoSlide {
   id: number;
@@ -35,12 +35,6 @@ interface PromoSlide {
   headlineMain: string;
   headlineHighlight: string;
   subDescription: string;
-  saleSticker: {
-    icon: React.ElementType;
-    tag: string;
-    title: string;
-    sub: string;
-  };
   keyFeatures: {
     icon: React.ElementType;
     label: string;
@@ -67,12 +61,6 @@ const PROMO_SLIDES: PromoSlide[] = [
     headlineHighlight: 'GIAO HỎA TỐC 24H • KẾT NỐI 34 HUBS TOÀN QUỐC',
     subDescription:
       'Mô hình điều phối trung tâm khai thác bưu phẩm thông minh kết hợp tuyến bay trục Hà Nội ⇄ TP. Hồ Chí Minh. Cam kết chuẩn SLA 99.4%, hiển thị lộ trình thời gian thực.',
-    saleSticker: {
-      icon: Percent,
-      tag: 'BẢNG CƯỚC TIẾT KIỆM',
-      title: 'Tối Ưu 20% Cước',
-      sub: 'Biểu phí bưu chính minh bạch chuẩn IATA',
-    },
     keyFeatures: [
       {
         icon: Zap,
@@ -90,7 +78,7 @@ const PROMO_SLIDES: PromoSlide[] = [
         detail: 'Kết nối hỏa tốc các trung tâm bưu phẩm',
       },
     ],
-    primaryAction: { label: 'Tạo Đơn Gửi Ngay (-20%)', type: 'create' },
+    primaryAction: { label: 'Tạo Đơn Gửi Ngay', type: 'create' },
     secondaryAction: { label: 'Tra Cứu Lộ Trình', type: 'search' },
   },
   {
@@ -103,12 +91,6 @@ const PROMO_SLIDES: PromoSlide[] = [
     headlineHighlight: 'BẢO TOÀN KIỆN HÀNG • NIÊM PHONG SEAL X8',
     subDescription:
       'Quy chuẩn đóng gói chống va đập 3 lớp, kẹp chì an toàn bảo mật bưu phẩm và cam kết bồi thường 100% giá trị khai báo khi có rủi ro phát sinh trong vận chuyển.',
-    saleSticker: {
-      icon: ShieldCheck,
-      tag: 'CAM KẾT AN TOÀN',
-      title: 'Đền Bù 100%',
-      sub: 'Đồng kiểm bưu kiện tận mắt cùng bưu tá',
-    },
     keyFeatures: [
       {
         icon: ShieldCheck,
@@ -139,12 +121,6 @@ const PROMO_SLIDES: PromoSlide[] = [
     headlineHighlight: 'MIỄN PHÍ THU HỘ COD • TỰ ĐỘNG VỀ TÀI KHOẢN',
     subDescription:
       'Dòng tiền thu hộ COD tự động đối soát định kỳ mỗi ngày, chuyển khoản không giữ vốn shop. Ký nhận điện tử POD bằng hình ảnh thực tế thời gian thực.',
-    saleSticker: {
-      icon: Gift,
-      tag: 'ĐẶC QUYỀN SHOP',
-      title: 'Hỗ Trợ Shop Mới',
-      sub: 'Miễn phí thu hộ & chiết khấu cước',
-    },
     keyFeatures: [
       {
         icon: Percent,
@@ -193,7 +169,6 @@ export const LogisticsAnimatedBanner: React.FC<LogisticsAnimatedBannerProps> = (
   userPhone,
   isSearching = false,
   onTrackingSubmit,
-  onSampleCodeClick,
   onClearTracking,
 }) => {
   const [currentSlide, setCurrentSlide] = useState(0);
@@ -288,6 +263,14 @@ export const LogisticsAnimatedBanner: React.FC<LogisticsAnimatedBannerProps> = (
     setSelectedFeature(0);
   }, [currentSlide]);
 
+  useEffect(() => {
+    if (isPaused) return;
+    const featureTimer = window.setInterval(() => {
+      setSelectedFeature((prev) => (prev + 1) % 3);
+    }, 2000);
+    return () => window.clearInterval(featureTimer);
+  }, [isPaused, currentSlide]);
+
   const slide = PROMO_SLIDES[currentSlide];
 
   return (
@@ -350,65 +333,82 @@ export const LogisticsAnimatedBanner: React.FC<LogisticsAnimatedBannerProps> = (
               </p>
             </div>
 
-            {/* 3 Key Feature Cards: Soft Rounded 2xl Cards, No Built-in Icons, with Interactive Select Effect */}
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1 max-w-2xl">
+            {/* Translucent frosted-glass benefit cards with dynamic sheen & wave choreography */}
+            <div key={`benefits-${slide.id}`} className="nexus-hero-benefits">
               {slide.keyFeatures.map((feat, fIdx) => {
                 const isSelected = selectedFeature === fIdx;
+                const FeatureIcon = feat.icon;
                 return (
-                  <div
+                  <button
+                    type="button"
                     key={fIdx}
-                    role="button"
-                    tabIndex={0}
+                    aria-pressed={isSelected}
                     onClick={() => setSelectedFeature(fIdx)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' || e.key === ' ') {
-                        e.preventDefault();
-                        setSelectedFeature(fIdx);
-                      }
-                    }}
-                    className={`p-3.5 sm:p-4 rounded-2xl transition-all duration-200 cursor-pointer select-none text-left relative overflow-hidden ${
-                      isSelected
-                        ? 'bg-white text-slate-900 shadow-xl ring-2 ring-sky-400 border border-transparent scale-[1.02]'
-                        : 'bg-white/90 hover:bg-white text-slate-800 shadow-md border border-white/80 hover:scale-[1.01] hover:border-sky-300/70'
-                    }`}
+                    onMouseEnter={() => setSelectedFeature(fIdx)}
+                    className={`nexus-hero-benefit ${isSelected ? 'nexus-hero-benefit--selected' : ''}`}
+                    style={
+                      {
+                        '--benefit-delay': `${fIdx * 100}ms`,
+                        '--benefit-float-delay': `${fIdx * 450}ms`,
+                      } as React.CSSProperties
+                    }
                   >
-                    {isSelected && (
-                      <div className="absolute top-0 left-0 right-0 h-1 bg-gradient-to-r from-blue-600 via-sky-400 to-blue-600" />
-                    )}
-                    <div className="flex items-center justify-between gap-1.5 mb-1.5">
-                      <span className="font-extrabold text-xs sm:text-sm text-slate-900 truncate">
-                        {feat.label}
+                    <span className="nexus-hero-benefit__top">
+                      <span className="nexus-hero-benefit__icon">
+                        <FeatureIcon size={19} strokeWidth={1.8} aria-hidden="true" />
                       </span>
-                      {isSelected && (
-                        <span className="shrink-0 text-[10px] font-black uppercase tracking-wider text-blue-600 bg-blue-50 px-2 py-0.5 rounded-full border border-blue-200 shadow-2xs">
-                          Đang chọn
-                        </span>
-                      )}
-                    </div>
-                    <p className="text-[11px] sm:text-xs text-slate-600 font-medium leading-tight">
-                      {feat.detail}
-                    </p>
-                  </div>
+                      <span className="nexus-hero-benefit__number" aria-hidden="true">
+                        0{fIdx + 1}
+                      </span>
+                    </span>
+                    <span className="nexus-hero-benefit__title">{feat.label}</span>
+                    <span className="nexus-hero-benefit__detail">{feat.detail}</span>
+                    {isSelected && (
+                      <CheckCircle2
+                        className="nexus-hero-benefit__check"
+                        size={14}
+                        aria-hidden="true"
+                      />
+                    )}
+                  </button>
                 );
               })}
             </div>
 
             {/* CTA Action Buttons */}
-            <div className="flex flex-wrap items-center gap-3 pt-2">
+            <div className="flex flex-wrap items-center gap-4 pt-2">
               <button
                 type="button"
                 onClick={() => handleAction(slide.primaryAction.type)}
-                className="inline-flex items-center gap-2 px-6 py-3 rounded-lg bg-blue-600 hover:bg-blue-500 text-white font-extrabold text-xs sm:text-sm shadow-md transition active:scale-95 cursor-pointer"
+                className="nexus-hero-primary"
               >
-                <span>{slide.primaryAction.label}</span>
-                <ArrowRight className="h-4 w-4" />
+                <span className="nexus-hero-primary__sheen" aria-hidden="true" />
+                <span className="relative z-10">{slide.primaryAction.label}</span>
+                <ArrowRight className="relative z-10 h-4 w-4" />
+                <span className="nexus-cta-hand" aria-hidden="true">
+                  <svg
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    xmlns="http://www.w3.org/2000/svg"
+                    className="h-5 w-5"
+                  >
+                    <path
+                      d="M9.5 11.2V5.3a1.45 1.45 0 0 1 2.9 0v4.3m0-1.2a1.4 1.4 0 0 1 2.8 0v1.6m0-1a1.35 1.35 0 0 1 2.7 0v2.1m0-.5a1.3 1.3 0 0 1 2.6 0v3.3c0 3.4-2.4 5.9-5.8 5.9h-1.8c-2.2 0-4.1-1.1-5.2-3l-2.3-3.7a1.4 1.4 0 0 1 2.1-1.8l2 1.6V11.2Z"
+                      fill="#FFFFFF"
+                      stroke="#1D4ED8"
+                      strokeWidth="1.6"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                  </svg>
+                </span>
               </button>
 
               {slide.secondaryAction && (
                 <button
                   type="button"
                   onClick={() => handleAction(slide.secondaryAction!.type)}
-                  className="inline-flex items-center gap-1.5 px-5 py-3 rounded-lg bg-white/15 hover:bg-white/25 text-white font-bold text-xs sm:text-sm border border-white/25 transition active:scale-95 cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-5 py-3 rounded-xl bg-white/10 hover:bg-white/20 backdrop-blur-md text-white font-bold text-xs sm:text-sm border border-sky-200/30 hover:border-sky-200/60 transition active:scale-95 cursor-pointer"
                 >
                   {slide.secondaryAction.type === 'zalo' && (
                     <PhoneCall className="h-4 w-4 text-sky-300" />
@@ -419,34 +419,9 @@ export const LogisticsAnimatedBanner: React.FC<LogisticsAnimatedBannerProps> = (
             </div>
           </div>
 
-          {/* Right Column (4 cols): Solid White Promotion Card - Rounded 2xl, No Built-in Icon */}
-          <div className="lg:col-span-4 flex justify-start lg:justify-end">
-            <div className="w-full max-w-xs bg-white p-5 rounded-2xl shadow-xl border border-slate-100 space-y-3.5">
-              <div className="flex items-center justify-between">
-                <span className="inline-flex items-center px-3 py-1 bg-blue-50 text-blue-800 text-xs font-black uppercase tracking-wider border border-blue-200 rounded-full">
-                  {slide.saleSticker.tag}
-                </span>
-                <span className="text-xs font-bold text-slate-400 font-mono">
-                  0{currentSlide + 1} / 0{PROMO_SLIDES.length}
-                </span>
-              </div>
-
-              <div className="pt-1">
-                <h4 className="text-lg font-black text-slate-900 tracking-tight leading-tight">
-                  {slide.saleSticker.title}
-                </h4>
-                <p className="text-xs text-slate-600 font-medium mt-1">
-                  {slide.saleSticker.sub}
-                </p>
-              </div>
-
-              <div className="pt-2 border-t border-slate-100 flex items-center justify-between text-xs font-bold text-blue-700">
-                <span className="cursor-pointer hover:underline" onClick={() => handleAction('create')}>
-                  Tạo đơn trải nghiệm &rarr;
-                </span>
-                <span className="text-[11px] text-slate-400 font-normal">Đề tài CNTT 2026</span>
-              </div>
-            </div>
+          {/* Customer app spotlight */}
+          <div className="lg:col-span-4 min-w-0 flex flex-col items-start lg:items-end gap-5 pb-4">
+            <CustomerAppDownload variant="banner" />
           </div>
         </div>
 
@@ -663,33 +638,6 @@ export const LogisticsAnimatedBanner: React.FC<LogisticsAnimatedBannerProps> = (
                 <span>Tra Cứu Vận Đơn</span>
               </button>
             </form>
-
-            {/* Quick Demo Barcode Sample Chips */}
-            <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600 pt-2 border-t border-slate-100">
-              <span className="font-bold text-[11px] text-slate-500 uppercase tracking-wider flex items-center gap-1">
-                <Barcode className="w-3.5 h-3.5 text-blue-600" /> Mã bưu phẩm mẫu:
-              </span>
-              {[
-                { code: '111089343576', desc: 'Hà Nội' },
-                { code: '111000000074', desc: 'TP.HCM' },
-                { code: '111000000064', desc: 'Đà Nẵng' },
-              ].map((sample) => (
-                <button
-                  key={sample.code}
-                  type="button"
-                  onClick={() => {
-                    handleCodeChange(sample.code);
-                    if (onSampleCodeClick) {
-                      onSampleCodeClick(sample.code);
-                    }
-                  }}
-                  className="px-2.5 py-1 rounded-md bg-slate-50 hover:bg-blue-50 hover:border-blue-200 text-slate-700 hover:text-blue-700 font-mono text-xs font-bold border border-slate-200 transition flex items-center gap-1 cursor-pointer"
-                >
-                  <span>{sample.code}</span>
-                  <span className="text-[10px] text-slate-400 font-normal">({sample.desc})</span>
-                </button>
-              ))}
-            </div>
           </div>
         )}
       </div>

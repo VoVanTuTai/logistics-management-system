@@ -322,104 +322,87 @@ export function AdminDashboardPage(): React.JSX.Element {
     return 'Số liệu được lấy từ API người dùng và masterdata hiện có.';
   })();
 
-  const quickLinks = [
-    { label: 'Quản lý tài khoản Ops', subtitle: 'Phân quyền & tài khoản vận hành nội bộ', icon: 'manage_accounts', to: routePaths.opsUsers },
-    { label: 'Quản lý tài khoản Shipper', subtitle: 'Tài khoản ứng dụng courier giao hàng', icon: 'badge', to: routePaths.shipperUsers },
-    { label: 'Quản lý tài khoản Merchant', subtitle: 'Cấu hình tài khoản & hồ sơ khách hàng gửi đơn', icon: 'storefront', to: routePaths.merchantUsers },
-    { label: 'Quản lý phân quyền mobile', subtitle: 'Phân quyền tính năng ứng dụng mobile', icon: 'phonelink_lock', to: routePaths.courierPermissions },
-    { label: 'Quản lý Hub', subtitle: 'Mạng lưới bưu cục tổng và cấp tỉnh', icon: 'hub', to: routePaths.masterdataHubs },
-    { label: 'Quản lý Zone', subtitle: 'Phân vùng và phân tầng khu vực', icon: 'map', to: routePaths.masterdataZones },
-    { label: 'Quản lý lý do NDR', subtitle: 'Cấu hình mã lý do không giao được đơn', icon: 'report_problem', to: routePaths.masterdataNdrReasons },
-    { label: 'Quản lý cấu hình', subtitle: 'Cấu hình biểu phí và hệ thống masterdata', icon: 'tune', to: routePaths.masterdataConfigs },
-  ];
-
   return (
     <div className="admin-dashboard">
-      <section className="admin-dashboard-hero">
+      <section className="admin-dashboard-hero" style={{ padding: '12px 16px' }}>
         <div>
-          <p className="admin-dashboard-kicker">Quản trị hệ thống</p>
-          <h2>Tổng quan admin</h2>
-          <p>Điều phối tập trung cho tài khoản, danh mục dùng chung và cấu hình cấp hệ thống.</p>
+          <h2 style={{ margin: 0, fontSize: '18px' }}>Tổng quan admin</h2>
+          <p style={{ margin: '4px 0 0', fontSize: '12.5px', color: '#64748b' }} aria-live="polite">
+            {statusMessage}
+          </p>
         </div>
-        <div className="admin-user-summary">
+        <div className="admin-user-summary" style={{ padding: '6px 12px', fontSize: '12px' }}>
           <strong>{session?.user.username ?? 'Không có'}</strong>
-          <small>Vai trò: {(session?.user.roles ?? []).join(', ') || 'Không có'}</small>
+          <small>{(session?.user.roles ?? []).join(', ') || 'Không có'}</small>
         </div>
       </section>
 
-      <section className="admin-dashboard-status" aria-live="polite">
-        <span>{statusMessage}</span>
-      </section>
-
-      <section className="admin-stats-grid">
+      <section
+        className="admin-stats-grid"
+        style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(175px, 1fr))', gap: '10px' }}
+      >
         {stats.map((item) => (
-          <article key={item.label} className="admin-stat-card" style={{ display: 'flex', flexDirection: 'column', justifyContent: 'space-between', borderLeft: `4px solid ${item.color}` }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
-              <small style={{ fontWeight: 600, color: '#64748b', fontSize: '13px' }}>{item.label}</small>
-              <span className="material-symbols-outlined" style={{ color: item.color, fontSize: '22px' }}>
-                {item.icon}
-              </span>
-            </div>
-            <strong style={{ fontSize: '24px', fontWeight: 700, color: '#0f172a', margin: '4px 0' }}>
+          <article
+            key={item.label}
+            className="admin-stat-card"
+            style={{
+              display: 'flex',
+              flexDirection: 'column',
+              justifyContent: 'space-between',
+              padding: '10px 12px',
+              border: '1px solid #e2e8f0',
+              borderRadius: '8px',
+              backgroundColor: '#ffffff',
+            }}
+          >
+            <small style={{ fontWeight: 600, color: '#64748b', fontSize: '12px' }}>{item.label}</small>
+            <strong style={{ fontSize: '20px', fontWeight: 700, color: '#0f172a', margin: '3px 0' }}>
               {isLoading ? '...' : item.value}
             </strong>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '6px', paddingTop: '6px', borderTop: '1px solid #f1f5f9' }}>
-              <span style={{ fontSize: '12px', color: '#64748b' }}>{isLoading ? 'Đang tải dữ liệu' : item.description}</span>
-              <span style={{ fontSize: '10px', fontWeight: 600, padding: '2px 6px', borderRadius: '4px', backgroundColor: `${item.color}15`, color: item.color }}>
-                {item.badge}
-              </span>
-            </div>
+            <span style={{ fontSize: '11.5px', color: '#64748b' }}>
+              {isLoading ? 'Đang tải...' : item.description}
+            </span>
           </article>
         ))}
       </section>
 
       {/* Báo cáo Mạng lưới Hub 3 Miền Toàn quốc */}
-      <section style={{ backgroundColor: '#ffffff', borderRadius: '12px', border: '1px solid #e2e8f0', padding: '20px', marginBottom: '24px' }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px', flexWrap: 'wrap', gap: '12px' }}>
-          <div>
-            <h3 style={{ fontSize: '18px', fontWeight: 700, color: '#0f172a', margin: '0 0 4px 0' }}>
-              Báo Cáo Mạng Lưới Hub 3 Miền & Phụ Trách Phủ Sóng Toàn Quốc
-            </h3>
-            <p style={{ fontSize: '13px', color: '#64748b', margin: 0 }}>
-              Hệ thống Thống kê Phân cấp 3 Tầng: Hub Tổng Khu Vực (Miền Bắc, Trung, Nam) ➔ Bưu cục Cấp Tỉnh ➔ 63 Tỉnh/Thành
-            </p>
-          </div>
+      <section style={{ backgroundColor: '#ffffff', borderRadius: '8px', border: '1px solid #e2e8f0', padding: '14px 16px' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px', flexWrap: 'wrap', gap: '8px' }}>
+          <h3 style={{ fontSize: '14.5px', fontWeight: 700, color: '#0f172a', margin: 0 }}>
+            Mạng lưới Hub 3 Miền (Bắc · Trung · Nam)
+          </h3>
           <Link
             to={routePaths.masterdataHubs}
-            style={{ fontSize: '13px', fontWeight: 600, color: '#2563eb', textDecoration: 'none', backgroundColor: '#eff6ff', padding: '6px 12px', borderRadius: '6px', border: '1px solid #bfdbfe' }}
+            style={{ fontSize: '12px', fontWeight: 600, color: '#334155', textDecoration: 'none', padding: '4px 10px', borderRadius: '6px', border: '1px solid #cbd5e1' }}
           >
-            Quản lý Bưu cục ➔
+            Quản lý Bưu cục
           </Link>
         </div>
 
-        {regionalHierarchyQuery.isLoading ? <p>Đang tải báo cáo tổng quan 3 miền...</p> : null}
+        {regionalHierarchyQuery.isLoading ? <p style={{ margin: 0, fontSize: '12.5px' }}>Đang tải báo cáo 3 miền...</p> : null}
         {regionalHierarchyQuery.isSuccess && (
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '16px' }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(230px, 1fr))', gap: '10px' }}>
             {(regionalHierarchyQuery.data ?? []).map((region) => (
               <div
                 key={region.regionKey}
                 style={{
                   border: '1px solid #e2e8f0',
-                  borderRadius: '8px',
-                  padding: '16px',
+                  borderRadius: '6px',
+                  padding: '10px 12px',
                   backgroundColor: '#f8fafc',
                 }}
               >
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
-                  <span style={{ fontSize: '12px', fontWeight: 700, padding: '2px 8px', borderRadius: '4px', backgroundColor: '#dbeafe', color: '#1e40af' }}>
-                    Zone {region.zoneCode}
-                  </span>
-                  <span style={{ fontSize: '12px', fontWeight: 600, color: '#16a34a' }}>● Hoạt động</span>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '4px' }}>
+                  <strong style={{ fontSize: '13.5px', color: '#0f172a' }}>{region.regionName}</strong>
+                  <span style={{ fontSize: '11px', color: '#475569' }}>{region.zoneCode}</span>
                 </div>
-                <h4 style={{ fontSize: '16px', fontWeight: 700, color: '#0f172a', margin: '0 0 4px 0' }}>
-                  {region.regionName}
-                </h4>
-                <div style={{ fontSize: '13px', color: '#475569', marginBottom: '12px' }}>
-                  Hub Tổng: <strong>{region.regionalHub?.name ?? 'Hub Khu vực'}</strong> ({region.regionalHub?.code ?? 'N/A'})
+                <div style={{ fontSize: '12px', color: '#475569' }}>
+                  {region.regionalHub?.name ?? 'Hub Khu vực'} ({region.regionalHub?.code ?? 'N/A'})
                 </div>
-                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '13px', paddingTop: '10px', borderTop: '1px solid #e2e8f0' }}>
-                  <span>Phủ sóng: <strong>{region.provincesCount} Tỉnh/Thành</strong></span>
-                  <span>Bưu cục Tỉnh: <strong>{region.branchHubsCount} Hub</strong></span>
+                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '12px', marginTop: '6px', paddingTop: '6px', borderTop: '1px solid #e2e8f0', color: '#334155' }}>
+                  <span>{region.provincesCount} Tỉnh/Thành</span>
+                  <span>{region.branchHubsCount} Hub</span>
                 </div>
               </div>
             ))}
@@ -446,23 +429,6 @@ export function AdminDashboardPage(): React.JSX.Element {
           />
         </Suspense>
       </DashboardChartsErrorBoundary>
-
-      <section className="admin-link-grid" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '12px', margin: '20px 0' }}>
-        {quickLinks.map((item) => (
-          <Link key={item.label} to={item.to} className="admin-link-tile" style={{ textDecoration: 'none', display: 'flex', alignItems: 'center', gap: '12px', padding: '14px', borderRadius: '10px', backgroundColor: '#ffffff', border: '1px solid #e2e8f0', transition: 'all 0.15s ease' }}>
-            <span className="material-symbols-outlined" style={{ fontSize: '24px', color: '#4f46e5', padding: '8px', backgroundColor: '#eef2ff', borderRadius: '8px' }}>
-              {item.icon}
-            </span>
-            <div style={{ flex: 1 }}>
-              <strong style={{ display: 'block', fontSize: '14px', fontWeight: 600, color: '#0f172a' }}>{item.label}</strong>
-              <span style={{ fontSize: '12px', color: '#64748b' }}>{item.subtitle}</span>
-            </div>
-            <span className="material-symbols-outlined" style={{ fontSize: '18px', color: '#94a3b8' }}>
-              arrow_forward_ios
-            </span>
-          </Link>
-        ))}
-      </section>
 
       <BusinessOperationsSection
         hubs={hubsQuery.data ?? []}

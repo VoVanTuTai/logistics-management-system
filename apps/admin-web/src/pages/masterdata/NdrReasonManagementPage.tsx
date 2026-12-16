@@ -119,10 +119,21 @@ export function NdrReasonManagementPage(): React.JSX.Element {
   const createMutation = useCreateNdrReasonMutation(accessToken);
   const updateMutation = useUpdateNdrReasonMutation(accessToken);
 
+  const sortedReasons = useMemo(
+    () =>
+      [...(reasonsQuery.data ?? [])].sort((a, b) => {
+        const orderDiff =
+          parseNdrReasonPayload(a.description).sortOrder -
+          parseNdrReasonPayload(b.description).sortOrder;
+        return orderDiff !== 0 ? orderDiff : a.code.localeCompare(b.code);
+      }),
+    [reasonsQuery.data],
+  );
+
   const selectedReason = useMemo(
     () =>
-      (reasonsQuery.data ?? []).find((reason) => reason.id === selectedReasonId) ?? null,
-    [reasonsQuery.data, selectedReasonId],
+      sortedReasons.find((reason) => reason.id === selectedReasonId) ?? null,
+    [sortedReasons, selectedReasonId],
   );
 
   const onApplyFilters = (event: React.FormEvent<HTMLFormElement>) => {
@@ -335,7 +346,7 @@ export function NdrReasonManagementPage(): React.JSX.Element {
               </tr>
             </thead>
             <tbody>
-              {(reasonsQuery.data ?? []).map((reason) => {
+              {sortedReasons.map((reason) => {
                 const parsedReason = parseNdrReasonPayload(reason.description);
 
                 return (

@@ -1,4 +1,6 @@
 import type { ApiProblem } from '../../types/api';
+import { clearAuthSession } from '../../features/auth/auth.session';
+import { useAppStore } from '../../store/appStore';
 import { appEnv } from '../../utils/env';
 
 export type HttpMethod = 'GET' | 'POST' | 'PATCH';
@@ -60,19 +62,29 @@ export class CourierApiClient {
       ? [this.activeBaseUrl, ...this.gatewayCandidates.filter((c) => c !== this.activeBaseUrl)]
       : this.gatewayCandidates;
 
-    for (const candidateBaseUrl of candidates) {
+    for (let i = 0; i < candidates.length; i++) {
+      const candidateBaseUrl = candidates[i];
+      const isCandidateActive = candidateBaseUrl === this.activeBaseUrl;
+      const isLastCandidate = i === candidates.length - 1;
+      const probeTimeout = isCandidateActive || isLastCandidate ? (this.timeoutMs || 8000) : 2500;
+
       try {
         const result = await this.requestWithCandidateBaseUrl<T>(
           candidateBaseUrl,
           path,
           options,
+          probeTimeout,
         );
         // Cache working candidate for instant subsequent requests (< 50ms)
         this.activeBaseUrl = candidateBaseUrl;
         return result;
       } catch (error) {
         if (error instanceof ApiClientError && !error.isNetworkError) {
-          throw error;
+          // A misrouted Vite host is an unavailable gateway, not an authorization denial.
+          // Retry only this known proxy error; real API 403 responses remain terminal.
+          const hostBlocked = error.status === 403 && typeof error.details === 'string' &&
+            error.details.includes('Blocked request.') && error.details.includes('server.allowedHosts');
+          if (!hostBlocked) throw error;
         }
 
         lastNetworkError = error;
@@ -98,9 +110,10 @@ export class CourierApiClient {
     candidateBaseUrl: string,
     path: string,
     options: RequestOptions,
+    customTimeout?: number,
   ): Promise<T> {
     const controller = new AbortController();
-    const effectiveTimeout = this.timeoutMs || 15000;
+    const effectiveTimeout = customTimeout ?? (this.timeoutMs || 8000);
     const timeoutId = setTimeout(() => controller.abort(), effectiveTimeout);
 
     try {
@@ -122,8 +135,20 @@ export class CourierApiClient {
       const payload = text ? safeParseJson(text) : null;
 
       if (!response.ok) {
+        const errorMessage = extractErrorMessage(payload, response.status);
+        if (
+          response.status === 401 &&
+          options.accessToken &&
+          !path.includes('/auth/login')
+        ) {
+          const currentToken = useAppStore.getState().session?.tokens.accessToken;
+          if (currentToken && currentToken === options.accessToken) {
+            void clearAuthSession();
+            useAppStore.getState().setGlobalError(errorMessage);
+          }
+        }
         throw new ApiClientError({
-          message: extractErrorMessage(payload, response.status),
+          message: errorMessage,
           status: response.status,
           details: payload,
         });

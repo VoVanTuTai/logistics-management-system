@@ -44,6 +44,9 @@ export interface DeliveryFailPayload {
   failReasonCode?: string | null;
   createNdr?: boolean;
   startReturn?: boolean;
+  rescheduleAt?: string | null;
+  nextDeliveryAt?: string | null;
+  attachments?: IssueAttachmentPayload[];
 }
 
 export interface IssueAttachmentPayload {

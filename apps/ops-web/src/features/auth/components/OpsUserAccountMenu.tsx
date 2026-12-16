@@ -36,6 +36,7 @@ export interface OpsUserAccountMenuProps {
   isLoggingOut: boolean;
   variant?: 'topbar' | 'func';
   isNotificationsOpen?: boolean;
+  notificationCount?: number;
   onToggleNotifications?: () => void;
 }
 
@@ -51,6 +52,7 @@ export function OpsUserAccountMenu({
   isLoggingOut,
   variant = 'func',
   isNotificationsOpen,
+  notificationCount = 0,
   onToggleNotifications,
 }: OpsUserAccountMenuProps): React.JSX.Element {
   const [isDropdownOpen, setIsDropdownOpen] = useState(false);
@@ -214,10 +216,14 @@ export function OpsUserAccountMenu({
           >
             <Bell size={18} className="ops-user-menu-item-icon" style={{ color: '#f59e0b' }} aria-hidden="true" />
             <div className="ops-user-menu-item-content">
-              <span className="ops-user-menu-item-title">Thông báo hệ thống</span>
-              <span className="ops-user-menu-item-desc">Cảnh báo ca trực & trạng thái vận hành</span>
+              <span className="ops-user-menu-item-title">Thông báo mới trong ngày</span>
+              <span className="ops-user-menu-item-desc">Đơn mới, NDR & khiếu nại phát sinh hôm nay</span>
             </div>
-            <span className="ops-user-notif-pill">Mới</span>
+            {notificationCount > 0 && (
+              <span className="ops-user-notif-pill">
+                {notificationCount > 99 ? '99+' : notificationCount}
+              </span>
+            )}
           </button>
 
           <div className="ops-user-menu-divider" />
@@ -405,8 +411,8 @@ export function OpsUserAccountMenu({
         </div>
       )}
 
-      {/* Notifications Modal */}
-      {showNotificationsModal && (
+      {/* Notifications Modal is managed centrally by OpsNotificationsModal when onToggleNotifications is supplied */}
+      {!onToggleNotifications && showNotificationsModal && (
         <div
           className="ops-modal-backdrop"
           onClick={() => setShowNotificationsModal(false)}

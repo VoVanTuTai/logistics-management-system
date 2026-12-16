@@ -47,6 +47,13 @@ export interface ConfirmLabelReprintInput {
   printedBy?: string | null;
 }
 
+export interface ConfirmShippingPaymentInput {
+  paymentMethod?: 'VIETQR' | 'CASH' | 'BANK_TRANSFER' | null;
+  transferRef?: string | null;
+  paidAmount?: number | null;
+  paidBy?: string | null;
+}
+
 export interface CancelShipmentInput {
   reason?: string | null;
 }
@@ -59,6 +66,7 @@ export interface ShipmentListFilters {
   hubCodes?: string | string[] | null;
   opsArrivedUnsigned?: string | boolean | null;
   createdByUserId?: string | null;
+  senderPhone?: string | null;
   receiverPhone?: string | null;
   createdFrom?: string | null;
   createdTo?: string | null;
@@ -66,6 +74,7 @@ export interface ShipmentListFilters {
   offset?: string | number | null;
   externalOrderId?: string | null;
   externalOrderCode?: string | null;
+  excludeAwaitingPayment?: boolean | null;
 }
 
 export interface ShipmentListPageInfo {

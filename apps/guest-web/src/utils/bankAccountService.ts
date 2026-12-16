@@ -1,3 +1,5 @@
+import { apiClient } from '../services/client';
+
 export interface CustomerBankAccount {
   bankName: string;
   bankCode: string;
@@ -61,4 +63,60 @@ export function deleteCustomerBankAccount(userIdOrPhone: string): void {
   try {
     localStorage.removeItem(`${STORAGE_PREFIX}${userIdOrPhone}`);
   } catch {}
+}
+
+export async function fetchCustomerBankAccountFromBackend(
+  accessToken: string | null | undefined,
+  userId: string,
+  phone?: string | null,
+): Promise<CustomerBankAccount | null> {
+  if (!accessToken || !userId) return getCustomerBankAccount(phone || userId);
+  try {
+    const profile = await apiClient<any>(
+      `/customer/masterdata/customer-profiles/by-user-id/${encodeURIComponent(userId)}`,
+      { method: 'GET', accessToken },
+    );
+    if (profile?.bankAccountNumber) {
+      const synced: CustomerBankAccount = {
+        bankName: profile.bankName || '',
+        bankCode: profile.bankCode || 'MB',
+        accountNumber: profile.bankAccountNumber,
+        accountHolder: profile.bankAccountHolder || profile.fullName || '',
+        updatedAt: profile.updatedAt || new Date().toISOString(),
+      };
+      saveCustomerBankAccount(phone || userId, synced);
+      return synced;
+    }
+  } catch {
+    // Fallback to localStorage cache
+  }
+  return getCustomerBankAccount(phone || userId);
+}
+
+export async function syncCustomerBankAccountToBackend(
+  accessToken: string | null | undefined,
+  userInfo: { userId: string; fullName?: string | null; phone?: string | null },
+  account: Omit<CustomerBankAccount, 'updatedAt'> | null,
+): Promise<void> {
+  if (!accessToken || !userInfo.userId) return;
+  try {
+    await apiClient(
+      `/customer/masterdata/customer-profiles/by-user-id/${encodeURIComponent(userInfo.userId)}`,
+      {
+        method: 'PUT',
+        accessToken,
+        body: {
+          userId: userInfo.userId,
+          fullName: userInfo.fullName || account?.accountHolder || userInfo.userId,
+          phone: userInfo.phone || null,
+          bankName: account?.bankName ?? null,
+          bankCode: account?.bankCode ?? null,
+          bankAccountNumber: account?.accountNumber ?? null,
+          bankAccountHolder: account?.accountHolder ?? null,
+        },
+      },
+    );
+  } catch {
+    // Non-blocking: localStorage still persists locally
+  }
 }

@@ -26,6 +26,11 @@ import type { AppNavigatorParamList } from '../../navigation/types';
 import { useAppStore } from '../../store/appStore';
 import { theme } from '../../theme';
 import {
+  EXPRESS_PRIORITY_COLORS,
+  formatServiceTypeVi,
+  isExpress24hOrder,
+} from '../../utils/expressFlag';
+import {
   openGoogleMapsDirections,
   resolveShipmentNavigationDestination,
 } from '../../utils/directions';
@@ -266,7 +271,14 @@ export function TaskDetailScreen({ navigation, route }: Props): React.JSX.Elemen
       'productName',
     ]) ?? 'N/A';
   const serviceType =
-    readMetadataString(shipmentMetadata, ['service.type', 'serviceType']) ?? 'N/A';
+    readMetadataString(shipmentMetadata, ['service.type', 'serviceType', 'pricing.serviceType']) ?? 'STANDARD';
+  const isExpress24h = isExpress24hOrder({
+    shipment: shipmentQuery.data ?? null,
+    metadata: shipmentMetadata,
+    serviceType,
+    taskNote: task?.note,
+  });
+  const serviceTypeLabel = formatServiceTypeVi(serviceType, isExpress24h);
   const inspectionPolicyRaw = readMetadataString(shipmentMetadata, [
     'inspectionPolicy',
     'package.inspectionPolicy',
@@ -297,10 +309,30 @@ export function TaskDetailScreen({ navigation, route }: Props): React.JSX.Elemen
     'package.declaredValue',
   ]);
   const estimatedFee = readMetadataNumber(shipmentMetadata, [
+    'shippingFee',
     'estimatedFee',
+    'payment.shippingFee',
     'pricing.totalFee',
     'fee',
   ]);
+  const rawPayerType = String(
+    (shipmentMetadata?.payerType as string | undefined) ??
+      (shipmentMetadata?.payer as string | undefined) ??
+      ((shipmentMetadata?.payment as Record<string, unknown> | undefined)?.payer as string | undefined) ??
+      'SENDER',
+  ).toUpperCase();
+  const rawShippingPaymentStatus = String(
+    (shipmentMetadata?.shippingPaymentStatus as string | undefined) ??
+      ((shipmentMetadata?.payment as Record<string, unknown> | undefined)
+        ?.shippingPaymentStatus as string | undefined) ??
+      '',
+  ).toUpperCase();
+  const payerStatusLabel =
+    rawPayerType === 'RECEIVER'
+      ? 'Người nhận trả cước khi nhận'
+      : rawShippingPaymentStatus === 'UNPAID'
+        ? 'Người gửi trả (Chờ thanh toán)'
+        : 'Người gửi đã thanh toán';
   const dimensionText =
     lengthCm !== null || widthCm !== null || heightCm !== null
       ? `${lengthCm ?? '-'}x${widthCm ?? '-'}x${heightCm ?? '-'} cm`
@@ -425,13 +457,17 @@ export function TaskDetailScreen({ navigation, route }: Props): React.JSX.Elemen
     navigationDestination?.address ?? (isPickupTask ? pickupAddress : deliveryAddress);
   const isReloadingStatus = taskQuery.isRefetching || shipmentQuery.isRefetching;
   const isReturnTask = task.taskType === 'RETURN';
-  const canRunPrimaryAction = isPickupTask
-    ? canAccessCourierFeature(session?.user, 'scan.pickup')
-    : isReturnTask
-      ? canAccessCourierFeature(session?.user, 'scan.return-sign')
-      : canAccessCourierFeature(session?.user, 'scan.delivery-sign') ||
-        canAccessCourierFeature(session?.user, 'scan.delivery');
-  const canReportIssue = canAccessCourierFeature(session?.user, 'scan.issue');
+  const isClosedTask = task.status === 'COMPLETED' || task.status === 'CANCELLED';
+  const canRunPrimaryAction =
+    !isClosedTask &&
+    (isPickupTask
+      ? canAccessCourierFeature(session?.user, 'scan.pickup')
+      : isReturnTask
+        ? canAccessCourierFeature(session?.user, 'scan.return-sign')
+        : canAccessCourierFeature(session?.user, 'scan.delivery-sign') ||
+          canAccessCourierFeature(session?.user, 'scan.delivery'));
+  const canReportIssue =
+    !isClosedTask && canAccessCourierFeature(session?.user, 'scan.issue');
 
   return (
     <Screen scroll={false}>
@@ -440,7 +476,15 @@ export function TaskDetailScreen({ navigation, route }: Props): React.JSX.Elemen
           contentContainerStyle={styles.content}
           showsVerticalScrollIndicator={false}
         >
-          <Card style={styles.heroCard}>
+          <Card style={[styles.heroCard, isExpress24h && styles.expressHeroCard]}>
+            {isExpress24h ? (
+              <View style={styles.expressPriorityBanner}>
+                <Ionicons name="flame" size={15} color={EXPRESS_PRIORITY_COLORS.cardLeftAccent} />
+                <Text style={styles.expressPriorityBannerText}>
+                  HỎA TỐC 24H • ƯU TIÊN GIAO TRONG NGÀY (NỘI THÀNH)
+                </Text>
+              </View>
+            ) : null}
             <View style={styles.heroTopRow}>
               <View style={styles.heroTitleGroup}>
                 <Text style={styles.heroEyebrow}>{toTaskTypeLabelVi(task.taskType)}</Text>
@@ -469,6 +513,19 @@ export function TaskDetailScreen({ navigation, route }: Props): React.JSX.Elemen
               <StatusBadge label={toTaskStatusLabelVi(task.status)} variant="info" />
               <StatusBadge label={displayStatus} variant="neutral" />
             </View>
+            {task.note &&
+            (task.note.toLowerCase().includes('hẹn') ||
+              task.note.toLowerCase().includes('reschedule') ||
+              task.note.toLowerCase().includes('giao lại') ||
+              task.note.toLowerCase().includes('chatbot')) ? (
+              <View style={styles.rescheduleNoticeBanner}>
+                <View style={styles.rescheduleNoticeHeader}>
+                  <Ionicons name="calendar-outline" size={16} color="#7C3AED" />
+                  <Text style={styles.rescheduleNoticeTitle}>KHÁCH HẸN GIAO LẠI (CHATBOT AI)</Text>
+                </View>
+                <Text style={styles.rescheduleNoticeDesc}>{task.note}</Text>
+              </View>
+            ) : null}
             <Text style={styles.shipmentText}>Cập nhật {formatDateTime(task.updatedAt)}</Text>
           </Card>
 
@@ -512,11 +569,19 @@ export function TaskDetailScreen({ navigation, route }: Props): React.JSX.Elemen
                 </View>
                 <View style={styles.infoRow}>
                   <Text style={styles.infoLabel}>Dịch vụ</Text>
-                  <Text style={styles.infoValue}>{serviceType}</Text>
+                  <Text style={[styles.infoValue, isExpress24h && styles.expressServiceValue]}>
+                    {serviceTypeLabel}
+                  </Text>
                 </View>
                 <View style={styles.infoRow}>
-                  <Text style={styles.infoLabel}>COD</Text>
+                  <Text style={styles.infoLabel}>
+                    {rawPayerType === 'RECEIVER' ? 'Tổng thu người nhận (COD + Cước)' : 'Thu hộ COD'}
+                  </Text>
                   <Text style={styles.infoValueStrong}>{formatCurrency(codAmount)}</Text>
+                </View>
+                <View style={styles.infoRow}>
+                  <Text style={styles.infoLabel}>Thanh toán cước</Text>
+                  <Text style={styles.infoValue}>{payerStatusLabel}</Text>
                 </View>
                 <View style={styles.infoRow}>
                   <Text style={styles.infoLabel}>Giá trị khai báo</Text>
@@ -968,5 +1033,63 @@ const styles = StyleSheet.create({
     ...theme.typography.caption.sm,
     color: '#475569',
     lineHeight: 18,
+  },
+  rescheduleNoticeBanner: {
+    backgroundColor: '#FAF5FF',
+    borderWidth: 1,
+    borderColor: '#DDD6FE',
+    borderLeftWidth: 4,
+    borderLeftColor: '#7C3AED',
+    borderRadius: theme.radius.md,
+    padding: theme.spacing.sm,
+    marginTop: theme.spacing.sm,
+    marginBottom: theme.spacing.xs,
+  },
+  rescheduleNoticeHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    marginBottom: 4,
+  },
+  rescheduleNoticeTitle: {
+    fontSize: 12,
+    fontWeight: '800',
+    color: '#7C3AED',
+    letterSpacing: 0.3,
+  },
+  rescheduleNoticeDesc: {
+    fontSize: 12.5,
+    color: '#4C1D95',
+    lineHeight: 18,
+  },
+  expressHeroCard: {
+    backgroundColor: EXPRESS_PRIORITY_COLORS.cardBackground,
+    borderColor: EXPRESS_PRIORITY_COLORS.cardBorder,
+    borderWidth: 1.5,
+    borderLeftWidth: 4,
+    borderLeftColor: EXPRESS_PRIORITY_COLORS.cardLeftAccent,
+  },
+  expressPriorityBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: theme.radius.md,
+    backgroundColor: EXPRESS_PRIORITY_COLORS.badgeBackground,
+    borderWidth: 1,
+    borderColor: EXPRESS_PRIORITY_COLORS.badgeBorder,
+    marginBottom: theme.spacing.sm,
+  },
+  expressPriorityBannerText: {
+    flex: 1,
+    fontSize: 11.5,
+    fontWeight: '800',
+    color: EXPRESS_PRIORITY_COLORS.badgeText,
+    letterSpacing: 0.3,
+  },
+  expressServiceValue: {
+    color: EXPRESS_PRIORITY_COLORS.badgeText,
+    fontWeight: '800',
   },
 });

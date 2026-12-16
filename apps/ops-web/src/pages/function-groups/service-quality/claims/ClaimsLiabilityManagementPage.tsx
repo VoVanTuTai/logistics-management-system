@@ -45,6 +45,7 @@ import {
   fetchClaimsApi,
   readClaims,
   settleDeductionApi,
+  updateClaimBeneficiaryBankApi,
 } from '../../../../features/claims/claims.data';
 import type {
   ClaimStatus,
@@ -208,6 +209,7 @@ export function ClaimsLiabilityManagementPage(): React.JSX.Element {
   const [isNewModalOpen, setIsNewModalOpen] = useState(false);
   const [previewPhotoUrl, setPreviewPhotoUrl] = useState<string | null>(null);
   const [actionSuccessMsg, setActionSuccessMsg] = useState<string | null>(null);
+  const [isExportingAccounting, setIsExportingAccounting] = useState(false);
 
   // Adjudication Form State
   const [adjParty, setAdjParty] = useState<ResponsiblePartyType>('ORIGIN_HUB');
@@ -230,7 +232,18 @@ export function ClaimsLiabilityManagementPage(): React.JSX.Element {
   const [newDeclaredValue, setNewDeclaredValue] = useState<number>(1500000);
   const [newPackageDesc, setNewPackageDesc] = useState('');
   const [newDamageDesc, setNewDamageDesc] = useState('');
+  const [newBankName, setNewBankName] = useState('');
+  const [newBankAccountNumber, setNewBankAccountNumber] = useState('');
+  const [newBankAccountHolder, setNewBankAccountHolder] = useState('');
   const [isCreatingClaim, setIsCreatingClaim] = useState(false);
+
+  // Beneficiary Bank Editor State (inside Claim Detail Modal)
+  const [isEditingBank, setIsEditingBank] = useState(false);
+  const [editBankName, setEditBankName] = useState('');
+  const [editBankAccountNumber, setEditBankAccountNumber] = useState('');
+  const [editBankAccountHolder, setEditBankAccountHolder] = useState('');
+  const [editPayoutRef, setEditPayoutRef] = useState('');
+  const [isSavingBank, setIsSavingBank] = useState(false);
 
   // Load real data from API on mount
   const loadClaimsData = async () => {
@@ -248,6 +261,22 @@ export function ClaimsLiabilityManagementPage(): React.JSX.Element {
   useEffect(() => {
     loadClaimsData();
   }, []);
+
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (previewPhotoUrl) {
+          setPreviewPhotoUrl(null);
+        } else if (selectedClaim) {
+          setSelectedClaim(null);
+        } else if (isNewModalOpen) {
+          setIsNewModalOpen(false);
+        }
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [previewPhotoUrl, selectedClaim, isNewModalOpen]);
 
   // Stats calculation
   const stats = useMemo(() => {
@@ -304,6 +333,11 @@ export function ClaimsLiabilityManagementPage(): React.JSX.Element {
   const openInspection = (claim: CompensationClaim, editMode = false) => {
     setSelectedClaim(claim);
     setIsAdjudicateMode(editMode);
+    setIsEditingBank(false);
+    setEditBankName(claim.beneficiaryBankName || '');
+    setEditBankAccountNumber(claim.beneficiaryAccountNumber || '');
+    setEditBankAccountHolder(claim.beneficiaryAccountHolder || claim.customerName || '');
+    setEditPayoutRef(claim.payoutTransactionRef || '');
     setAdjParty(claim.responsibleParty === 'UNASSIGNED' ? 'ORIGIN_HUB' : claim.responsibleParty);
     setAdjEntityCode(claim.responsibleEntityCode || claim.originHubCode);
     setAdjEntityName(claim.responsibleEntityName || `Hub ${claim.originHubCode}`);
@@ -312,6 +346,31 @@ export function ClaimsLiabilityManagementPage(): React.JSX.Element {
     setAdjCompensation(claim.approvedCompensationAmount || claim.claimRequestedAmount || 0);
     setAdjPenalty(claim.penaltyAmount || claim.claimRequestedAmount || 0);
     setAdjNotes(claim.adjudicationNotes || '');
+  };
+
+  const handleSaveBeneficiaryBank = async () => {
+    if (!selectedClaim) return;
+    if (!editBankName.trim() || !editBankAccountNumber.trim() || !editBankAccountHolder.trim()) {
+      alert('Vui lòng nhập đầy đủ Tên ngân hàng, Số tài khoản và Tên chủ tài khoản nhận bồi thường.');
+      return;
+    }
+    setIsSavingBank(true);
+    try {
+      const updated = await updateClaimBeneficiaryBankApi(selectedClaim.id, {
+        beneficiaryBankName: editBankName.trim(),
+        beneficiaryAccountNumber: editBankAccountNumber.trim().replace(/\s+/g, ''),
+        beneficiaryAccountHolder: editBankAccountHolder.trim().toUpperCase(),
+        payoutTransactionRef: editPayoutRef.trim() || null,
+      });
+      setClaims((prev) => prev.map((c) => (c.id === updated.id ? updated : c)));
+      setSelectedClaim(updated);
+      setIsEditingBank(false);
+      showFeedback('Đã lưu thông tin tài khoản ngân hàng nhận bồi thường của khách hàng!');
+    } catch (err) {
+      alert('Không thể lưu STK nhận bồi thường: ' + (err instanceof Error ? err.message : String(err)));
+    } finally {
+      setIsSavingBank(false);
+    }
   };
 
   const handleSaveAdjudication = async () => {
@@ -383,6 +442,64 @@ export function ClaimsLiabilityManagementPage(): React.JSX.Element {
     }
   };
 
+  /**
+   * Xuất Excel chuyển Kế toán & tự động đổi trạng thái sang Đã bồi thường (SETTLED)
+   */
+  const handleExportToAccounting = async (claimsToExport: CompensationClaim[]) => {
+    if (!claimsToExport.length || isExportingAccounting) return;
+    setIsExportingAccounting(true);
+    try {
+      const eligibleToSettle = claimsToExport.filter(
+        (c) => c.status !== 'SETTLED' && c.status !== 'REJECTED',
+      );
+      const updatedMap = new Map<string, CompensationClaim>();
+
+      if (eligibleToSettle.length > 0) {
+        const settledResults = await Promise.all(
+          eligibleToSettle.map((c) => settleDeductionApi(c.id)),
+        );
+        for (const item of settledResults) {
+          updatedMap.set(item.id, item);
+        }
+      }
+
+      const exportedClaims = claimsToExport.map((c) => updatedMap.get(c.id) ?? c);
+
+      if (updatedMap.size > 0) {
+        setClaims((prev) => prev.map((c) => updatedMap.get(c.id) ?? c));
+        if (selectedClaim && updatedMap.has(selectedClaim.id)) {
+          setSelectedClaim(updatedMap.get(selectedClaim.id)!);
+        }
+      }
+
+      const today = new Date().toISOString().slice(0, 10);
+      exportClaimsToExcel(exportedClaims, `ke-toan-boi-thuong-${today}.csv`);
+
+      const missingBankCount = exportedClaims.filter((c) => !c.beneficiaryAccountNumber).length;
+      const missingBankHint =
+        missingBankCount > 0
+          ? ` (Lưu ý: ${missingBankCount} hồ sơ chưa có STK ngân hàng — hãy bổ sung trong Chi tiết hồ sơ để Kế toán chuyển khoản)`
+          : '';
+
+      if (updatedMap.size > 0) {
+        showFeedback(
+          `Đã xuất Excel chuyển kế toán ${exportedClaims.length} hồ sơ và cập nhật ${updatedMap.size} hồ sơ sang trạng thái Đã bồi thường!${missingBankHint}`,
+        );
+      } else {
+        showFeedback(
+          `Đã xuất Excel chuyển kế toán ${exportedClaims.length} hồ sơ (trạng thái Đã bồi thường).${missingBankHint}`,
+        );
+      }
+    } catch (err) {
+      alert(
+        'Lỗi xuất Excel chuyển kế toán: ' +
+          (err instanceof Error ? err.message : String(err)),
+      );
+    } finally {
+      setIsExportingAccounting(false);
+    }
+  };
+
   const handleCreateNewClaim = async () => {
     if (!newShipmentCode.trim()) {
       alert('Vui lòng nhập mã vận đơn.');
@@ -404,6 +521,9 @@ export function ClaimsLiabilityManagementPage(): React.JSX.Element {
         declaredWeightKg: 1.0,
         packageDescription: newPackageDesc || 'Hàng hóa thương mại điện tử',
         damageDescription: newDamageDesc || 'Hàng hỏng móp méo trong trung chuyển',
+        beneficiaryBankName: newBankName.trim() || null,
+        beneficiaryAccountNumber: newBankAccountNumber.trim().replace(/\s+/g, '') || null,
+        beneficiaryAccountHolder: newBankAccountHolder.trim().toUpperCase() || null,
       });
       setClaims((prev) => [newClaim, ...prev]);
       setIsNewModalOpen(false);
@@ -412,6 +532,9 @@ export function ClaimsLiabilityManagementPage(): React.JSX.Element {
       setNewPhone('');
       setNewPackageDesc('');
       setNewDamageDesc('');
+      setNewBankName('');
+      setNewBankAccountNumber('');
+      setNewBankAccountHolder('');
       showFeedback('Đã lập hồ sơ bồi thường mới thành công vào hệ thống!');
     } catch (err) {
       alert('Không thể tạo hồ sơ: ' + (err instanceof Error ? err.message : String(err)));
@@ -669,7 +792,7 @@ export function ClaimsLiabilityManagementPage(): React.JSX.Element {
               className={`claims-tab-btn ${activeTab === 'SETTLED' ? 'is-active' : ''}`}
               onClick={() => setActiveTab('SETTLED')}
             >
-              Đã tất toán
+              Đã bồi thường
               <span className="claims-tab-count is-emerald">{stats.settledCount}</span>
             </button>
           </div>
@@ -741,6 +864,8 @@ export function ClaimsLiabilityManagementPage(): React.JSX.Element {
           onSettle={handleSettle}
           onBatchApprove={handleBatchApprove}
           onBatchSettle={handleBatchSettle}
+          onExportAccounting={handleExportToAccounting}
+          isExportingAccounting={isExportingAccounting}
           isLoading={isLoading}
         />
       </div>
@@ -865,6 +990,135 @@ export function ClaimsLiabilityManagementPage(): React.JSX.Element {
                   </div>
                 </div>
 
+                {/* Beneficiary Bank Account Card (Merchant / Walk-in Payout) */}
+                <div
+                  className="claims-insurance-card"
+                  style={{
+                    background: selectedClaim.beneficiaryAccountNumber ? '#f0fdf4' : '#fffbeb',
+                    borderColor: selectedClaim.beneficiaryAccountNumber ? '#bbf7d0' : '#fde68a',
+                  }}
+                >
+                  <div
+                    className="claims-insurance-card-title"
+                    style={{
+                      justifyContent: 'space-between',
+                      color: selectedClaim.beneficiaryAccountNumber ? '#166534' : '#b45309',
+                    }}
+                  >
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                      <DollarSign size={14} />
+                      <span>Tài khoản ngân hàng nhận bồi thường</span>
+                    </span>
+                    {!isEditingBank && (
+                      <button
+                        type="button"
+                        className="claims-btn claims-btn-subtle claims-btn-xs"
+                        onClick={() => setIsEditingBank(true)}
+                      >
+                        {selectedClaim.beneficiaryAccountNumber ? 'Chỉnh sửa STK' : '+ Bổ sung STK khách'}
+                      </button>
+                    )}
+                  </div>
+
+                  {isEditingBank ? (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 4 }}>
+                      <div className="claims-form-row">
+                        <div className="claims-form-group">
+                          <label>Ngân hàng (*):</label>
+                          <input
+                            type="text"
+                            className="claims-form-input"
+                            placeholder="VD: MBBank, Vietcombank..."
+                            value={editBankName}
+                            onChange={(e) => setEditBankName(e.target.value)}
+                          />
+                        </div>
+                        <div className="claims-form-group">
+                          <label>Số tài khoản (*):</label>
+                          <input
+                            type="text"
+                            className="claims-form-input"
+                            placeholder="VD: 0869500573"
+                            value={editBankAccountNumber}
+                            onChange={(e) => setEditBankAccountNumber(e.target.value)}
+                          />
+                        </div>
+                      </div>
+                      <div className="claims-form-row">
+                        <div className="claims-form-group">
+                          <label>Tên chủ tài khoản (*):</label>
+                          <input
+                            type="text"
+                            className="claims-form-input"
+                            placeholder="VD: NGUYEN VAN A"
+                            value={editBankAccountHolder}
+                            onChange={(e) => setEditBankAccountHolder(e.target.value)}
+                          />
+                        </div>
+                        <div className="claims-form-group">
+                          <label>Mã giao dịch / UNC (Kế toán):</label>
+                          <input
+                            type="text"
+                            className="claims-form-input"
+                            placeholder="VD: FT26344..."
+                            value={editPayoutRef}
+                            onChange={(e) => setEditPayoutRef(e.target.value)}
+                          />
+                        </div>
+                      </div>
+                      <div className="claims-form-actions">
+                        <button
+                          type="button"
+                          className="claims-btn claims-btn-subtle claims-btn-sm"
+                          onClick={() => setIsEditingBank(false)}
+                        >
+                          Hủy
+                        </button>
+                        <button
+                          type="button"
+                          className="claims-btn claims-btn-primary claims-btn-sm"
+                          onClick={() => void handleSaveBeneficiaryBank()}
+                          disabled={isSavingBank}
+                        >
+                          {isSavingBank ? 'Đang lưu...' : 'Lưu STK nhận tiền'}
+                        </button>
+                      </div>
+                    </div>
+                  ) : selectedClaim.beneficiaryAccountNumber ? (
+                    <>
+                      <div className="claims-insurance-row">
+                        <span>Ngân hàng:</span>
+                        <strong>{selectedClaim.beneficiaryBankName || '---'}</strong>
+                      </div>
+                      <div className="claims-insurance-row">
+                        <span>Số tài khoản:</span>
+                        <strong className="claims-code-mono" style={{ fontSize: 12.5 }}>
+                          {selectedClaim.beneficiaryAccountNumber}
+                        </strong>
+                      </div>
+                      <div className="claims-insurance-row">
+                        <span>Chủ tài khoản:</span>
+                        <strong>{selectedClaim.beneficiaryAccountHolder || selectedClaim.customerName || '---'}</strong>
+                      </div>
+                      <div className="claims-insurance-row">
+                        <span>Nội dung CK kế toán:</span>
+                        <strong className="claims-code-mono">NEXUS BT {selectedClaim.claimCode}</strong>
+                      </div>
+                      {selectedClaim.payoutTransactionRef && (
+                        <div className="claims-insurance-row">
+                          <span>Mã GD / UNC đã chi:</span>
+                          <strong className="claims-text-success">{selectedClaim.payoutTransactionRef}</strong>
+                        </div>
+                      )}
+                    </>
+                  ) : (
+                    <div style={{ fontSize: 11.5, color: '#92400e', lineHeight: 1.45 }}>
+                      Khách hàng (hoặc khách vãng lai) chưa liên kết tài khoản ngân hàng. Bấm{' '}
+                      <strong>+ Bổ sung STK khách</strong> sau khi gọi xác nhận SĐT / đối chiếu CCCD để xuất file chuyển Kế toán chi trả.
+                    </div>
+                  )}
+                </div>
+
                 {/* Damage Description */}
                 <div className="claims-text-block">
                   <label>Mô tả hư hỏng & Hiện trường:</label>
@@ -872,28 +1126,41 @@ export function ClaimsLiabilityManagementPage(): React.JSX.Element {
                 </div>
 
                 {/* Photos */}
-                <div className="claims-photos-section">
-                  <label>Ảnh chụp bằng chứng tổn thất ({selectedClaim.evidencePhotos?.length || 0}):</label>
-                  <div className="claims-photos-row">
-                    {selectedClaim.evidencePhotos && selectedClaim.evidencePhotos.length > 0 ? (
-                      selectedClaim.evidencePhotos.map((photo) => (
-                        <div
-                          key={photo.id}
-                          className="claims-photo-thumb"
-                          onClick={() => setPreviewPhotoUrl(photo.url)}
-                          title={`${photo.label} (Chụp bởi: ${photo.takenBy})`}
-                        >
-                          <img src={photo.url} alt={photo.label} />
-                          <div className="claims-photo-hover">
-                            <Eye size={14} />
-                          </div>
-                        </div>
-                      ))
-                    ) : (
-                      <span className="claims-photo-empty">Không có ảnh đính kèm trong biên bản.</span>
-                    )}
-                  </div>
-                </div>
+                {(() => {
+                  const normalizedPhotos = Array.isArray(selectedClaim.evidencePhotos)
+                    ? selectedClaim.evidencePhotos
+                        .map((item, idx) =>
+                          typeof item === 'string'
+                            ? { id: `photo-${idx}`, label: `Ảnh bằng chứng #${idx + 1}`, url: item, takenBy: 'Nhân viên hiện trường' }
+                            : item,
+                        )
+                        .filter((item) => Boolean(item && item.url))
+                    : [];
+                  return (
+                    <div className="claims-photos-section">
+                      <label>Ảnh chụp bằng chứng tổn thất ({normalizedPhotos.length}):</label>
+                      <div className="claims-photos-row">
+                        {normalizedPhotos.length > 0 ? (
+                          normalizedPhotos.map((photo) => (
+                            <div
+                              key={photo.id}
+                              className="claims-photo-thumb"
+                              onClick={() => setPreviewPhotoUrl(photo.url)}
+                              title={`${photo.label} (Chụp bởi: ${photo.takenBy || '---'})`}
+                            >
+                              <img src={photo.url} alt={photo.label} />
+                              <div className="claims-photo-hover">
+                                <Eye size={14} />
+                              </div>
+                            </div>
+                          ))
+                        ) : (
+                          <span className="claims-photo-empty">Không có ảnh đính kèm trong biên bản.</span>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })()}
               </div>
 
               {/* RIGHT COLUMN: ADJUDICATION & VERDICT */}
@@ -945,7 +1212,7 @@ export function ClaimsLiabilityManagementPage(): React.JSX.Element {
                         <option value="LINEHAUL_FLEET">Đội xe tuyến vận chuyển (Linehaul Fleet)</option>
                         <option value="TRANSIT_HUB">Hub trung chuyển (Transit Hub)</option>
                         <option value="DELIVERY_HUB">Bưu cục phát & Shipper</option>
-                        <option value="SENDER">Người gửi (Lỗi tự đóng gói)</option>
+                        <option value="INSURANCE_FORCE_MAJEURE">Bảo hiểm / Bất khả kháng</option>
                       </select>
                     </div>
 
@@ -993,9 +1260,10 @@ export function ClaimsLiabilityManagementPage(): React.JSX.Element {
                         >
                           <option value="PACKAGING_SOP_VIOLATION">Vi phạm SOP đóng gói</option>
                           <option value="ROUGH_HANDLING_STACKING">Ném hàng / Xếp đè hàng nặng</option>
-                          <option value="VEHICLE_ACCIDENT_RAIN">Tai nạn xe / Mưa ướt thùng</option>
-                          <option value="INTERNAL_THEFT">Mất cắp / Rút ruột nội bộ</option>
-                          <option value="WRONG_ROUTING_AGING">Lưu kho quá hạn bẹp dập</option>
+                          <option value="TRUCK_SEAL_BREACH">Đứt kẹp chì Seal / Rách bao tải dọc đường</option>
+                          <option value="WAREHOUSE_INVENTORY_LOSS">Thất lạc trong kho trung chuyển</option>
+                          <option value="COURIER_TRANSIT_DROP">Bưu tá đánh rơi / va quệt lúc đi phát</option>
+                          <option value="FORCE_MAJEURE_ACCIDENT">Tai nạn giao thông / Thiên tai bất khả kháng</option>
                         </select>
                       </div>
                     </div>
@@ -1159,6 +1427,22 @@ export function ClaimsLiabilityManagementPage(): React.JSX.Element {
             <div className="claims-modal-footer">
               <button
                 type="button"
+                className="claims-btn claims-btn-success"
+                onClick={() => void handleExportToAccounting([selectedClaim])}
+                disabled={isExportingAccounting}
+                title="Xuất Excel chuyển Kế toán & tự động đổi trạng thái hồ sơ này sang Đã bồi thường"
+              >
+                <Download size={14} />
+                <span>
+                  {isExportingAccounting
+                    ? 'Đang xuất...'
+                    : selectedClaim.status === 'SETTLED'
+                      ? 'Xuất lại Excel kế toán'
+                      : 'Xuất Excel kế toán & Đánh dấu Đã bồi thường'}
+                </span>
+              </button>
+              <button
+                type="button"
                 className="claims-btn claims-btn-subtle"
                 onClick={() => setSelectedClaim(null)}
               >
@@ -1301,6 +1585,40 @@ export function ClaimsLiabilityManagementPage(): React.JSX.Element {
                   placeholder="VD: Thùng ngoài dập góc đáy, màn hình bên trong nứt rạn rỗ sọc..."
                   value={newDamageDesc}
                   onChange={(e) => setNewDamageDesc(e.target.value)}
+                />
+              </div>
+
+              <div className="claims-form-row">
+                <div className="claims-form-group">
+                  <label>Ngân hàng nhận bồi thường (khách gửi):</label>
+                  <input
+                    type="text"
+                    className="claims-form-input"
+                    placeholder="VD: MBBank, Vietcombank..."
+                    value={newBankName}
+                    onChange={(e) => setNewBankName(e.target.value)}
+                  />
+                </div>
+                <div className="claims-form-group">
+                  <label>Số tài khoản nhận bồi thường:</label>
+                  <input
+                    type="text"
+                    className="claims-form-input"
+                    placeholder="VD: 0869500573"
+                    value={newBankAccountNumber}
+                    onChange={(e) => setNewBankAccountNumber(e.target.value)}
+                  />
+                </div>
+              </div>
+
+              <div className="claims-form-group">
+                <label>Tên chủ tài khoản nhận bồi thường:</label>
+                <input
+                  type="text"
+                  className="claims-form-input"
+                  placeholder="VD: NGUYEN VAN A (khớp tên người gửi / CCCD)"
+                  value={newBankAccountHolder}
+                  onChange={(e) => setNewBankAccountHolder(e.target.value)}
                 />
               </div>
             </div>

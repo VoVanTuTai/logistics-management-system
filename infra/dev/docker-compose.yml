@@ -88,6 +88,42 @@ services:
       exit 0;
       '
 
+  pgadmin:
+    image: dpage/pgadmin4:latest
+    container_name: NEXUS-dev-pgadmin
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      PGADMIN_DEFAULT_EMAIL: admin@nexus-ex.site
+      PGADMIN_DEFAULT_PASSWORD: admin
+      PGADMIN_CONFIG_SERVER_MODE: "False"
+      PGADMIN_CONFIG_MASTER_PASSWORD_REQUIRED: "False"
+      PGADMIN_REPLACE_SERVERS_ON_STARTUP: "True"
+    ports:
+      - "5050:80"
+    volumes:
+      - pgadmin_data:/var/lib/pgadmin
+      - ./pgadmin/servers.json:/pgadmin4/servers.json:ro
+    entrypoint:
+      - /bin/sh
+      - -c
+      - "printf 'postgres:5432:*:postgres:postgres\\n' > /tmp/pgpass && chmod 600 /tmp/pgpass && exec /entrypoint.sh"
+
+  redis-commander:
+    image: rediscommander/redis-commander:latest
+    container_name: NEXUS-dev-redis-commander
+    restart: unless-stopped
+    depends_on:
+      redis:
+        condition: service_healthy
+    environment:
+      REDIS_HOSTS: "NEXUS-Redis:redis:6379"
+    ports:
+      - "8081:8081"
+
 volumes:
   postgres_data:
   minio_data:
+  pgadmin_data:

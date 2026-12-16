@@ -9,6 +9,7 @@ import { useUiStore } from '../../store/uiStore';
 import type { LoginFormValues } from '../../features/auth/auth.types';
 import { NexusBrandLogo } from '../../app/NexusBrandLogo';
 import { LoginForm } from './LoginForm';
+import { CourierAppDownload } from './CourierAppDownload';
 
 export function LoginPage(): React.JSX.Element {
   const navigate = useNavigate();
@@ -66,7 +67,7 @@ export function LoginPage(): React.JSX.Element {
       <div className="login-layout">
         {/* Left Side: Visual Focus & Brand Identity */}
         <section className="login-hero">
-          <img className="login-hero-img" src="https://lh3.googleusercontent.com/aida-public/AB6AXuAH9tY3PsZjp-XCnVG-y43-sPKhb-INEfJPNHYxHTVdm69WwoXvGDiw7DfuvmU5b3DHK_888jICATCwV5G1g3uvdjTPamNKyM8KJB2Ei4T4RBJ-M4US87urT0uP9tXDcCuNPz6FtF-nTa_G-XDYI2LyIsduJvHEffTuIOfqjWvAttJm8D15E5_GNR64ZxIKkl1kwxBKH-3LgX4daJfTkFTanBTrDiE0qwHwVdRRNZ_O-PizHz0CEsugBHSQU-6tzxan_Mxrdatluq8" alt="Logistics Background" />
+          <img className="login-hero-img" src="/images/nexus-login-hero.jpg" alt="Express Logistics Hub" />
           <div className="login-hero-overlay" />
           <div className="login-hero-content">
             <div className="login-hero-top">
@@ -106,6 +107,8 @@ export function LoginPage(): React.JSX.Element {
               errorMessage={null}
               onSubmit={onSubmit}
             />
+
+            <CourierAppDownload />
 
             <div className="login-footer-support">
               <p className="login-footer-support-text">

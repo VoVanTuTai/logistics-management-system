@@ -84,31 +84,50 @@ export function resolveOpsActor(
   username?: string | null,
   roles: string[] = [],
   hubCodes: string[] = [],
+  hubLevel?: number | null,
 ): OpsActor {
   const normUsername = (username ?? '').trim();
+  const numericCode = /^\d{8}$/.test(normUsername) ? Number(normUsername) : null;
   if (
     normUsername === '20000000' ||
     normUsername === '10000001' ||
     roles.includes('HQ_OPS') ||
     roles.includes('HQ_MANAGER') ||
-    roles.includes('SYSTEM_ADMIN')
+    roles.includes('SYSTEM_ADMIN') ||
+    hubLevel === 0
   ) {
     return 'HQ_OPS';
   }
 
-  // Cấp miền: 20000001 - 20000006
+  // Ưu tiên trực tiếp hub.level từ Masterdata DB (1: Miền, 2: Tỉnh/TP, 3: Phường/Xã)
+  if (typeof hubLevel === 'number') {
+    if (hubLevel === 1) return 'REGIONAL_OPS';
+    if (hubLevel === 2) return 'PROVINCIAL_OPS';
+    if (hubLevel >= 3) return 'HUB_OPS';
+  }
+
+  const hasWardHub = hubCodes.some((h) => /^\d{5,}W\d+$/i.test(h.trim()));
+  const hasBranchHub = hubCodes.some((h) => /^\d{6}B\d+$/i.test(h.trim()));
+  const hasRegionalHub = hubCodes.some((h) =>
+    /^(?:001|002|003|001N\d+|002C\d+|003S\d+|HUB[_-]?(?:NORTH|CENTRAL|SOUTH)|REGION[_-]?(?:NORTH|CENTRAL|SOUTH))$/i.test(
+      h.trim(),
+    ),
+  );
+
+  // Cấp miền: 20000001 - 20000006, role REGIONAL_OPS, hoặc hub miền thực thụ
   if (
-    (normUsername >= '20000001' && normUsername <= '20000006') ||
-    (roles.includes('OPS_ADMIN') && !normUsername.startsWith('20001') && normUsername < '20000007')
+    roles.includes('REGIONAL_OPS') ||
+    (numericCode !== null && numericCode >= 20000001 && numericCode <= 20000006) ||
+    (hasRegionalHub && !hasWardHub && !hasBranchHub)
   ) {
     return 'REGIONAL_OPS';
   }
 
-  // Cấp tỉnh: 20000007 - 20000069 hoặc role PROVINCIAL_OPS hoặc có chữ B trong hub code
+  // Cấp tỉnh: 20000007 - 20000069 hoặc role PROVINCIAL_OPS hoặc hub nhánh tỉnh (6 số + B)
   if (
     roles.includes('PROVINCIAL_OPS') ||
-    (normUsername >= '20000007' && normUsername <= '20000069') ||
-    hubCodes.some((h) => h.includes('B'))
+    (numericCode !== null && numericCode >= 20000007 && numericCode <= 20000069) ||
+    (hasBranchHub && !hasWardHub)
   ) {
     return 'PROVINCIAL_OPS';
   }

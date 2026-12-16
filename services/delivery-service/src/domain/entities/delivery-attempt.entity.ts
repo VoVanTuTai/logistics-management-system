@@ -88,6 +88,14 @@ export interface MarkDeliveryFailInput {
   failReasonCode?: string | null;
   createNdr?: boolean;
   startReturn?: boolean;
+  rescheduleAt?: string | null;
+  nextDeliveryAt?: string | null;
+  attachments?: Array<{
+    uri?: string | null;
+    url?: string | null;
+    type?: string | null;
+    name?: string | null;
+  }> | null;
 }
 
 export interface UpdateDeliveredAttemptInput {

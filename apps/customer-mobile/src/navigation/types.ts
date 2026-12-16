@@ -22,7 +22,13 @@ export type RootStackParamList = {
     prefilledHasCod?: boolean;
     prefilledCodAmount?: string;
   } | undefined;
-  CreateOrderSuccess: { orderCode: string };
+  CreateOrderSuccess: {
+    orderCode: string;
+    shippingFeeVnd?: number;
+    codAmountVnd?: number;
+    payerType?: 'SENDER' | 'RECEIVER';
+    shippingPaymentMethod?: 'VIETQR' | 'CASH' | 'RECEIVER_COD';
+  };
   OrderDetail: { order: OrderModel };
   PriceCalculator: undefined;
   AddressManagement: undefined;

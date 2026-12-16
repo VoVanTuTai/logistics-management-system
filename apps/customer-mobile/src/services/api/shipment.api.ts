@@ -51,7 +51,25 @@ export interface CreateShipmentMetadata {
     fee?: number;
   };
   shippingFee?: number;
+  estimatedFee?: number;
   codAmount?: number;
+  payerType?: 'SENDER' | 'RECEIVER';
+  payer?: 'SENDER' | 'RECEIVER';
+  paymentMethod?: 'VIETQR' | 'CASH' | 'RECEIVER_COD';
+  shippingPaymentMethod?: 'VIETQR' | 'CASH' | 'RECEIVER_COD';
+  shippingPaymentStatus?: 'PAID' | 'UNPAID' | 'PAY_AT_DELIVERY';
+  shippingPaidAt?: string | null;
+  shippingPaymentRef?: string | null;
+  payment?: {
+    payer: 'SENDER' | 'RECEIVER';
+    shippingFee: number;
+    codAmount: number;
+    shippingPaymentMethod: 'VIETQR' | 'CASH' | 'RECEIVER_COD';
+    shippingPaymentStatus: 'PAID' | 'UNPAID' | 'PAY_AT_DELIVERY';
+    shippingPaidAt?: string | null;
+    shippingPaymentRef?: string | null;
+    receiverPayableAmount: number;
+  };
   notes?: string | null;
   deliveryNote?: string | null;
   originHubCode?: string;
@@ -66,6 +84,7 @@ export interface CreateShipmentMetadata {
 }
 
 export interface ShipmentResponse {
+  courierAssignments?: unknown;
   id: string;
   code: string;
   currentStatus: string;
@@ -124,6 +143,10 @@ export const shipmentApi = {
     if (filters.limit) params.append('limit', String(filters.limit));
     if (filters.offset) params.append('offset', String(filters.offset));
     if (filters.userId) params.append('userId', filters.userId);
+    if (filters.phone) {
+      params.append('phone', filters.phone);
+      params.append('senderPhone', filters.phone);
+    }
 
     const queryString = params.toString();
     const url = `/customer/shipment/shipments/sent${queryString ? `?${queryString}` : ''}`;
@@ -177,6 +200,25 @@ export const shipmentApi = {
         method: 'POST',
         accessToken,
         body: { reason },
+      },
+    );
+  },
+
+  confirmShippingPayment: async (
+    accessToken: string,
+    code: string,
+    payload: {
+      paymentMethod?: 'VIETQR' | 'CASH' | 'BANK_TRANSFER';
+      transferRef?: string;
+      paidAmount?: number;
+    } = {},
+  ): Promise<ShipmentResponse> => {
+    return customerApiClient.request<ShipmentResponse>(
+      `/customer/shipment/shipments/${encodeURIComponent(code)}/shipping-payment/confirm`,
+      {
+        method: 'POST',
+        accessToken,
+        body: payload,
       },
     );
   },

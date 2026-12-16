@@ -1,0 +1,489 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1380 780" width="1380" height="780">
+  <defs>
+    <!-- Arrow Markers -->
+    <marker id="arr" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 8 5 L 0 8.5 z" fill="#1E293B"/>
+    </marker>
+    <marker id="arrBlue" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 8 5 L 0 8.5 z" fill="#2563EB"/>
+    </marker>
+    <marker id="arrGreen" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 8 5 L 0 8.5 z" fill="#059669"/>
+    </marker>
+    <marker id="arrPurple" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 8 5 L 0 8.5 z" fill="#7C3AED"/>
+    </marker>
+    <marker id="arrRed" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 8 5 L 0 8.5 z" fill="#DC2626"/>
+    </marker>
+
+    <!-- ABSTRACT VECTOR ICONS -->
+    <!-- 1. Client Screen Icon -->
+    <g id="ico-client">
+      <rect x="0" y="0" width="22" height="16" rx="2" fill="none" stroke="#2563EB" stroke-width="1.6"/>
+      <line x1="0" y1="4" x2="22" y2="4" stroke="#2563EB" stroke-width="1.2"/>
+      <circle cx="3" cy="2" r="0.8" fill="#2563EB"/>
+      <circle cx="6" cy="2" r="0.8" fill="#2563EB"/>
+      <line x1="8" y1="16" x2="14" y2="16" stroke="#2563EB" stroke-width="1.6"/>
+      <line x1="11" y1="16" x2="11" y2="19" stroke="#2563EB" stroke-width="1.6"/>
+      <line x1="7" y1="19" x2="15" y2="19" stroke="#2563EB" stroke-width="1.6"/>
+    </g>
+
+    <!-- 2. Gateway / Router Icon -->
+    <g id="ico-gateway">
+      <rect x="0" y="2" width="22" height="14" rx="2" fill="none" stroke="#0F172A" stroke-width="1.6"/>
+      <circle cx="5" cy="9" r="1.5" fill="#059669"/>
+      <circle cx="10" cy="9" r="1.5" fill="#2563EB"/>
+      <circle cx="15" cy="9" r="1.5" fill="#D97706"/>
+      <line x1="18" y1="6" x2="18" y2="12" stroke="#0F172A" stroke-width="1.2"/>
+    </g>
+
+    <!-- 3. Cylinder Database Icon -->
+    <g id="ico-db">
+      <path d="M 0 5 C 0 2 5 0 12 0 C 19 0 24 2 24 5 L 24 19 C 24 22 19 24 12 24 C 5 24 0 22 0 19 Z" fill="#F5F3FF" stroke="#7C3AED" stroke-width="1.4"/>
+      <ellipse cx="12" cy="5" rx="12" ry="5" fill="#DDD6FE" stroke="#7C3AED" stroke-width="1.4"/>
+      <path d="M 0 12 C 0 15 5 17 12 17 C 19 17 24 15 24 12" fill="none" stroke="#7C3AED" stroke-width="1.2"/>
+    </g>
+
+    <!-- 4. Shield / Guardrail Icon -->
+    <g id="ico-shield">
+      <path d="M 10 1 L 19 4.5 V 11 C 19 16 15 19.5 10 21 C 5 19.5 1 11 1 11 V 4.5 Z" fill="#FEF2F2" stroke="#DC2626" stroke-width="1.5"/>
+      <line x1="10" y1="6" x2="10" y2="12" stroke="#DC2626" stroke-width="1.6" stroke-linecap="round"/>
+      <circle cx="10" cy="15" r="1" fill="#DC2626"/>
+    </g>
+
+    <!-- 5. Compass / Planner Icon -->
+    <g id="ico-compass">
+      <circle cx="11" cy="11" r="10" fill="#EFF6FF" stroke="#2563EB" stroke-width="1.5"/>
+      <polygon points="11,4 14,11 11,10 8,11" fill="#2563EB"/>
+      <polygon points="11,18 14,11 11,12 8,11" fill="#93C5FD"/>
+      <circle cx="11" cy="11" r="1.5" fill="#1E40AF"/>
+    </g>
+
+    <!-- 6. Gear & Tools / Operation Icon -->
+    <g id="ico-tools">
+      <circle cx="11" cy="11" r="9" fill="#F0FDF4" stroke="#059669" stroke-width="1.5"/>
+      <path d="M 7 15 L 15 7 M 9 6 L 12 9 M 10 16 L 16 10" stroke="#059669" stroke-width="1.6" stroke-linecap="round"/>
+      <circle cx="11" cy="11" r="2.5" fill="none" stroke="#059669" stroke-width="1.4"/>
+    </g>
+
+    <!-- 7. Book / Knowledge RAG Icon -->
+    <g id="ico-book">
+      <path d="M 2 4 C 6 2 11 4 11 4 C 11 4 16 2 20 4 V 18 C 16 16 11 18 11 18 C 11 18 6 16 2 18 Z" fill="#F5F3FF" stroke="#7C3AED" stroke-width="1.5"/>
+      <line x1="11" y1="4" x2="11" y2="18" stroke="#7C3AED" stroke-width="1.5"/>
+      <circle cx="16" cy="10" r="2.5" fill="none" stroke="#7C3AED" stroke-width="1.2"/>
+      <line x1="18" y1="12" x2="20" y2="14" stroke="#7C3AED" stroke-width="1.4" stroke-linecap="round"/>
+    </g>
+
+    <!-- 8. Gemini Synthesis Sparkle Icon -->
+    <g id="ico-sparkle">
+      <path d="M 11 1 C 11 6 16 11 21 11 C 16 11 11 16 11 21 C 11 16 6 11 1 11 C 6 11 11 6 11 1 Z" fill="#FFFBEB" stroke="#D97706" stroke-width="1.5"/>
+      <circle cx="11" cy="11" r="2" fill="#D97706"/>
+    </g>
+
+    <!-- 9. Validation Checkmark Shield -->
+    <g id="ico-verify">
+      <path d="M 10 1 L 19 4.5 V 11 C 19 16 15 19.5 10 21 C 5 19.5 1 11 1 11 V 4.5 Z" fill="#FAF5FF" stroke="#A855F7" stroke-width="1.5"/>
+      <polyline points="6,11 9,14 15,8" fill="none" stroke="#A855F7" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+    </g>
+
+    <!-- 10. Document Icon -->
+    <g id="ico-doc">
+      <path d="M 0 0 H 12 L 17 5 V 20 H 0 Z" fill="#F8FAFC" stroke="#64748B" stroke-width="1.3"/>
+      <polygon points="12,0 12,5 17,5" fill="#CBD5E1"/>
+      <line x1="3" y1="8" x2="13" y2="8" stroke="#94A3B8" stroke-width="1"/>
+      <line x1="3" y1="12" x2="13" y2="12" stroke="#94A3B8" stroke-width="1"/>
+    </g>
+
+    <!-- 11. Scissors / Chunker Icon -->
+    <g id="ico-scissors">
+      <circle cx="5" cy="5" r="3" fill="none" stroke="#0284C7" stroke-width="1.3"/>
+      <circle cx="5" cy="15" r="3" fill="none" stroke="#0284C7" stroke-width="1.3"/>
+      <line x1="8" y1="6" x2="17" y2="15" stroke="#0284C7" stroke-width="1.3"/>
+      <line x1="8" y1="14" x2="17" y2="5" stroke="#0284C7" stroke-width="1.3"/>
+    </g>
+
+    <!-- 12. Matrix / Embedding Vector Icon -->
+    <g id="ico-embed">
+      <rect x="0" y="0" width="20" height="20" rx="3" fill="#EFF6FF" stroke="#2563EB" stroke-width="1.3"/>
+      <circle cx="5" cy="5" r="1.2" fill="#2563EB"/>
+      <circle cx="10" cy="5" r="1.2" fill="#2563EB"/>
+      <circle cx="15" cy="5" r="1.2" fill="#2563EB"/>
+      <circle cx="5" cy="10" r="1.2" fill="#2563EB"/>
+      <circle cx="10" cy="10" r="1.2" fill="#2563EB"/>
+      <circle cx="15" cy="10" r="1.2" fill="#2563EB"/>
+      <circle cx="5" cy="15" r="1.2" fill="#2563EB"/>
+      <circle cx="10" cy="15" r="1.2" fill="#2563EB"/>
+      <circle cx="15" cy="15" r="1.2" fill="#2563EB"/>
+    </g>
+
+    <!-- 13. UI Card / Payload Icon -->
+    <g id="ico-stream">
+      <rect x="0" y="0" width="22" height="16" rx="2" fill="#F0FDF4" stroke="#059669" stroke-width="1.4"/>
+      <rect x="3" y="3" width="7" height="10" rx="1" fill="#059669"/>
+      <line x1="13" y1="5" x2="19" y2="5" stroke="#059669" stroke-width="1.4" stroke-linecap="round"/>
+      <line x1="13" y1="9" x2="18" y2="9" stroke="#059669" stroke-width="1.2" stroke-linecap="round"/>
+      <line x1="13" y1="12" x2="16" y2="12" stroke="#059669" stroke-width="1.2" stroke-linecap="round"/>
+    </g>
+
+    <!-- 14. Operator / HITL Icon -->
+    <g id="ico-hitl">
+      <circle cx="11" cy="7" r="4.5" fill="#FEF2F2" stroke="#DC2626" stroke-width="1.4"/>
+      <path d="M 3 19 C 3 14 7 13 11 13 C 15 13 19 14 19 19" fill="#FEF2F2" stroke="#DC2626" stroke-width="1.4"/>
+      <line x1="17" y1="4" x2="21" y2="8" stroke="#DC2626" stroke-width="1.8" stroke-linecap="round"/>
+    </g>
+  </defs>
+
+  <!-- Background -->
+  <rect width="1380" height="780" fill="#FFFFFF"/>
+  <rect x="10" y="10" width="1360" height="760" rx="6" fill="#FFFFFF" stroke="#E2E8F0" stroke-width="1.4"/>
+
+  <!-- Blueprint Header -->
+  <g transform="translate(32, 28)">
+    <rect x="0" y="0" width="4" height="20" fill="#2563EB" rx="2"/>
+    <text x="14" y="16" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="15" font-weight="700" fill="#0F172A">
+      NEXUS LOGISTICS CHATBOT AI • SYSTEM ARCHITECTURE &amp; DATA PIPELINE
+    </text>
+    <text x="780" y="16" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="11" font-weight="500" fill="#64748B">
+      NestJS · LangGraph Cyclic StateGraph · 4-Tier Memory · Carrier Domain Microservices
+    </text>
+  </g>
+
+  <!-- ========================================================================= -->
+  <!-- 1. INGRESS & GATEWAY LAYER (Top Left, Y: 60 -> 122)                       -->
+  <!-- ========================================================================= -->
+
+  <!-- Client App -->
+  <g transform="translate(32, 60)">
+    <rect x="0" y="0" width="130" height="58" rx="5" fill="#F8FAFC" stroke="#0F172A" stroke-width="1.5"/>
+    <rect x="0" y="0" width="130" height="3" rx="1.5" fill="#2563EB"/>
+    <use href="#ico-client" x="10" y="18"/>
+    <text x="40" y="27" font-family="sans-serif" font-size="11" font-weight="700" fill="#0F172A">Client App</text>
+    <text x="40" y="44" font-family="monospace" font-size="8.5" fill="#2563EB">FloatingWidget</text>
+  </g>
+
+  <!-- Arrow Client -> ChatController -->
+  <path d="M 162 89 L 195 89" stroke="#1E293B" stroke-width="1.5" marker-end="url(#arr)"/>
+  <text x="178" y="82" text-anchor="middle" font-family="monospace" font-size="8" fill="#64748B">HTTP</text>
+
+  <!-- ChatController -->
+  <g transform="translate(195, 60)">
+    <rect x="0" y="0" width="165" height="58" rx="5" fill="#F8FAFC" stroke="#0F172A" stroke-width="1.5"/>
+    <rect x="0" y="0" width="165" height="3" rx="1.5" fill="#0F172A"/>
+    <use href="#ico-gateway" x="10" y="18"/>
+    <text x="40" y="26" font-family="sans-serif" font-size="11" font-weight="700" fill="#0F172A">ChatController</text>
+    <text x="40" y="42" font-family="monospace" font-size="8" fill="#0284C7">/message · /stream (SSE)</text>
+  </g>
+
+  <!-- Arrow Controller -> ChatService -->
+  <path d="M 360 89 L 395 89" stroke="#1E293B" stroke-width="1.5" marker-end="url(#arr)"/>
+
+  <!-- ChatService -->
+  <g transform="translate(395, 60)">
+    <rect x="0" y="0" width="135" height="58" rx="5" fill="#F8FAFC" stroke="#0F172A" stroke-width="1.5"/>
+    <rect x="0" y="0" width="135" height="3" rx="1.5" fill="#0F172A"/>
+    <circle cx="20" cy="29" r="9" fill="#F1F5F9" stroke="#475563" stroke-width="1.2"/>
+    <circle cx="20" cy="29" r="3" fill="#475563"/>
+    <text x="36" y="26" font-family="sans-serif" font-size="11" font-weight="700" fill="#0F172A">ChatService</text>
+    <text x="36" y="42" font-family="monospace" font-size="8" fill="#7C3AED">Session Manager</text>
+  </g>
+
+  <!-- Arrow ChatService <-> Redis Session Store -->
+  <path d="M 530 89 L 565 89" stroke="#7C3AED" stroke-width="1.4" stroke-dasharray="4,3" marker-end="url(#arrPurple)"/>
+
+  <!-- 4-Tier Session Store -->
+  <g transform="translate(565, 58)">
+    <rect x="0" y="0" width="220" height="62" rx="5" fill="#F5F3FF" stroke="#7C3AED" stroke-width="1.3"/>
+    <use href="#ico-db" x="10" y="18"/>
+    <text x="44" y="24" font-family="sans-serif" font-size="10.5" font-weight="700" fill="#5B21B6">4-Tier Session Store</text>
+    <text x="44" y="38" font-family="monospace" font-size="8" fill="#1E293B">Sliding · Slot · MemGPT</text>
+    <text x="44" y="51" font-family="monospace" font-size="8" fill="#7C3AED">Redis TTL 24h · MemorySaver</text>
+  </g>
+
+  <!-- ========================================================================= -->
+  <!-- 2. OFFLINE INGESTION PIPELINE (Top Right, Y: 58 -> 120)                    -->
+  <!-- ========================================================================= -->
+  <g transform="translate(815, 58)">
+    <rect x="0" y="0" width="535" height="62" rx="5" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.2" stroke-dasharray="5,3"/>
+    <text x="12" y="16" font-family="sans-serif" font-size="8.5" font-weight="700" fill="#475563">INGESTION PIPELINE (/api/v1/chat/ingest)</text>
+
+    <!-- SOP Doc -->
+    <g transform="translate(12, 22)">
+      <rect x="0" y="0" width="95" height="32" rx="3" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1"/>
+      <use href="#ico-doc" x="6" y="6"/>
+      <text x="28" y="20" font-family="monospace" font-size="8" fill="#1E293B">9 SOP .md</text>
+    </g>
+
+    <path d="M 107 38 L 124 38" stroke="#94A3B8" stroke-width="1.2" marker-end="url(#arr)"/>
+
+    <!-- Chunker -->
+    <g transform="translate(124, 22)">
+      <rect x="0" y="0" width="105" height="32" rx="3" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1"/>
+      <use href="#ico-scissors" x="6" y="6"/>
+      <text x="28" y="20" font-family="monospace" font-size="8" fill="#1E293B">Chunker(59ch)</text>
+    </g>
+
+    <path d="M 229 38 L 246 38" stroke="#94A3B8" stroke-width="1.2" marker-end="url(#arr)"/>
+
+    <!-- Embedding -->
+    <g transform="translate(246, 22)">
+      <rect x="0" y="0" width="125" height="32" rx="3" fill="#F8FAFC" stroke="#2563EB" stroke-width="1"/>
+      <use href="#ico-embed" x="6" y="6"/>
+      <text x="30" y="20" font-family="monospace" font-size="8" fill="#2563EB">gemini-3072D</text>
+    </g>
+
+    <path d="M 371 38 L 388 38" stroke="#94A3B8" stroke-width="1.2" marker-end="url(#arr)"/>
+
+    <!-- VectorStore -->
+    <g transform="translate(388, 22)">
+      <rect x="0" y="0" width="135" height="32" rx="3" fill="#F0FDF4" stroke="#059669" stroke-width="1.2"/>
+      <use href="#ico-db" x="6" y="4" transform="scale(0.85)"/>
+      <text x="32" y="20" font-family="monospace" font-size="8" font-weight="700" fill="#065F46">VectorStore (RAM)</text>
+    </g>
+  </g>
+
+  <!-- ========================================================================= -->
+  <!-- 3. LANGGRAPH CYCLIC STATEGRAPH CONTAINER (Center, Y: 145 -> 590)           -->
+  <!-- ========================================================================= -->
+  <g transform="translate(32, 145)">
+    <!-- Container Outline -->
+    <rect x="0" y="0" width="940" height="435" rx="6" fill="#FAFCFF" stroke="#0F172A" stroke-width="1.6"/>
+    
+    <!-- Title Badge -->
+    <rect x="14" y="-10" width="365" height="20" rx="3" fill="#0F172A"/>
+    <text x="196" y="4" text-anchor="middle" font-family="sans-serif" font-size="10" font-weight="700" fill="#FFFFFF">
+      LangGraph StateGraph Runtime (HmasStateAnnotation)
+    </text>
+
+    <!-- START -->
+    <circle cx="42" cy="42" r="12" fill="#0F172A"/>
+    <text x="42" y="46" text-anchor="middle" font-family="sans-serif" font-size="7" font-weight="800" fill="#FFFFFF">START</text>
+
+    <!-- Edge: START -> stage0_guardrail -->
+    <path d="M 54 42 L 80 42" stroke="#0F172A" stroke-width="1.5" marker-end="url(#arr)"/>
+
+    <!-- NODE 0: stage0_guardrail -->
+    <g transform="translate(80, 16)">
+      <rect x="0" y="0" width="175" height="52" rx="5" fill="#FEF2F2" stroke="#DC2626" stroke-width="1.4"/>
+      <use href="#ico-shield" x="8" y="15"/>
+      <text x="34" y="24" font-family="monospace" font-size="10.5" font-weight="700" fill="#991B1B">stage0_guardrail</text>
+      <text x="34" y="42" font-family="monospace" font-size="8" fill="#DC2626">OWASP · PII · 70kg Ceiling</text>
+    </g>
+
+    <!-- Edge: Guardrail (Safe) -> supervisor_plan -->
+    <path d="M 255 42 L 310 42" stroke="#059669" stroke-width="1.5" marker-end="url(#arrGreen)"/>
+    <rect x="270" y="34" width="30" height="14" fill="#FAFCFF"/>
+    <text x="285" y="44" text-anchor="middle" font-family="monospace" font-size="7.5" font-weight="700" fill="#059669">safe</text>
+
+    <!-- Edge: Guardrail (Violated) -> supervisor_synthesize (direct bypass) -->
+    <path d="M 165 68 L 165 250 L 290 250" stroke="#DC2626" stroke-width="1.4" stroke-dasharray="4,3" fill="none" marker-end="url(#arrRed)"/>
+    <rect x="135" y="145" width="44" height="14" fill="#FAFCFF"/>
+    <text x="157" y="155" text-anchor="middle" font-family="monospace" font-size="7.5" font-weight="700" fill="#DC2626">violated</text>
+
+    <!-- NODE 1: supervisor_plan -->
+    <g transform="translate(310, 16)">
+      <rect x="0" y="0" width="205" height="52" rx="5" fill="#EFF6FF" stroke="#2563EB" stroke-width="1.4"/>
+      <use href="#ico-compass" x="8" y="15"/>
+      <text x="36" y="24" font-family="monospace" font-size="10.5" font-weight="700" fill="#1E40AF">supervisor_plan</text>
+      <text x="36" y="42" font-family="monospace" font-size="8" fill="#2563EB">SupervisorExecutionPlan</text>
+    </g>
+
+    <!-- Plan Routing Edges -->
+    <path d="M 365 68 L 365 100 L 175 100 L 175 118" stroke="#059669" stroke-width="1.5" fill="none" marker-end="url(#arrGreen)"/>
+    <rect x="215" y="92" width="85" height="14" fill="#FAFCFF"/>
+    <text x="257" y="102" text-anchor="middle" font-family="monospace" font-size="7.5" font-weight="700" fill="#059669">OPERATION_AGENT</text>
+
+    <path d="M 465 68 L 465 100 L 675 100 L 675 118" stroke="#7C3AED" stroke-width="1.5" fill="none" marker-end="url(#arrPurple)"/>
+    <rect x="525" y="92" width="85" height="14" fill="#FAFCFF"/>
+    <text x="567" y="102" text-anchor="middle" font-family="monospace" font-size="7.5" font-weight="700" fill="#7C3AED">KNOWLEDGE_AGENT</text>
+
+    <path d="M 412 68 L 412 220" stroke="#2563EB" stroke-width="1.2" stroke-dasharray="4,3" fill="none" marker-end="url(#arrBlue)"/>
+    <rect x="392" y="145" width="40" height="14" fill="#FAFCFF"/>
+    <text x="412" y="155" text-anchor="middle" font-family="monospace" font-size="7.5" font-weight="700" fill="#2563EB">direct</text>
+
+    <!-- NODE 2: operation_agent -->
+    <g transform="translate(45, 118)">
+      <rect x="0" y="0" width="260" height="66" rx="5" fill="#F0FDF4" stroke="#059669" stroke-width="1.4"/>
+      <use href="#ico-tools" x="8" y="12"/>
+      <text x="36" y="26" font-family="monospace" font-size="10.5" font-weight="700" fill="#065F46">operation_agent</text>
+      <text x="36" y="46" font-family="monospace" font-size="8" fill="#059669">9 REST Tools (:3002, :3004, :3005)</text>
+    </g>
+
+    <!-- DYNAMIC HANDOFF: Operation -> Knowledge -->
+    <path d="M 305 151 L 525 151" stroke="#0284C7" stroke-width="1.5" stroke-dasharray="4,2" marker-end="url(#arrBlue)"/>
+    <rect x="375" y="143" width="80" height="14" fill="#FAFCFF"/>
+    <text x="415" y="153" text-anchor="middle" font-family="monospace" font-size="7.5" font-weight="700" fill="#0284C7">handoff (damage)</text>
+
+    <!-- NODE 3: knowledge_agent -->
+    <g transform="translate(525, 118)">
+      <rect x="0" y="0" width="260" height="66" rx="5" fill="#F5F3FF" stroke="#7C3AED" stroke-width="1.4"/>
+      <use href="#ico-book" x="8" y="12"/>
+      <text x="36" y="26" font-family="monospace" font-size="10.5" font-weight="700" fill="#5B21B6">knowledge_agent</text>
+      <text x="36" y="46" font-family="monospace" font-size="8" fill="#7C3AED">Hybrid-RAG (Dense 0.70 + BM25 0.35)</text>
+    </g>
+
+    <!-- Feed Workers into supervisor_synthesize -->
+    <path d="M 175 184 L 175 210 L 330 210 L 330 220" stroke="#059669" stroke-width="1.4" fill="none" marker-end="url(#arrGreen)"/>
+    <path d="M 655 184 L 655 210 L 510 210 L 510 220" stroke="#7C3AED" stroke-width="1.4" fill="none" marker-end="url(#arrPurple)"/>
+
+    <!-- NODE 4: supervisor_synthesize -->
+    <g transform="translate(290, 220)">
+      <rect x="0" y="0" width="260" height="64" rx="5" fill="#FFFBEB" stroke="#D97706" stroke-width="1.4"/>
+      <use href="#ico-sparkle" x="8" y="12"/>
+      <text x="36" y="26" font-family="monospace" font-size="10.5" font-weight="700" fill="#92400E">supervisor_synthesize</text>
+      <text x="36" y="46" font-family="monospace" font-size="8" fill="#D97706">Multi-LLM (Gemini 2.5 + Groq LPU)</text>
+    </g>
+
+    <!-- Synthesize -> Validation Gate -->
+    <path d="M 420 284 L 420 318" stroke="#1E293B" stroke-width="1.5" marker-end="url(#arr)"/>
+    <rect x="385" y="295" width="70" height="14" fill="#FAFCFF"/>
+    <text x="420" y="305" text-anchor="middle" font-family="monospace" font-size="7.5" font-weight="700" fill="#475563">draftAnswer</text>
+
+    <!-- NODE 5: validation_gate -->
+    <g transform="translate(290, 318)">
+      <rect x="0" y="0" width="260" height="64" rx="5" fill="#FAF5FF" stroke="#A855F7" stroke-width="1.4"/>
+      <use href="#ico-verify" x="8" y="12"/>
+      <text x="36" y="26" font-family="monospace" font-size="10.5" font-weight="700" fill="#6B21A8">validation_gate</text>
+      <text x="36" y="46" font-family="monospace" font-size="8" fill="#6B21A8">PII/BOLA Guard (Nemotron 30B)</text>
+    </g>
+
+    <!-- REFLEXION LOOPBACK ARROW -->
+    <path d="M 290 350 L 230 350 L 230 252 L 290 252" stroke="#DC2626" stroke-width="1.8" stroke-dasharray="4,3" fill="none" marker-end="url(#arrRed)"/>
+    <rect x="175" y="292" width="105" height="16" rx="3" fill="#FEF2F2" stroke="#DC2626" stroke-width="1"/>
+    <text x="227" y="303" text-anchor="middle" font-family="monospace" font-size="7.5" font-weight="700" fill="#991B1B">Reflexion (count &lt;= 1)</text>
+
+    <!-- Validation -> END -->
+    <path d="M 550 350 L 635 350" stroke="#059669" stroke-width="1.6" marker-end="url(#arrGreen)"/>
+    <rect x="572" y="341" width="44" height="14" fill="#FAFCFF"/>
+    <text x="594" y="351" text-anchor="middle" font-family="monospace" font-size="8" font-weight="700" fill="#059669">approved</text>
+
+    <!-- END NODE -->
+    <circle cx="655" cy="350" r="13" fill="#0F172A"/>
+    <circle cx="655" cy="350" r="16" fill="none" stroke="#0F172A" stroke-width="1.4"/>
+    <text x="655" y="354" text-anchor="middle" font-family="sans-serif" font-size="7.5" font-weight="800" fill="#FFFFFF">END</text>
+
+    <!-- Sleek Shared State Bus (Clear of bottom egress lines) -->
+    <g transform="translate(710, 190)">
+      <rect x="0" y="0" width="205" height="128" rx="5" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1"/>
+      <rect x="0" y="0" width="205" height="22" rx="4" fill="#F1F5F9"/>
+      <text x="12" y="15" font-family="monospace" font-size="8.5" font-weight="700" fill="#334155">HmasState Channels</text>
+      
+      <!-- Row 1 -->
+      <g transform="translate(10, 28)">
+        <rect x="0" y="0" width="85" height="20" rx="3" fill="#EFF6FF" stroke="#BFDBFE" stroke-width="1"/>
+        <text x="42" y="13" text-anchor="middle" font-family="monospace" font-size="7.5" fill="#1E40AF">session / slot</text>
+
+        <rect x="95" y="0" width="85" height="20" rx="3" fill="#EFF6FF" stroke="#BFDBFE" stroke-width="1"/>
+        <text x="137" y="13" text-anchor="middle" font-family="monospace" font-size="7.5" fill="#1E40AF">routedPlan</text>
+      </g>
+
+      <!-- Row 2 -->
+      <g transform="translate(10, 52)">
+        <rect x="0" y="0" width="85" height="20" rx="3" fill="#F0FDF4" stroke="#BBF7D0" stroke-width="1"/>
+        <text x="42" y="13" text-anchor="middle" font-family="monospace" font-size="7.5" fill="#065F46">toolsContext</text>
+
+        <rect x="95" y="0" width="85" height="20" rx="3" fill="#F5F3FF" stroke="#DDD6FE" stroke-width="1"/>
+        <text x="137" y="13" text-anchor="middle" font-family="monospace" font-size="7.5" fill="#5B21B6">ragContext</text>
+      </g>
+
+      <!-- Row 3 -->
+      <g transform="translate(10, 76)">
+        <rect x="0" y="0" width="85" height="20" rx="3" fill="#FFFBEB" stroke="#FDE68A" stroke-width="1"/>
+        <text x="42" y="13" text-anchor="middle" font-family="monospace" font-size="7.5" fill="#92400E">draftAnswer</text>
+
+        <rect x="95" y="0" width="85" height="20" rx="3" fill="#FAF5FF" stroke="#E9D5FF" stroke-width="1"/>
+        <text x="137" y="13" text-anchor="middle" font-family="monospace" font-size="7.5" fill="#6B21A8">validation</text>
+      </g>
+
+      <!-- Row 4 footer -->
+      <g transform="translate(10, 100)">
+        <rect x="0" y="0" width="180" height="18" rx="3" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1"/>
+        <text x="90" y="12" text-anchor="middle" font-family="sans-serif" font-size="7" font-weight="600" fill="#2563EB">Deterministic State Reducers</text>
+      </g>
+    </g>
+  </g>
+
+  <!-- Connect Ingestion VectorStore -> Knowledge Agent (Clean top corridor) -->
+  <path d="M 1270 86 L 1355 86 L 1355 135 L 750 135 L 750 263" stroke="#059669" stroke-width="1.2" stroke-dasharray="4,3" fill="none" marker-end="url(#arrGreen)"/>
+  <rect x="990" y="127" width="115" height="14" fill="#FFFFFF"/>
+  <text x="1047" y="137" text-anchor="middle" font-family="monospace" font-size="7.5" fill="#059669">hybridSearch (3072-D)</text>
+
+  <!-- ========================================================================= -->
+  <!-- 4. OUTPUT SINKS & HANDOVER (Right Column, X: 1000 -> 1350)                -->
+  <!-- ========================================================================= -->
+
+  <!-- Branch A: Response Formatter -->
+  <g transform="translate(1005, 160)">
+    <rect x="0" y="0" width="345" height="185" rx="6" fill="#FFFFFF" stroke="#059669" stroke-width="1.5"/>
+    <rect x="0" y="0" width="345" height="4" rx="2" fill="#059669"/>
+    <use href="#ico-stream" x="14" y="16"/>
+    <text x="44" y="24" font-family="sans-serif" font-size="11.5" font-weight="700" fill="#065F46">ResponseFormatterService</text>
+    <text x="44" y="40" font-family="monospace" font-size="8" fill="#64748B">cleanBotFormatting() · P95: 3.71s</text>
+
+    <!-- Visual Output Badges -->
+    <rect x="14" y="52" width="317" height="34" rx="4" fill="#F0FDF4" stroke="#BBF7D0" stroke-width="1"/>
+    <text x="24" y="73" font-family="monospace" font-size="8.5" font-weight="700" fill="#065F46">📦 Live Shipment Cards (Status, Shipper, ETA)</text>
+
+    <rect x="14" y="94" width="317" height="34" rx="4" fill="#F0F9FF" stroke="#BAE6FD" stroke-width="1"/>
+    <text x="24" y="115" font-family="monospace" font-size="8.5" font-weight="700" fill="#0369A1">📖 Legal Citations (Postal Law §24, BBBT)</text>
+
+    <rect x="14" y="136" width="317" height="34" rx="4" fill="#FFFBEB" stroke="#FDE68A" stroke-width="1"/>
+    <text x="24" y="157" font-family="monospace" font-size="8.5" font-weight="700" fill="#92400E">🔘 Action Chips ([Redelivery], [Claim])</text>
+
+    <text x="14" y="184" font-family="monospace" font-size="7.5" font-weight="700" fill="#059669">➔ Streamed back to Client via SSE</text>
+  </g>
+
+  <!-- Branch B: HITL CSKH / Claims Desk -->
+  <g transform="translate(1005, 375)">
+    <rect x="0" y="0" width="345" height="185" rx="6" fill="#FFFFFF" stroke="#DC2626" stroke-width="1.5"/>
+    <rect x="0" y="0" width="345" height="4" rx="2" fill="#DC2626"/>
+    <use href="#ico-hitl" x="14" y="16"/>
+    <text x="44" y="24" font-family="sans-serif" font-size="11.5" font-weight="700" fill="#991B1B">HITL Escalation Desk</text>
+    <text x="44" y="40" font-family="monospace" font-size="8" fill="#64748B">Claims Operations Portal (:3004 / :3000)</text>
+
+    <!-- Proof Badges -->
+    <rect x="14" y="52" width="317" height="34" rx="4" fill="#FEF2F2" stroke="#FECACA" stroke-width="1"/>
+    <text x="24" y="73" font-family="monospace" font-size="8.5" font-weight="700" fill="#991B1B">1. 3-Evidence Proof (CCTV, Photo, Seal Bill)</text>
+
+    <rect x="14" y="94" width="317" height="34" rx="4" fill="#FEF2F2" stroke="#FECACA" stroke-width="1"/>
+    <text x="24" y="115" font-family="monospace" font-size="8.5" font-weight="700" fill="#991B1B">2. 24h Dispute Hearing Window (Scan Audit)</text>
+
+    <rect x="14" y="136" width="317" height="34" rx="4" fill="#FEF2F2" stroke="#FECACA" stroke-width="1"/>
+    <text x="24" y="157" font-family="monospace" font-size="8.5" font-weight="700" fill="#991B1B">3. QA Human Adjudication (Signoff · No AI Drift)</text>
+
+    <text x="14" y="184" font-family="monospace" font-size="7.5" font-weight="700" fill="#DC2626">➔ Escalated to /claims (:3004)</text>
+  </g>
+
+  <!-- Connect END Node to Output Sinks (clean corridor well below State Channels) -->
+  <path d="M 703 495 L 720 495 L 720 520 L 980 520 L 980 252 L 1005 252" stroke="#059669" stroke-width="1.6" fill="none" marker-end="url(#arrGreen)"/>
+  <rect x="850" y="512" width="80" height="15" fill="#FFFFFF"/>
+  <text x="890" y="523" text-anchor="middle" font-family="monospace" font-size="8" font-weight="700" fill="#059669">stream response</text>
+
+  <path d="M 980 520 L 1005 520" stroke="#DC2626" stroke-width="1.6" marker-end="url(#arrRed)"/>
+  <rect x="940" y="511" width="55" height="15" fill="#FFFFFF"/>
+  <text x="967" y="522" text-anchor="middle" font-family="monospace" font-size="8" font-weight="700" fill="#DC2626">escalate</text>
+
+  <!-- Outer loopback: Response Formatter -> Client via SSE (clean perimeter highway) -->
+  <path d="M 1350 252 L 1365 252 L 1365 605 L 20 605 L 20 89 L 32 89" stroke="#059669" stroke-width="1.4" stroke-dasharray="5,4" fill="none" marker-end="url(#arrGreen)"/>
+  <rect x="520" y="595" width="240" height="20" rx="3" fill="#FFFFFF" stroke="#059669" stroke-width="1"/>
+  <text x="640" y="609" text-anchor="middle" font-family="monospace" font-size="8.5" font-weight="700" fill="#059669">SSE Token Stream (event: metadata · token · done)</text>
+
+  <!-- ========================================================================= -->
+  <!-- METRICS FOOTER BAR (Y: 635 -> 675)                                        -->
+  <!-- ========================================================================= -->
+  <g transform="translate(32, 635)">
+    <rect x="0" y="0" width="1318" height="40" rx="5" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="1.2"/>
+    <text x="20" y="25" font-family="sans-serif" font-size="9.5" font-weight="700" fill="#0F172A">CORE METRICS:</text>
+    <text x="120" y="25" font-family="monospace" font-size="9" fill="#2563EB">Tests: 160/160 PASS (100%)</text>
+    <text x="340" y="25" font-family="monospace" font-size="9" fill="#059669">P95 Latency: 3.71s</text>
+    <text x="530" y="25" font-family="monospace" font-size="9" fill="#7C3AED">Cost: ~5.1 VND/Query</text>
+    <text x="730" y="25" font-family="monospace" font-size="9" fill="#D97706">Readiness: 89%</text>
+    <text x="930" y="25" font-family="monospace" font-size="9" fill="#475563">StateGraph: LangGraph HMAS (NeurIPS '23)</text>
+  </g>
+
+  <!-- Subtitle -->
+  <text x="690" y="705" text-anchor="middle" font-family="sans-serif" font-size="10.5" font-weight="500" fill="#94A3B8">
+    IUH FACULTY OF INFORMATION TECHNOLOGY • GRADUATION THESIS SOFTWARE ARCHITECTURE SPECIFICATION
+  </text>
+</svg>

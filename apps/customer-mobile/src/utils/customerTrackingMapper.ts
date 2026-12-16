@@ -2,6 +2,7 @@ import type { ShipmentResponse } from '../services/api/shipment.api';
 import type { TimelineEventResponse, UnifiedTrackingResponse } from '../services/api/tracking.api';
 import type { OrderModel, ShipmentStatus, TrackingEvent } from '../types';
 import { resolveHubFullAddress } from './hubResolver';
+import { resolveOrderPayment } from './shippingPayment';
 
 /**
  * Normalizes any MinIO image URL (including internal docker aliases or IP hosts)
@@ -75,9 +76,7 @@ function extractCourierInfo(ev: TimelineEventResponse): string | null {
                     actorStr.match(/Nhân\s+viên\s+([^\s|-]+(?:\s+[^\s|-]+)*)/i);
 
   if (nameMatch || phoneMatch) {
-    const name = nameMatch ? nameMatch[1].trim() : 'Nguyễn Văn A';
-    const phone = phoneMatch ? phoneMatch[0] : '0987654321';
-    return `${name} - SĐT: ${phone}`;
+    return [nameMatch?.[1].trim(), phoneMatch ? `SĐT: ${phoneMatch[0]}` : null].filter(Boolean).join(' - ');
   }
 
   return null;
@@ -384,6 +383,12 @@ export function mapTrackingToCustomerOrderModel(
     metaPodImageUrl,
   );
 
+  const resolvedPay = resolveOrderPayment(
+    meta,
+    Number(meta.estimatedFee || meta.shippingFee || meta.service?.fee || meta.pricing?.totalFee) || 18000,
+    Number(meta.codAmount || pkg.codAmount) || 0,
+  );
+
   return {
     id: shipment?.id || res.shipmentCode,
     code: res.shipmentCode,
@@ -412,8 +417,13 @@ export function mapTrackingToCustomerOrderModel(
     itemName: pkg.itemName || pkg.itemType || 'Hàng hóa bưu gửi',
     weightKg: Number(pkg.weightKg) || 0.5,
     declaredValueVnd: Number(pkg.declaredValue) || 0,
-    codAmountVnd: Number(meta.codAmount || pkg.codAmount) || 0,
-    shippingFeeVnd: Number(meta.estimatedFee || meta.shippingFee || meta.service?.fee || meta.pricing?.totalFee) || 18000,
+    codAmountVnd: resolvedPay.codAmount,
+    shippingFeeVnd: resolvedPay.shippingFee,
+    payerType: resolvedPay.payerType,
+    shippingPaymentMethod: resolvedPay.shippingPaymentMethod,
+    shippingPaymentStatus: resolvedPay.shippingPaymentStatus,
+    receiverPayableVnd: resolvedPay.receiverPayableAmount,
+    isPayerReceiver: resolvedPay.payerType === 'RECEIVER',
     status: currentStatus,
     createdAt: shipment?.createdAt || res.current?.lastEventAt || new Date().toISOString(),
     updatedAt: shipment?.updatedAt || res.current?.updatedAt || new Date().toISOString(),
@@ -435,5 +445,8 @@ export function mapTrackingToCustomerOrderModel(
         isCurrent: true,
       },
     ],
+    courierId: meta.assignedCourier || meta.assignedCourierId || meta.courierId || meta.courier?.id || undefined,
+    metadata: meta,
+    courierAssignments: shipment?.courierAssignments,
   };
 }

@@ -1,3 +1,5 @@
+import { findHubForAddress } from '../../utils/hubMatching';
+import { resolveHubForAddress } from '../../utils/vietnamProvincesData';
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   KeyboardAvoidingView,
@@ -14,6 +16,8 @@ import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { Ionicons } from '@expo/vector-icons';
 
 import { AddressSelectorModal, type StructuredAddress } from '../../components/AddressSelectorModal';
+import { StandardLocationPickerModal } from '../../components/StandardLocationPickerModal';
+import { LocationPickerMapModal } from '../../components/LocationPickerMapModal';
 import { SavedAddressPickerModal } from '../../components/SavedAddressPickerModal';
 import { AppHeader } from '../../components/AppHeader';
 import { AppModal, type ModalVariant } from '../../components/common/AppModal';
@@ -22,14 +26,18 @@ import { PrimaryButton } from '../../components/PrimaryButton';
 import { StepIndicator } from '../../components/StepIndicator';
 import { MOCK_SHIPPING_SERVICES } from '../../mock/mockServices';
 import { computeFallbackPricing } from '../../utils/pricingCalculator';
+import { FALLBACK_VIETNAM_PROVINCES } from '../../utils/vietnamProvincesData';
 import type { RootStackParamList } from '../../navigation/types';
 import { ApiClientError } from '../../services/api/client';
 import { pricingApi, type PricingQuoteResponse } from '../../services/api/pricing.api';
 import { shipmentApi } from '../../services/api/shipment.api';
+import { bankAccountStore } from '../../store/bankAccountStore';
 import {
   DEFAULT_HUB_RECORDS,
   masterdataApi,
   type HubRecord,
+  type VietnamProvince,
+  type VietnamWard,
 } from '../../services/api/masterdata.api';
 import { authStore, useAuthSession } from '../../store/authStore';
 import { savedAddressStore } from '../../store/savedAddressStore';
@@ -137,14 +145,19 @@ export function CreateOrderScreen({ navigation, route }: Props): React.JSX.Eleme
       if (def) {
         setSenderName(def.name);
         setSenderPhone(def.phone);
+        const matchedHub = findHubForAddress(allHubs, def.province || '', def.ward || '', def.district || '');
+        const fallbackHub = resolveHubForAddress(def.province || '', def.ward || '', def.district || '');
+        const resolvedHubCode = matchedHub?.code || fallbackHub.hubCode;
+        const resolvedHubName = matchedHub?.name || fallbackHub.hubName;
+
         setSenderAddress({
           province: def.province || '',
           district: def.district || '',
           ward: def.ward || '',
           addressDetail: def.addressDetail || '',
           composedAddress: def.composedAddress || '',
-          hubCode: def.hubCode || '',
-          hubName: def.hubName || '',
+          hubCode: resolvedHubCode,
+          hubName: resolvedHubName,
           latitude: def.latitude,
           longitude: def.longitude,
         });
@@ -160,6 +173,214 @@ export function CreateOrderScreen({ navigation, route }: Props): React.JSX.Eleme
   const [receiverName, setReceiverName] = useState('');
   const [receiverPhone, setReceiverPhone] = useState('');
   const [receiverAddress, setReceiverAddress] = useState<StructuredAddress | null>(null);
+  const [receiverProvince, setReceiverProvince] = useState<VietnamProvince | null>(null);
+  const [receiverWard, setReceiverWard] = useState<VietnamWard | null>(null);
+  const [receiverHub, setReceiverHub] = useState<HubRecord | null>(null);
+  const [receiverDetailAddress, setReceiverDetailAddress] = useState<string>('');
+  const [showReceiverProvincePicker, setShowReceiverProvincePicker] = useState<boolean>(false);
+  const [showReceiverWardPicker, setShowReceiverWardPicker] = useState<boolean>(false);
+  const [showReceiverMapModal, setShowReceiverMapModal] = useState<boolean>(false);
+
+  // Sender details (Manual mode)
+  const [senderProvince, setSenderProvince] = useState<VietnamProvince | null>(null);
+  const [senderWard, setSenderWard] = useState<VietnamWard | null>(null);
+  const [senderHub, setSenderHub] = useState<HubRecord | null>(null);
+  const [senderDetailAddress, setSenderDetailAddress] = useState<string>('');
+  const [showSenderProvincePicker, setShowSenderProvincePicker] = useState<boolean>(false);
+  const [showSenderWardPicker, setShowSenderWardPicker] = useState<boolean>(false);
+  const [showSenderMapModal, setShowSenderMapModal] = useState<boolean>(false);
+
+  const handleSelectReceiverProvince = (p: VietnamProvince) => {
+    setReceiverProvince(p);
+    setReceiverWard(null);
+    setReceiverHub(null);
+    setReceiverAddress(null);
+  };
+
+  const handleSelectReceiverWardAndHub = (w: VietnamWard, h: HubRecord) => {
+    setReceiverWard(w);
+    setReceiverHub(h);
+    const cleanWard = w.wardName || w.name;
+    const cleanDistrict = w.district || '';
+    const composed = [receiverDetailAddress.trim(), cleanWard, cleanDistrict, receiverProvince?.name || h.province]
+      .filter(Boolean)
+      .join(', ');
+    setReceiverAddress({
+      province: receiverProvince?.name || h.province,
+      district: cleanDistrict,
+      ward: cleanWard,
+      addressDetail: receiverDetailAddress.trim(),
+      composedAddress: composed,
+      hubCode: h.code,
+      hubName: h.name,
+      latitude: h.latitude,
+      longitude: h.longitude,
+    });
+  };
+
+  const handleReceiverDetailAddressChange = (text: string) => {
+    setReceiverDetailAddress(text);
+    if (receiverProvince && receiverWard && receiverHub) {
+      const cleanWard = receiverWard.wardName || receiverWard.name;
+      const cleanDistrict = receiverWard.district || '';
+      const composed = [text.trim(), cleanWard, cleanDistrict, receiverProvince.name].filter(Boolean).join(', ');
+      setReceiverAddress({
+        province: receiverProvince.name,
+        district: cleanDistrict,
+        ward: cleanWard,
+        addressDetail: text.trim(),
+        composedAddress: composed,
+        hubCode: receiverHub.code,
+        hubName: receiverHub.name,
+        latitude: receiverAddress?.latitude || receiverHub.latitude,
+        longitude: receiverAddress?.longitude || receiverHub.longitude,
+      });
+    }
+  };
+
+  const handleConfirmReceiverFromMap = (res: {
+    province: string;
+    ward: string;
+    district?: string;
+    street: string;
+    composedAddress: string;
+    hubCode: string;
+    hubName: string;
+    latitude?: number;
+    longitude?: number;
+  }) => {
+    const foundProv = (FALLBACK_VIETNAM_PROVINCES.find(
+      (p) =>
+        p.name.toLowerCase().includes(res.province.toLowerCase()) ||
+        res.province.toLowerCase().includes(p.name.toLowerCase()),
+    ) as unknown as VietnamProvince) || null;
+    if (foundProv) setReceiverProvince(foundProv);
+    setReceiverWard({
+      code: Math.floor(Math.random() * 9000) + 1000,
+      name: res.district ? `${res.ward} (${res.district})` : res.ward,
+      wardName: res.ward,
+      district: res.district,
+      codename: 'map_ward',
+      provinceCode: foundProv?.code || 1,
+    });
+    setReceiverDetailAddress(res.street);
+    const matchedHub = allHubs.find((h) => h.code === res.hubCode) || {
+      code: res.hubCode,
+      name: res.hubName,
+      province: res.province,
+      district: res.district,
+      ward: res.ward,
+      addressDetail: res.street,
+    };
+    setReceiverHub(matchedHub);
+    setReceiverAddress({
+      province: res.province,
+      district: res.district || '',
+      ward: res.ward,
+      addressDetail: res.street,
+      composedAddress: res.composedAddress,
+      hubCode: res.hubCode,
+      hubName: res.hubName,
+      latitude: res.latitude,
+      longitude: res.longitude,
+    });
+  };
+
+  const handleSelectSenderProvince = (p: VietnamProvince) => {
+    setSenderProvince(p);
+    setSenderWard(null);
+    setSenderHub(null);
+    setSenderAddress(null);
+  };
+
+  const handleSelectSenderWardAndHub = (w: VietnamWard, h: HubRecord) => {
+    setSenderWard(w);
+    setSenderHub(h);
+    const cleanWard = w.wardName || w.name;
+    const cleanDistrict = w.district || '';
+    const composed = [senderDetailAddress.trim(), cleanWard, cleanDistrict, senderProvince?.name || h.province]
+      .filter(Boolean)
+      .join(', ');
+    setSenderAddress({
+      province: senderProvince?.name || h.province,
+      district: cleanDistrict,
+      ward: cleanWard,
+      addressDetail: senderDetailAddress.trim(),
+      composedAddress: composed,
+      hubCode: h.code,
+      hubName: h.name,
+      latitude: h.latitude,
+      longitude: h.longitude,
+    });
+  };
+
+  const handleSenderDetailAddressChange = (text: string) => {
+    setSenderDetailAddress(text);
+    if (senderProvince && senderWard && senderHub) {
+      const cleanWard = senderWard.wardName || senderWard.name;
+      const cleanDistrict = senderWard.district || '';
+      const composed = [text.trim(), cleanWard, cleanDistrict, senderProvince.name].filter(Boolean).join(', ');
+      setSenderAddress({
+        province: senderProvince.name,
+        district: cleanDistrict,
+        ward: cleanWard,
+        addressDetail: text.trim(),
+        composedAddress: composed,
+        hubCode: senderHub.code,
+        hubName: senderHub.name,
+        latitude: senderAddress?.latitude || senderHub.latitude,
+        longitude: senderAddress?.longitude || senderHub.longitude,
+      });
+    }
+  };
+
+  const handleConfirmSenderFromMap = (res: {
+    province: string;
+    ward: string;
+    district?: string;
+    street: string;
+    composedAddress: string;
+    hubCode: string;
+    hubName: string;
+    latitude?: number;
+    longitude?: number;
+  }) => {
+    const foundProv = (FALLBACK_VIETNAM_PROVINCES.find(
+      (p) =>
+        p.name.toLowerCase().includes(res.province.toLowerCase()) ||
+        res.province.toLowerCase().includes(p.name.toLowerCase()),
+    ) as unknown as VietnamProvince) || null;
+    if (foundProv) setSenderProvince(foundProv);
+    setSenderWard({
+      code: Math.floor(Math.random() * 9000) + 1000,
+      name: res.district ? `${res.ward} (${res.district})` : res.ward,
+      wardName: res.ward,
+      district: res.district,
+      codename: 'map_ward',
+      provinceCode: foundProv?.code || 1,
+    });
+    setSenderDetailAddress(res.street);
+    const matchedHub = allHubs.find((h) => h.code === res.hubCode) || {
+      code: res.hubCode,
+      name: res.hubName,
+      province: res.province,
+      district: res.district,
+      ward: res.ward,
+      addressDetail: res.street,
+    };
+    setSenderHub(matchedHub);
+    setSenderAddress({
+      province: res.province,
+      district: res.district || '',
+      ward: res.ward,
+      addressDetail: res.street,
+      composedAddress: res.composedAddress,
+      hubCode: res.hubCode,
+      hubName: res.hubName,
+      latitude: res.latitude,
+      longitude: res.longitude,
+    });
+  };
 
   // Package & Service details
   const [itemName, setItemName] = useState('');
@@ -172,6 +393,8 @@ export function CreateOrderScreen({ navigation, route }: Props): React.JSX.Eleme
   const [codAmount, setCodAmount] = useState('');
 
   const [serviceId, setServiceId] = useState('STANDARD');
+  const [payerType, setPayerType] = useState<'SENDER' | 'RECEIVER'>('SENDER');
+  const [shippingPaymentMethod, setShippingPaymentMethod] = useState<'VIETQR' | 'CASH'>('VIETQR');
   const [extraCheckGoods, setExtraCheckGoods] = useState(true);
   const [extraInsurance, setExtraInsurance] = useState(false);
   const [notes, setNotes] = useState('');
@@ -191,14 +414,19 @@ export function CreateOrderScreen({ navigation, route }: Props): React.JSX.Eleme
       if (def && isMounted && !route.params?.prefilledSenderAddress) {
         setSenderName(def.name);
         setSenderPhone(def.phone);
+        const matchedHub = findHubForAddress(allHubs, def.province || '', def.ward || '', def.district || '');
+        const fallbackHub = resolveHubForAddress(def.province || '', def.ward || '', def.district || '');
+        const resolvedHubCode = matchedHub?.code || fallbackHub.hubCode;
+        const resolvedHubName = matchedHub?.name || fallbackHub.hubName;
+
         setSenderAddress({
           province: def.province || '',
           district: def.district || '',
           ward: def.ward || '',
           addressDetail: def.addressDetail || '',
           composedAddress: def.composedAddress || '',
-          hubCode: def.hubCode || '',
-          hubName: def.hubName || '',
+          hubCode: resolvedHubCode,
+          hubName: resolvedHubName,
           latitude: def.latitude,
           longitude: def.longitude,
         });
@@ -213,8 +441,66 @@ export function CreateOrderScreen({ navigation, route }: Props): React.JSX.Eleme
   useEffect(() => {
     const params = route.params;
     if (params) {
-      if (params.prefilledSenderAddress) setSenderAddress(params.prefilledSenderAddress);
-      if (params.prefilledReceiverAddress) setReceiverAddress(params.prefilledReceiverAddress);
+      if (params.prefilledSenderAddress) {
+        const s = params.prefilledSenderAddress;
+        setSenderAddress(s);
+        setSenderDetailAddress(s.addressDetail || '');
+        const matchedP = (FALLBACK_VIETNAM_PROVINCES.find(
+          (p) =>
+            p.name.toLowerCase().includes(s.province.toLowerCase()) ||
+            s.province.toLowerCase().includes(p.name.toLowerCase()),
+        ) as unknown as VietnamProvince) || null;
+        if (matchedP) {
+          setSenderProvince(matchedP);
+          setSenderWard({
+            code: 1,
+            name: s.district ? `${s.ward} (${s.district})` : s.ward,
+            wardName: s.ward,
+            district: s.district,
+            codename: 'prefilled_ward',
+            provinceCode: matchedP.code,
+          });
+        }
+        if (s.hubCode) {
+          const matchedH = allHubs.find((h) => h.code === s.hubCode) || {
+            code: s.hubCode,
+            name: s.hubName || 'Bưu cục gửi',
+            province: s.province,
+            addressDetail: s.addressDetail,
+          };
+          setSenderHub(matchedH);
+        }
+      }
+      if (params.prefilledReceiverAddress) {
+        const r = params.prefilledReceiverAddress;
+        setReceiverAddress(r);
+        setReceiverDetailAddress(r.addressDetail || '');
+        const matchedP = (FALLBACK_VIETNAM_PROVINCES.find(
+          (p) =>
+            p.name.toLowerCase().includes(r.province.toLowerCase()) ||
+            r.province.toLowerCase().includes(p.name.toLowerCase()),
+        ) as unknown as VietnamProvince) || null;
+        if (matchedP) {
+          setReceiverProvince(matchedP);
+          setReceiverWard({
+            code: 1,
+            name: r.district ? `${r.ward} (${r.district})` : r.ward,
+            wardName: r.ward,
+            district: r.district,
+            codename: 'prefilled_ward',
+            provinceCode: matchedP.code,
+          });
+        }
+        if (r.hubCode) {
+          const matchedH = allHubs.find((h) => h.code === r.hubCode) || {
+            code: r.hubCode,
+            name: r.hubName || 'Bưu cục nhận',
+            province: r.province,
+            addressDetail: r.addressDetail,
+          };
+          setReceiverHub(matchedH);
+        }
+      }
       if (params.prefilledWeightKg) setWeightKg(params.prefilledWeightKg);
       if (params.prefilledLengthCm) setLengthCm(params.prefilledLengthCm);
       if (params.prefilledWidthCm) setWidthCm(params.prefilledWidthCm);
@@ -222,7 +508,7 @@ export function CreateOrderScreen({ navigation, route }: Props): React.JSX.Eleme
       if (params.prefilledHasCod !== undefined) setHasCod(params.prefilledHasCod);
       if (params.prefilledCodAmount) setCodAmount(params.prefilledCodAmount);
     }
-  }, [route.params]);
+  }, [route.params, allHubs]);
 
   // Calculate pricing quote dynamically from live backend pricing-service with debounce
   useEffect(() => {
@@ -341,16 +627,18 @@ export function CreateOrderScreen({ navigation, route }: Props): React.JSX.Eleme
         showModal('Thiếu thông tin', 'Vui lòng chọn bưu cục tiếp nhận gửi hàng.');
         return;
       }
-      if (pickupMethod === 'PICKUP' && !senderAddress) {
-        showModal('Thiếu thông tin', 'Vui lòng chọn địa chỉ lấy hàng tại nhà.');
-        return;
+      if (pickupMethod === 'PICKUP') {
+        if (!senderAddress || !senderAddress.province || !senderAddress.ward || !senderAddress.addressDetail) {
+          showModal('Thiếu thông tin', 'Vui lòng chọn Tỉnh/Thành, Phường/Xã và nhập địa chỉ chi tiết lấy hàng.');
+          return;
+        }
       }
       if (!receiverName.trim() || !receiverPhone.trim()) {
         showModal('Thiếu thông tin', 'Vui lòng nhập tên và số điện thoại người nhận.');
         return;
       }
-      if (!receiverAddress) {
-        showModal('Thiếu thông tin', 'Vui lòng chọn địa chỉ người nhận.');
+      if (!receiverAddress || !receiverAddress.province || !receiverAddress.ward || !receiverAddress.addressDetail) {
+        showModal('Thiếu thông tin', 'Vui lòng chọn Tỉnh/Thành, Phường/Xã và nhập địa chỉ chi tiết người nhận.');
         return;
       }
       setStep(2);
@@ -441,8 +729,25 @@ export function CreateOrderScreen({ navigation, route }: Props): React.JSX.Eleme
           codAmount: hasCod ? Number(codAmount) || 0 : 0,
           deliveryNote: notes.trim() || null,
           estimatedFee: liveFee,
+          shippingFee: liveFee,
+          payerType,
+          payer: payerType,
+          paymentMethod: (payerType === 'RECEIVER' ? 'RECEIVER_COD' : shippingPaymentMethod) as 'VIETQR' | 'CASH' | 'RECEIVER_COD',
+          shippingPaymentMethod: (payerType === 'RECEIVER' ? 'RECEIVER_COD' : shippingPaymentMethod) as 'VIETQR' | 'CASH' | 'RECEIVER_COD',
+          shippingPaymentStatus: (payerType === 'RECEIVER' ? 'PAY_AT_DELIVERY' : 'UNPAID') as 'PAID' | 'UNPAID' | 'PAY_AT_DELIVERY',
+          payment: {
+            payer: payerType,
+            shippingFee: liveFee,
+            codAmount: hasCod ? Number(codAmount) || 0 : 0,
+            shippingPaymentMethod: (payerType === 'RECEIVER' ? 'RECEIVER_COD' : shippingPaymentMethod) as 'VIETQR' | 'CASH' | 'RECEIVER_COD',
+            shippingPaymentStatus: (payerType === 'RECEIVER' ? 'PAY_AT_DELIVERY' : 'UNPAID') as 'PAID' | 'UNPAID' | 'PAY_AT_DELIVERY',
+            receiverPayableAmount:
+              (hasCod ? Number(codAmount) || 0 : 0) + (payerType === 'RECEIVER' ? liveFee : 0),
+          },
           originHubCode: senderAddress.hubCode,
           destinationHubCode: receiverAddress.hubCode,
+          currentHubCode: senderAddress.hubCode,
+          currentLocation: senderAddress.hubCode,
           senderHubCode: senderAddress.hubCode,
           receiverHubCode: receiverAddress.hubCode,
           routing: {
@@ -462,11 +767,18 @@ export function CreateOrderScreen({ navigation, route }: Props): React.JSX.Eleme
               }
             : null,
           source: 'customer-mobile',
+          senderBankAccount: (await bankAccountStore.getBankAccount()) || undefined,
         };
 
         const createdShipment = await shipmentApi.createShipment(token, metadataPayload);
 
-        navigation.replace('CreateOrderSuccess', { orderCode: createdShipment.code });
+        navigation.replace('CreateOrderSuccess', {
+          orderCode: createdShipment.code,
+          shippingFeeVnd: liveFee,
+          codAmountVnd: hasCod ? Number(codAmount) || 0 : 0,
+          payerType,
+          shippingPaymentMethod: payerType === 'RECEIVER' ? 'RECEIVER_COD' : shippingPaymentMethod,
+        });
       } catch (error) {
         const msg = error instanceof ApiClientError ? error.message : 'Tạo vận đơn thất bại.';
         showModal('Lỗi tạo đơn', msg, 'error');
@@ -484,14 +796,59 @@ export function CreateOrderScreen({ navigation, route }: Props): React.JSX.Eleme
     }
   };
 
+  const handleGoToStep = (targetStep: number) => {
+    if (targetStep === step) return;
+    if (targetStep < step) {
+      // Cho phép ấn quay lại xem các bước trước tự do
+      setStep(targetStep);
+      return;
+    }
+    // Khi ấn tới bước tiếp theo, xác thực dữ liệu bước trước
+    if (targetStep === 2 && step === 1) {
+      if (!senderName.trim() || !senderPhone.trim()) {
+        showModal('Thiếu thông tin', 'Vui lòng nhập tên và số điện thoại người gửi.');
+        return;
+      }
+      if (!senderAddress) {
+        showModal('Thiếu thông tin', 'Vui lòng chọn địa chỉ / bưu cục gửi hàng.');
+        return;
+      }
+      if (!receiverName.trim() || !receiverPhone.trim()) {
+        showModal('Thiếu thông tin', 'Vui lòng nhập tên và số điện thoại người nhận.');
+        return;
+      }
+      if (!receiverAddress) {
+        showModal('Thiếu thông tin', 'Vui lòng chọn địa chỉ người nhận.');
+        return;
+      }
+      setStep(2);
+    } else if (targetStep === 3) {
+      if (step === 1) {
+        if (!senderName.trim() || !senderPhone.trim() || !senderAddress) {
+          showModal('Thiếu thông tin', 'Vui lòng điền đầy đủ thông tin gửi ở Bước 1.');
+          return;
+        }
+        if (!receiverName.trim() || !receiverPhone.trim() || !receiverAddress) {
+          showModal('Thiếu thông tin', 'Vui lòng điền đầy đủ thông tin nhận ở Bước 1.');
+          return;
+        }
+      }
+      if (!itemName.trim() || !weightKg.trim()) {
+        showModal('Thiếu thông tin', 'Vui lòng nhập tên hàng hóa và khối lượng ở Bước 2.');
+        return;
+      }
+      setStep(3);
+    }
+  };
+
   return (
     <KeyboardAvoidingView
       style={styles.flex}
-      behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-      keyboardVerticalOffset={Platform.OS === 'ios' ? 64 : 20}
+      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      keyboardVerticalOffset={Platform.OS === 'ios' ? 64 : 0}
     >
       <AppHeader title="Tạo đơn hàng mới" onBackPress={handlePrevStep} />
-      <StepIndicator currentStep={step} />
+      <StepIndicator currentStep={step} onStepPress={handleGoToStep} />
 
       <ScrollView
         contentContainerStyle={styles.container}
@@ -721,21 +1078,71 @@ export function CreateOrderScreen({ navigation, route }: Props): React.JSX.Eleme
                         required
                       />
 
-                      <Text style={styles.fieldLabel}>Địa chỉ lấy hàng mới (Chọn từ Database) *</Text>
+                      {/* TỈNH / THÀNH PHỐ GỬI */}
+                      <Text style={styles.fieldLabel}>Tỉnh / Thành phố lấy hàng *</Text>
                       <TouchableOpacity
-                        activeOpacity={0.8}
-                        style={[styles.addressBoxSelect, !senderAddress && styles.addressBoxUnselected]}
-                        onPress={() => setShowSenderAddressModal(true)}
+                        activeOpacity={0.7}
+                        style={styles.formPickerSelectBtn}
+                        onPress={() => setShowSenderProvincePicker(true)}
                       >
-                        {senderAddress ? (
-                          <View style={styles.addressBoxTextCol}>
-                            <Text style={styles.addressComposedText}>{senderAddress.composedAddress}</Text>
-                            <Text style={styles.addressHubText}>Bưu cục gửi: {senderAddress.hubName} [{senderAddress.hubCode}]</Text>
+                        <Text style={[styles.formPickerSelectText, !senderProvince && styles.formPickerPlaceholder]}>
+                          {senderProvince?.name || 'Chọn Tỉnh / Thành phố lấy hàng (34 Tỉnh/TP khả dụng)'}
+                        </Text>
+                        <Ionicons name="chevron-forward" size={18} color={colors.textMuted} />
+                      </TouchableOpacity>
+
+                      {/* PHƯỜNG / XÃ & BƯU CỤC LẤY HÀNG */}
+                      <Text style={styles.fieldLabel}>Phường / Xã & Bưu cục tiếp nhận *</Text>
+                      <TouchableOpacity
+                        activeOpacity={0.7}
+                        style={[styles.formPickerSelectBtn, !senderProvince && styles.formPickerSelectBtnDisabled]}
+                        disabled={!senderProvince}
+                        onPress={() => {
+                          if (senderProvince) setShowSenderWardPicker(true);
+                        }}
+                      >
+                        <Text style={[styles.formPickerSelectText, !senderWard && styles.formPickerPlaceholder]}>
+                          {senderWard
+                            ? `${senderWard.wardName || senderWard.name} - ${senderHub?.name || 'Bưu cục'} (${senderHub?.code || ''})`
+                            : senderProvince
+                            ? 'Chọn Phường / Xã & Bưu cục tiếp nhận'
+                            : 'Vui lòng chọn Tỉnh / Thành trước'}
+                        </Text>
+                        <Ionicons name="chevron-forward" size={18} color={colors.textMuted} />
+                      </TouchableOpacity>
+
+                      {/* ĐỊA CHỈ CHI TIẾT LẤY HÀNG */}
+                      <InputField
+                        label="Địa chỉ chi tiết lấy hàng (Số nhà, tên đường, tòa nhà...) *"
+                        placeholder="Ví dụ: 123 Nguyễn Trãi, Tòa Landmark 81..."
+                        value={senderDetailAddress}
+                        onChangeText={handleSenderDetailAddressChange}
+                        required
+                      />
+
+                      {/* BƯU CỤC TIẾP NHẬN GỬI */}
+                      {senderHub ? (
+                        <View style={styles.hubResolvedBanner}>
+                          <View style={styles.hubResolvedBannerHeader}>
+                            <Ionicons name="business" size={16} color={colors.primary} />
+                            <Text style={styles.hubResolvedBannerTitle}>Bưu cục tiếp nhận lấy hàng</Text>
                           </View>
-                        ) : (
-                          <Text style={styles.addressPlaceholderText}>+ Bấm để chọn Tỉnh / Thành / Bưu cục gửi mới</Text>
-                        )}
-                        <Ionicons name="chevron-forward" size={20} color={colors.primary} />
+                          <Text style={styles.hubResolvedBannerName}>
+                            [{senderHub.code}] {senderHub.name}
+                          </Text>
+                          <Text style={styles.hubResolvedBannerAddress}>
+                            Khu vực: {senderHub.province} {senderHub.addressDetail ? `• ${senderHub.addressDetail}` : ''}
+                          </Text>
+                        </View>
+                      ) : null}
+
+                      {/* GPS MAP LINK BUTTON */}
+                      <TouchableOpacity
+                        style={styles.gpsMapLinkBtn}
+                        onPress={() => setShowSenderMapModal(true)}
+                      >
+                        <Ionicons name="map-outline" size={15} color={colors.primary} />
+                        <Text style={styles.gpsMapLinkBtnText}>Hoặc chọn nhanh vị trí trên bản đồ GPS</Text>
                       </TouchableOpacity>
                     </View>
                   )}
@@ -766,21 +1173,71 @@ export function CreateOrderScreen({ navigation, route }: Props): React.JSX.Eleme
                 required
               />
 
-              <Text style={styles.fieldLabel}>Địa chỉ người nhận (Chọn từ Database) *</Text>
+              {/* TỈNH / THÀNH PHỐ NHẬN (Chuẩn 100% Form Admin & Merchant) */}
+              <Text style={styles.fieldLabel}>Tỉnh / Thành phố nhận *</Text>
               <TouchableOpacity
-                activeOpacity={0.8}
-                style={[styles.addressBoxSelect, !receiverAddress && styles.addressBoxUnselected]}
-                onPress={() => setShowReceiverAddressModal(true)}
+                activeOpacity={0.7}
+                style={styles.formPickerSelectBtn}
+                onPress={() => setShowReceiverProvincePicker(true)}
               >
-                {receiverAddress ? (
-                  <View style={styles.addressBoxTextCol}>
-                    <Text style={styles.addressComposedText}>{receiverAddress.composedAddress}</Text>
-                    <Text style={styles.addressHubText}>Bưu cục nhận: {receiverAddress.hubName} [{receiverAddress.hubCode}]</Text>
+                <Text style={[styles.formPickerSelectText, !receiverProvince && styles.formPickerPlaceholder]}>
+                  {receiverProvince?.name || 'Chọn Tỉnh / Thành phố nhận (34 Tỉnh/TP khả dụng)'}
+                </Text>
+                <Ionicons name="chevron-forward" size={18} color={colors.textMuted} />
+              </TouchableOpacity>
+
+              {/* PHƯỜNG / XÃ & BƯU CỤC PHÁT (Chuẩn 100% Form Admin & Merchant) */}
+              <Text style={styles.fieldLabel}>Phường / Xã & Bưu cục phát *</Text>
+              <TouchableOpacity
+                activeOpacity={0.7}
+                style={[styles.formPickerSelectBtn, !receiverProvince && styles.formPickerSelectBtnDisabled]}
+                disabled={!receiverProvince}
+                onPress={() => {
+                  if (receiverProvince) setShowReceiverWardPicker(true);
+                }}
+              >
+                <Text style={[styles.formPickerSelectText, !receiverWard && styles.formPickerPlaceholder]}>
+                  {receiverWard
+                    ? `${receiverWard.wardName || receiverWard.name} - ${receiverHub?.name || 'Bưu cục phụ trách'} (${receiverHub?.code || ''})`
+                    : receiverProvince
+                    ? 'Chọn Phường / Xã & Bưu cục phát'
+                    : 'Vui lòng chọn Tỉnh / Thành trước'}
+                </Text>
+                <Ionicons name="chevron-forward" size={18} color={colors.textMuted} />
+              </TouchableOpacity>
+
+              {/* ĐỊA CHỈ CHI TIẾT NGƯỜI NHẬN */}
+              <InputField
+                label="Địa chỉ chi tiết người nhận (Số nhà, tên đường, tòa nhà...) *"
+                placeholder="Ví dụ: 123 Nguyễn Trãi, Tòa nhà Landmark 81..."
+                value={receiverDetailAddress}
+                onChangeText={handleReceiverDetailAddressChange}
+                required
+              />
+
+              {/* BƯU CỤC PHÁT TIẾP NHẬN */}
+              {receiverHub ? (
+                <View style={styles.hubResolvedBanner}>
+                  <View style={styles.hubResolvedBannerHeader}>
+                    <Ionicons name="business" size={16} color={colors.primary} />
+                    <Text style={styles.hubResolvedBannerTitle}>Bưu cục phát tiếp nhận</Text>
                   </View>
-                ) : (
-                  <Text style={styles.addressPlaceholderText}>+ Bấm để chọn Tỉnh / Thành / Bưu cục nhận</Text>
-                )}
-                <Ionicons name="chevron-forward" size={20} color={colors.primary} />
+                  <Text style={styles.hubResolvedBannerName}>
+                    [{receiverHub.code}] {receiverHub.name}
+                  </Text>
+                  <Text style={styles.hubResolvedBannerAddress}>
+                    Khu vực: {receiverHub.province} {receiverHub.addressDetail ? `• ${receiverHub.addressDetail}` : ''}
+                  </Text>
+                </View>
+              ) : null}
+
+              {/* GPS MAP LINK BUTTON */}
+              <TouchableOpacity
+                style={styles.gpsMapLinkBtn}
+                onPress={() => setShowReceiverMapModal(true)}
+              >
+                <Ionicons name="map-outline" size={15} color={colors.primary} />
+                <Text style={styles.gpsMapLinkBtnText}>Hoặc chọn nhanh vị trí trên bản đồ GPS</Text>
               </TouchableOpacity>
             </View>
           </View>
@@ -911,6 +1368,114 @@ export function CreateOrderScreen({ navigation, route }: Props): React.JSX.Eleme
               })}
             </View>
 
+            {/* PAYER & PAYMENT METHOD SELECTION */}
+            <View style={styles.card}>
+              <View style={styles.cardTitleRow}>
+                <Ionicons name="wallet-outline" size={20} color={colors.primary} />
+                <Text style={styles.cardTitle}>Bên thanh toán cước vận chuyển</Text>
+              </View>
+
+              <View style={styles.payerOptionRow}>
+                <TouchableOpacity
+                  activeOpacity={0.8}
+                  style={[styles.payerCard, payerType === 'SENDER' && styles.payerCardActive]}
+                  onPress={() => setPayerType('SENDER')}
+                >
+                  <View style={styles.payerHeaderRow}>
+                    <Text style={[styles.payerTitle, payerType === 'SENDER' && styles.payerTitleActive]}>
+                      Người gửi trả
+                    </Text>
+                    <View style={[styles.radioCircle, payerType === 'SENDER' && styles.radioCircleActive]}>
+                      {payerType === 'SENDER' ? <View style={styles.radioDot} /> : null}
+                    </View>
+                  </View>
+                  <Text style={styles.payerDesc}>Freeship cho người nhận</Text>
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  activeOpacity={0.8}
+                  style={[styles.payerCard, payerType === 'RECEIVER' && styles.payerCardActive]}
+                  onPress={() => setPayerType('RECEIVER')}
+                >
+                  <View style={styles.payerHeaderRow}>
+                    <Text style={[styles.payerTitle, payerType === 'RECEIVER' && styles.payerTitleActive]}>
+                      Người nhận trả
+                    </Text>
+                    <View style={[styles.radioCircle, payerType === 'RECEIVER' && styles.radioCircleActive]}>
+                      {payerType === 'RECEIVER' ? <View style={styles.radioDot} /> : null}
+                    </View>
+                  </View>
+                  <Text style={styles.payerDesc}>Bưu tá thu cước khi giao</Text>
+                </TouchableOpacity>
+              </View>
+
+              {payerType === 'SENDER' ? (
+                <View style={styles.payMethodBox}>
+                  <Text style={styles.payMethodTitle}>Hình thức người gửi thanh toán cước:</Text>
+                  <View style={styles.payMethodRow}>
+                    <TouchableOpacity
+                      activeOpacity={0.8}
+                      style={[
+                        styles.payMethodChip,
+                        shippingPaymentMethod === 'VIETQR' && styles.payMethodChipActive,
+                      ]}
+                      onPress={() => setShippingPaymentMethod('VIETQR')}
+                    >
+                      <Ionicons
+                        name="qr-code-outline"
+                        size={16}
+                        color={shippingPaymentMethod === 'VIETQR' ? '#FFFFFF' : colors.primary}
+                      />
+                      <Text
+                        style={[
+                          styles.payMethodChipText,
+                          shippingPaymentMethod === 'VIETQR' && styles.payMethodChipTextActive,
+                        ]}
+                      >
+                        Quét VietQR ngay
+                      </Text>
+                    </TouchableOpacity>
+
+                    <TouchableOpacity
+                      activeOpacity={0.8}
+                      style={[
+                        styles.payMethodChip,
+                        shippingPaymentMethod === 'CASH' && styles.payMethodChipActive,
+                      ]}
+                      onPress={() => setShippingPaymentMethod('CASH')}
+                    >
+                      <Ionicons
+                        name="cash-outline"
+                        size={16}
+                        color={shippingPaymentMethod === 'CASH' ? '#FFFFFF' : colors.primary}
+                      />
+                      <Text
+                        style={[
+                          styles.payMethodChipText,
+                          shippingPaymentMethod === 'CASH' && styles.payMethodChipTextActive,
+                        ]}
+                      >
+                        Tiền mặt khi gửi
+                      </Text>
+                    </TouchableOpacity>
+                  </View>
+                  <Text style={styles.payMethodHint}>
+                    {shippingPaymentMethod === 'VIETQR'
+                      ? 'Chỉ cần quét mã VietQR để chuyển khoản tự động. Nếu thoát trước khi thanh toán, đơn sẽ lưu ở trạng thái Chờ thanh toán (chưa tạo vận hành).'
+                      : 'Thanh toán tiền mặt trực tiếp cho bưu tá lúc đến lấy hàng hoặc tại bưu cục.'}
+                  </Text>
+                </View>
+              ) : (
+                <View style={styles.receiverPayNotice}>
+                  <Ionicons name="information-circle-outline" size={16} color="#B45309" />
+                  <Text style={styles.receiverPayNoticeText}>
+                    Khi giao hàng, bưu tá sẽ thu từ người nhận tổng cộng{' '}
+                    {formatVnd((hasCod ? Number(codAmount) || 0 : 0) + liveFee)} (COD + Cước vận chuyển).
+                  </Text>
+                </View>
+              )}
+            </View>
+
             {/* EXTRA SERVICES & NOTES */}
             <View style={styles.card}>
               <Text style={styles.cardTitle}>Ghi chú & Dịch vụ cộng thêm</Text>
@@ -1000,11 +1565,37 @@ export function CreateOrderScreen({ navigation, route }: Props): React.JSX.Eleme
                       {hasCod ? formatVnd(Number(codAmount) || 0) : '0đ'}
                     </Text>
                   </View>
+                  <View style={styles.summaryRow}>
+                    <Text style={styles.summaryLabel}>Bên trả cước:</Text>
+                    <Text style={styles.summaryVal}>
+                      {payerType === 'SENDER'
+                        ? shippingPaymentMethod === 'VIETQR'
+                          ? 'Người gửi (VietQR)'
+                          : 'Người gửi (Tiền mặt)'
+                        : 'Người nhận trả khi nhận'}
+                    </Text>
+                  </View>
+                  <View style={styles.summaryRow}>
+                    <Text style={styles.summaryLabel}>Người nhận trả khi giao:</Text>
+                    <Text style={[styles.summaryVal, { color: '#047857' }]}>
+                      {(() => {
+                        const codVal = hasCod ? Number(codAmount) || 0 : 0;
+                        const totalReceiver = codVal + (payerType === 'RECEIVER' ? liveFee : 0);
+                        return totalReceiver > 0 ? formatVnd(totalReceiver) : '0đ (Không thu tiền)';
+                      })()}
+                    </Text>
+                  </View>
                   <View style={styles.divider} />
                   <View style={styles.summaryRowTotal}>
-                    <Text style={styles.summaryLabelTotal}>TỔNG CƯỚC THANH TOÁN:</Text>
+                    <Text style={styles.summaryLabelTotal}>
+                      {payerType === 'SENDER' ? 'NGƯỜI GỬI THANH TOÁN:' : 'NGƯỜI GỬI CẦN TRẢ:'}
+                    </Text>
                     <Text style={styles.summaryValTotal}>
-                      {isCalculatingFee ? 'Đang tính...' : formatVnd(liveFee)}
+                      {isCalculatingFee
+                        ? 'Đang tính...'
+                        : payerType === 'SENDER'
+                          ? formatVnd(liveFee)
+                          : '0đ'}
                     </Text>
                   </View>
 
@@ -1056,23 +1647,59 @@ export function CreateOrderScreen({ navigation, route }: Props): React.JSX.Eleme
         </View>
       </ScrollView>
 
-      {/* ADDRESS SELECTOR MODALS */}
-      <AddressSelectorModal
-        visible={showSenderAddressModal}
-        title="Chọn địa chỉ người gửi"
-        initialAddress={senderAddress}
+      {/* STANDARD LOCATION PICKER MODALS (100% DATABASE HUB ADMIN) */}
+      <StandardLocationPickerModal
+        visible={showReceiverProvincePicker}
+        type="PROVINCE"
+        selectedProvince={receiverProvince}
+        onSelectProvince={handleSelectReceiverProvince}
+        onClose={() => setShowReceiverProvincePicker(false)}
         accessToken={session?.accessToken}
-        onConfirm={(addr) => setSenderAddress(addr)}
-        onClose={() => setShowSenderAddressModal(false)}
       />
 
-      <AddressSelectorModal
-        visible={showReceiverAddressModal}
-        title="Chọn địa chỉ người nhận"
-        initialAddress={receiverAddress}
+      <StandardLocationPickerModal
+        visible={showReceiverWardPicker}
+        type="WARD_HUB"
+        selectedProvince={receiverProvince}
+        selectedWard={receiverWard}
+        selectedHubCode={receiverHub?.code}
+        onSelectWardAndHub={handleSelectReceiverWardAndHub}
+        onClose={() => setShowReceiverWardPicker(false)}
         accessToken={session?.accessToken}
-        onConfirm={(addr) => setReceiverAddress(addr)}
-        onClose={() => setShowReceiverAddressModal(false)}
+      />
+
+      <LocationPickerMapModal
+        visible={showReceiverMapModal}
+        onClose={() => setShowReceiverMapModal(false)}
+        onConfirmLocation={handleConfirmReceiverFromMap}
+        accessToken={session?.accessToken}
+      />
+
+      <StandardLocationPickerModal
+        visible={showSenderProvincePicker}
+        type="PROVINCE"
+        selectedProvince={senderProvince}
+        onSelectProvince={handleSelectSenderProvince}
+        onClose={() => setShowSenderProvincePicker(false)}
+        accessToken={session?.accessToken}
+      />
+
+      <StandardLocationPickerModal
+        visible={showSenderWardPicker}
+        type="WARD_HUB"
+        selectedProvince={senderProvince}
+        selectedWard={senderWard}
+        selectedHubCode={senderHub?.code}
+        onSelectWardAndHub={handleSelectSenderWardAndHub}
+        onClose={() => setShowSenderWardPicker(false)}
+        accessToken={session?.accessToken}
+      />
+
+      <LocationPickerMapModal
+        visible={showSenderMapModal}
+        onClose={() => setShowSenderMapModal(false)}
+        onConfirmLocation={handleConfirmSenderFromMap}
+        accessToken={session?.accessToken}
       />
 
       {/* SAVED ADDRESS PICKER MODAL */}
@@ -1082,14 +1709,21 @@ export function CreateOrderScreen({ navigation, route }: Props): React.JSX.Eleme
         onSelectAddress={(picked) => {
           setSenderName(picked.name);
           setSenderPhone(picked.phone);
+          const matchedHub = findHubForAddress(allHubs, picked.province || '', picked.ward || '', picked.district || '');
+          const fallbackHub = resolveHubForAddress(picked.province || '', picked.ward || '', picked.district || '');
+          const resolvedHubCode = matchedHub?.code || picked.hubCode || fallbackHub.hubCode;
+          const resolvedHubName = matchedHub?.name || picked.hubName || fallbackHub.hubName;
+
           setSenderAddress({
             province: picked.province || '',
             district: picked.district || '',
             ward: picked.ward || '',
             addressDetail: picked.addressDetail || '',
             composedAddress: picked.composedAddress || '',
-            hubCode: picked.hubCode || '',
-            hubName: picked.hubName || '',
+            hubCode: resolvedHubCode,
+            hubName: resolvedHubName,
+            latitude: picked.latitude,
+            longitude: picked.longitude,
           });
         }}
         onManageAddresses={() => navigation.navigate('AddressManagement')}
@@ -1115,7 +1749,7 @@ export function CreateOrderScreen({ navigation, route }: Props): React.JSX.Eleme
         onRequestClose={() => setShowHubPickerModal(false)}
       >
         <KeyboardAvoidingView
-          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
           style={styles.hubModalOverlay}
         >
           <View style={styles.hubModalContent}>
@@ -1271,6 +1905,89 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     color: colors.primary,
     marginTop: 4,
+  },
+  formPickerSelectBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: colors.background,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: 10,
+    paddingHorizontal: spacing.md,
+    paddingVertical: 13,
+    marginBottom: spacing.sm,
+  },
+  formPickerSelectBtnDisabled: {
+    backgroundColor: '#f1f5f9',
+    opacity: 0.7,
+  },
+  formPickerSelectText: {
+    fontSize: 14,
+    color: colors.textPrimary,
+    fontWeight: '600',
+    flex: 1,
+    marginRight: 8,
+  },
+  formPickerPlaceholder: {
+    color: colors.textMuted,
+    fontWeight: '400',
+  },
+  hubResolvedBanner: {
+    backgroundColor: '#f8fafc',
+    borderWidth: 1,
+    borderColor: '#e2e8f0',
+    borderRadius: 12,
+    padding: spacing.md,
+    marginTop: spacing.xs,
+    marginBottom: spacing.sm,
+  },
+  hubResolvedBannerHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    marginBottom: 6,
+  },
+  hubResolvedBannerTitle: {
+    fontSize: 12.5,
+    fontWeight: '700',
+    color: colors.textPrimary,
+    flex: 1,
+  },
+  hubKhopBadge: {
+    backgroundColor: colors.successLight,
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 4,
+  },
+  hubKhopBadgeText: {
+    fontSize: 10,
+    fontWeight: '700',
+    color: colors.success,
+  },
+  hubResolvedBannerName: {
+    fontSize: 13.5,
+    fontWeight: '700',
+    color: colors.primary,
+  },
+  hubResolvedBannerAddress: {
+    fontSize: 11.5,
+    color: colors.textSecondary,
+    marginTop: 2,
+  },
+  gpsMapLinkBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingVertical: 6,
+    alignSelf: 'flex-start',
+    marginTop: 2,
+    marginBottom: spacing.xs,
+  },
+  gpsMapLinkBtnText: {
+    fontSize: 12.5,
+    color: colors.primary,
+    fontWeight: '600',
   },
   rowThreeCols: {
     flexDirection: 'row',
@@ -1745,5 +2462,104 @@ const styles = StyleSheet.create({
     fontSize: 11,
     fontWeight: '500',
     color: colors.textMuted,
+  },
+  payerOptionRow: {
+    flexDirection: 'row',
+    gap: 10,
+    marginBottom: 10,
+  },
+  payerCard: {
+    flex: 1,
+    borderWidth: 1.5,
+    borderColor: colors.borderSubtle,
+    borderRadius: 12,
+    padding: 12,
+    backgroundColor: '#F8FAFC',
+  },
+  payerCardActive: {
+    borderColor: colors.primary,
+    backgroundColor: '#EFF6FF',
+  },
+  payerHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 4,
+  },
+  payerTitle: {
+    fontSize: 13,
+    fontWeight: '800',
+    color: colors.textPrimary,
+  },
+  payerTitleActive: {
+    color: colors.primary,
+  },
+  payerDesc: {
+    fontSize: 11,
+    color: colors.textMuted,
+  },
+  payMethodBox: {
+    backgroundColor: '#EFF6FF',
+    borderWidth: 1,
+    borderColor: '#BFDBFE',
+    borderRadius: 12,
+    padding: 12,
+    gap: 8,
+  },
+  payMethodTitle: {
+    fontSize: 11,
+    fontWeight: '800',
+    color: '#1E40AF',
+  },
+  payMethodRow: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  payMethodChip: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingVertical: 10,
+    paddingHorizontal: 8,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: '#93C5FD',
+    backgroundColor: '#FFFFFF',
+  },
+  payMethodChipActive: {
+    backgroundColor: colors.primary,
+    borderColor: colors.primary,
+  },
+  payMethodChipText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: colors.primary,
+  },
+  payMethodChipTextActive: {
+    color: '#FFFFFF',
+  },
+  payMethodHint: {
+    fontSize: 11,
+    color: '#1E40AF',
+    lineHeight: 16,
+  },
+  receiverPayNotice: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 8,
+    backgroundColor: '#FFFBEB',
+    borderWidth: 1,
+    borderColor: '#FDE68A',
+    borderRadius: 10,
+    padding: 10,
+  },
+  receiverPayNoticeText: {
+    flex: 1,
+    fontSize: 11.5,
+    color: '#92400E',
+    lineHeight: 17,
+    fontWeight: '600',
   },
 });

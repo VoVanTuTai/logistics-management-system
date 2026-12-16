@@ -338,7 +338,10 @@ export class ManifestsService {
     await this.manifestOutboxService.enqueueManifestSealed(sealedManifest, {
       sealedBy: input.sealedBy,
       sealedByName: input.sealedByName,
-      processingHubCode: input.processingHubCode,
+      processingHubCode:
+        input.processingHubCode ||
+        (input as unknown as Record<string, string | undefined>).locationCode ||
+        sealedManifest.originHubCode,
       note: input.note,
     });
 
@@ -372,7 +375,10 @@ export class ManifestsService {
     await this.manifestOutboxService.enqueueManifestReceived(receivedManifest, {
       receivedBy: input.receivedBy,
       receivedByName: input.receivedByName,
-      processingHubCode: input.processingHubCode,
+      processingHubCode:
+        input.processingHubCode ||
+        (input as unknown as Record<string, string | undefined>).locationCode ||
+        receivedManifest.destinationHubCode,
       note: input.note,
     });
 

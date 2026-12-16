@@ -1,0 +1,10 @@
+node_modules
+.expo
+.expo-shared
+dist
+web-build
+*.log
+*.apk
+.DS_Store
+android
+ios

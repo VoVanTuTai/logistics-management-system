@@ -20,6 +20,7 @@ const EVENT_TO_STATUS: Record<ShipmentConsumedEventType, ShipmentCurrentStatus> 
     'delivery.delivered': 'DELIVERED',
     'delivery.failed': 'DELIVERY_FAILED',
     'ndr.created': 'NDR_CREATED',
+    'ndr.rescheduled': 'NDR_CREATED',
     'return.started': 'RETURN_STARTED',
     'return.completed': 'RETURN_COMPLETED',
   };
@@ -35,6 +36,9 @@ const EVENT_TO_STATUS: Record<ShipmentConsumedEventType, ShipmentCurrentStatus> 
  * limited outgoing transitions to prevent accidental rollback.
  */
 const VALID_TRANSITIONS: Record<ShipmentCurrentStatus, ReadonlySet<ShipmentCurrentStatus>> = {
+  AWAITING_PAYMENT: new Set([
+    'AWAITING_PAYMENT', 'CREATED', 'CANCELLED',
+  ]),
   CREATED: new Set([
     'CREATED', 'UPDATED', 'TASK_ASSIGNED', 'PICKUP_COMPLETED',
     'SCAN_OUTBOUND', 'SEND_GOODS', 'MANIFEST_SEALED', 'RETURN_STARTED',
@@ -150,6 +154,29 @@ export class ShipmentStateMachine {
 
     if (eventType === 'scan.inbound' && isInventoryCheckEventData(eventData)) {
       return this.applyIfAllowed(currentStatus, 'INVENTORY_CHECK', eventType);
+    }
+
+    if (eventType === 'task.assigned') {
+      const task = (eventData.task ?? eventData) as Record<string, unknown> | undefined;
+      const taskType = (task?.taskType ?? task?.task_type) as string | undefined;
+      if (taskType === 'PICKUP') {
+        if (['CREATED', 'UPDATED', 'TASK_ASSIGNED'].includes(currentStatus)) {
+          return this.applyIfAllowed(currentStatus, 'TASK_ASSIGNED', eventType);
+        }
+        this.logger.warn(
+          `Ignoring task.assigned (PICKUP) for shipment in status "${currentStatus}".`,
+        );
+        return currentStatus;
+      }
+    }
+
+    if (eventType === 'pickup.approved' || eventType === 'pickup.requested') {
+      if (!['CREATED', 'UPDATED', 'TASK_ASSIGNED'].includes(currentStatus)) {
+        this.logger.warn(
+          `Ignoring ${eventType} for shipment in status "${currentStatus}".`,
+        );
+        return currentStatus;
+      }
     }
 
     const nextStatus = EVENT_TO_STATUS[eventType];

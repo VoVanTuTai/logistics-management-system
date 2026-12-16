@@ -32,8 +32,14 @@ import {
 } from 'lucide-react';
 import { useAuthStore } from '../store/useAuthStore';
 import { shipmentApi, type ShipmentResponse } from '../services/api/shipment.api';
+import { resolveHubForAddress } from '../utils/vietnamAdministrativeData';
 import { printShippingLabel } from '../utils/shippingLabelService';
-import { resolveCourierForOrder, formatCourierPhone } from '../utils/courierResolver';
+import {
+  resolveCourierFromShipment,
+  formatCourierPhone,
+} from '../utils/courierResolver';
+import { resolveOrderPayment } from '../utils/shippingPayment';
+import { ShippingPaymentModal } from '../components/ShippingPaymentModal';
 import qrcode from 'qrcode-generator';
 
 function formatVnd(val?: number): string {
@@ -63,6 +69,13 @@ interface StatusBadgeInfo {
 function getStatusBadgeDetails(status?: string): StatusBadgeInfo {
   const st = (status || '').toUpperCase();
   switch (st) {
+    case 'AWAITING_PAYMENT':
+      return {
+        label: 'Chờ thanh toán (chưa tạo)',
+        bg: 'bg-orange-50 text-orange-800 border-orange-300',
+        dot: 'bg-orange-500 animate-pulse',
+        color: '#ea580c',
+      };
     case 'CREATED':
     case 'UPDATED':
     case 'TASK_ASSIGNED':
@@ -165,6 +178,11 @@ export function OrdersPage(): React.JSX.Element {
 
   const [selectedOrderForModal, setSelectedOrderForModal] = useState<ShipmentResponse | null>(null);
   const [orderToCancel, setOrderToCancel] = useState<ShipmentResponse | null>(null);
+  const [orderToPay, setOrderToPay] = useState<{
+    code: string;
+    shippingFee: number;
+    codAmount: number;
+  } | null>(null);
   const [actionBanner, setActionBanner] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
   const [copiedCode, setCopiedCode] = useState<string | null>(null);
 
@@ -317,6 +335,7 @@ export function OrdersPage(): React.JSX.Element {
     // 2. Status Filter
     if (statusFilter !== 'ALL') {
       const st = (s.currentStatus || '').toUpperCase();
+      if (statusFilter === 'AWAITING_PAYMENT' && st !== 'AWAITING_PAYMENT') return false;
       if (
         statusFilter === 'CREATED' &&
         !['CREATED', 'UPDATED', 'TASK_ASSIGNED', 'PICKUP_REQUESTED', 'PICKUP_ASSIGNED'].includes(st)
@@ -588,6 +607,7 @@ export function OrdersPage(): React.JSX.Element {
                 className="w-full border border-slate-300 bg-slate-50 px-3 py-2 text-xs font-bold text-slate-800 outline-none rounded-lg focus:bg-white focus:border-blue-600"
               >
                 <option value="ALL">Tất cả trạng thái</option>
+                <option value="AWAITING_PAYMENT">Chờ thanh toán (chưa tạo)</option>
                 <option value="CREATED">Chờ lấy hàng</option>
                 <option value="PICKUP_COMPLETED">Đã lấy hàng</option>
                 <option value="IN_TRANSIT">Đang vận chuyển</option>
@@ -702,8 +722,18 @@ export function OrdersPage(): React.JSX.Element {
             const service = meta.service || {};
 
             const weight = pkg.weightKg || meta.weightKg || 1;
-            const cod = Number(meta.codAmount || pkg.codAmount || 0);
-            const shippingFee = Number(meta.shippingFee || meta.estimatedFee || 18000);
+            const pay = resolveOrderPayment(
+              meta,
+              Number(meta.shippingFee || meta.estimatedFee || 18000),
+              Number(meta.codAmount || pkg.codAmount || 0),
+            );
+            const cod = pay.codAmount;
+            const shippingFee = pay.shippingFee;
+            const isUnpaidSenderOrder =
+              activeCategory === 'SENT' &&
+              pay.payerType === 'SENDER' &&
+              pay.shippingPaymentStatus === 'UNPAID' &&
+              s.currentStatus !== 'CANCELLED';
 
             const pickupType = meta.pickupType || service.pickupType || 'PICKUP';
             const isDropOff = pickupType === 'DROP_OFF';
@@ -820,10 +850,23 @@ export function OrdersPage(): React.JSX.Element {
                       <span className="text-[9px] font-bold text-slate-400 uppercase block">
                         {activeCategory === 'RECEIVED' ? 'Cần Trả Shipper' : 'Cước Phí'}
                       </span>
-                      <span className="font-bold text-slate-800 font-mono text-[11px]">
+                      <span className="font-bold text-slate-800 font-mono text-[11px] block">
                         {activeCategory === 'RECEIVED'
-                          ? (cod > 0 ? formatVnd(cod) : '0 đ (Miễn cước)')
+                          ? (pay.receiverPayableAmount > 0 ? formatVnd(pay.receiverPayableAmount) : '0 đ (Không thu)')
                           : formatVnd(shippingFee)}
+                      </span>
+                      <span className={`text-[9px] font-bold block mt-0.5 ${
+                        pay.payerType === 'RECEIVER'
+                          ? 'text-amber-700'
+                          : pay.shippingPaymentStatus === 'PAID'
+                            ? 'text-emerald-700'
+                            : 'text-amber-700'
+                      }`}>
+                        {pay.payerType === 'RECEIVER'
+                          ? 'Người nhận trả'
+                          : pay.shippingPaymentStatus === 'PAID'
+                            ? 'Người gửi đã trả'
+                            : 'Chờ thanh toán'}
                       </span>
                     </div>
                   </div>
@@ -835,7 +878,26 @@ export function OrdersPage(): React.JSX.Element {
                     {s.createdAt ? formatDate(s.createdAt) : ''}
                   </span>
 
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    {/* THANH TOÁN CƯỚC VIETQR */}
+                    {isUnpaidSenderOrder && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setOrderToPay({
+                            code: s.code,
+                            shippingFee,
+                            codAmount: cod,
+                          })
+                        }
+                        className="px-2.5 py-1.5 bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs rounded-lg flex items-center gap-1 transition shadow-xs"
+                        title="Thanh toán cước vận chuyển qua VietQR"
+                      >
+                        <QrCode className="h-3.5 w-3.5" />
+                        <span>Thanh toán VietQR</span>
+                      </button>
+                    )}
+
                     {/* HỦY ĐƠN */}
                     {activeCategory === 'SENT' && isShipmentCancellable(s.currentStatus) && (
                       <button
@@ -849,16 +911,18 @@ export function OrdersPage(): React.JSX.Element {
                       </button>
                     )}
 
-                    {/* IN VẬN ĐƠN CHUẨN */}
-                    <button
-                      type="button"
-                      onClick={() => printShippingLabel(s)}
-                      className="px-2.5 py-1.5 border border-slate-300 hover:bg-slate-50 text-slate-700 font-bold text-xs rounded-lg flex items-center gap-1 transition"
-                      title="In phiếu gửi hàng chuẩn"
-                    >
-                      <Printer className="h-3.5 w-3.5 text-slate-600" />
-                      <span>In đơn</span>
-                    </button>
+                    {/* IN VẬN ĐƠN CHUẨN — Chỉ cho in sau khi đơn đã được thanh toán & tạo chính thức */}
+                    {String(s.currentStatus || '').toUpperCase() !== 'AWAITING_PAYMENT' && (
+                      <button
+                        type="button"
+                        onClick={() => printShippingLabel(s)}
+                        className="px-2.5 py-1.5 border border-slate-300 hover:bg-slate-50 text-slate-700 font-bold text-xs rounded-lg flex items-center gap-1 transition"
+                        title="In phiếu gửi hàng chuẩn"
+                      >
+                        <Printer className="h-3.5 w-3.5 text-slate-600" />
+                        <span>In đơn</span>
+                      </button>
+                    )}
 
                     {/* CHI TIẾT */}
                     <button
@@ -871,13 +935,15 @@ export function OrdersPage(): React.JSX.Element {
                     </button>
 
                     {/* HÀNH TRÌNH TRA CỨU */}
-                    <RouterLink
-                      to={`/?track=${encodeURIComponent(s.code)}`}
-                      className="px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs rounded-lg flex items-center gap-1 shadow-sm transition"
-                    >
-                      <span>Hành trình</span>
-                      <ChevronRight className="h-3 w-3" />
-                    </RouterLink>
+                    {String(s.currentStatus || '').toUpperCase() !== 'AWAITING_PAYMENT' && (
+                      <RouterLink
+                        to={`/?track=${encodeURIComponent(s.code)}`}
+                        className="px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs rounded-lg flex items-center gap-1 shadow-sm transition"
+                      >
+                        <span>Hành trình</span>
+                        <ChevronRight className="h-3 w-3" />
+                      </RouterLink>
+                    )}
                   </div>
                 </div>
               </div>
@@ -894,11 +960,40 @@ export function OrdersPage(): React.JSX.Element {
           canCancel={activeCategory === 'SENT' && isShipmentCancellable(selectedOrderForModal.currentStatus)}
           onClose={() => setSelectedOrderForModal(null)}
           onCancel={(order) => setOrderToCancel(order)}
+          onPayShipping={(order, shippingFee, codAmount) =>
+            setOrderToPay({
+              code: order.code,
+              shippingFee,
+              codAmount,
+            })
+          }
           onTrack={(code) => {
             setSelectedOrderForModal(null);
             navigate(`/?track=${encodeURIComponent(code)}`);
           }}
           onPrint={(order) => printShippingLabel(order)}
+        />
+      )}
+
+      {/* 6B. VIETQR SHIPPING PAYMENT MODAL */}
+      {orderToPay && (
+        <ShippingPaymentModal
+          isOpen={true}
+          orderCode={orderToPay.code}
+          shippingFee={orderToPay.shippingFee}
+          codAmount={orderToPay.codAmount}
+          accessToken={token}
+          onClose={() => setOrderToPay(null)}
+          onPaymentConfirmed={(updated) => {
+            setActionBanner({
+              type: 'success',
+              message: `Đã tự động nhận tiền cước VietQR — đơn #${orderToPay.code} đã được tạo thành công!`,
+            });
+            if (updated && selectedOrderForModal?.code === updated.code) {
+              setSelectedOrderForModal(updated);
+            }
+            loadShipments(false);
+          }}
         />
       )}
 
@@ -928,11 +1023,12 @@ export function OrdersPage(): React.JSX.Element {
 // ORDER DETAIL MODAL
 // ==========================================
 function OrderDetailModal({
-  shipment,
+  shipment: initialShipment,
   isReceiver = false,
   canCancel = false,
   onClose,
   onCancel,
+  onPayShipping,
   onTrack,
   onPrint,
 }: {
@@ -941,9 +1037,32 @@ function OrderDetailModal({
   canCancel?: boolean;
   onClose: () => void;
   onCancel?: (shipment: ShipmentResponse) => void;
+  onPayShipping?: (shipment: ShipmentResponse, shippingFee: number, codAmount: number) => void;
   onTrack: (code: string) => void;
   onPrint: (shipment: ShipmentResponse) => void;
 }) {
+  const [shipment, setShipment] = useState(initialShipment);
+  const { token } = useAuthStore();
+  useEffect(() => {
+    let active = true;
+    let inFlight = false;
+    setShipment(initialShipment);
+    const refresh = async () => {
+      if (!token || inFlight) return;
+      inFlight = true;
+      try {
+        const updated = await shipmentApi.getShipmentByCode(token, initialShipment.code);
+        if (active) setShipment(updated);
+      } catch {
+        if (active) setShipment((current) => ({ ...current, courierAssignments: { status: 'UNAVAILABLE', pickup: null, delivery: null } }));
+      } finally {
+        inFlight = false;
+      }
+    };
+    void refresh();
+    const interval = setInterval(() => { void refresh(); }, 15000);
+    return () => { active = false; clearInterval(interval); };
+  }, [initialShipment, token]);
   const [copied, setCopied] = useState(false);
   const [receiptStatus, setReceiptStatus] = useState<'UNCONFIRMED' | 'CONFIRMED' | 'REPORTED_NOT_RECEIVED'>('UNCONFIRMED');
   const meta = shipment.metadata || {};
@@ -953,12 +1072,9 @@ function OrderDetailModal({
   const service = meta.service || {};
   const badge = getStatusBadgeDetails(shipment.currentStatus);
 
-  const courier = resolveCourierForOrder({
-    courierId: meta.courierId,
-    courierName: meta.courierName,
-    courierPhone: meta.courierPhone,
-    receiverHubCode: receiver.hubCode || meta.receiverHubCode,
-  });
+  const courierResolution = resolveCourierFromShipment(shipment.currentStatus, meta, shipment.courierAssignments);
+  const courier = courierResolution.courier;
+  const activeOrFallbackCourier = courier || { name: 'Bưu tá phụ trách', phone: '' };
 
   const qrDataUrl = useMemo(() => {
     try {
@@ -1041,11 +1157,19 @@ function OrderDetailModal({
               </div>
               <div className="flex items-center gap-2 font-mono font-black text-sm text-slate-800">
                 <span className="px-2 py-0.5 bg-white border border-slate-300 rounded-md">
-                  {sender.hubCode || meta.senderHubCode || 'HUB-HCM-001'}
+                  {sender.hubCode ||
+                    meta.senderHubCode ||
+                    (sender.province && sender.ward
+                      ? resolveHubForAddress(sender.province, sender.ward, sender.district).hubCode
+                      : 'HUB-HCM-001')}
                 </span>
                 <ArrowRight className="h-4 w-4 text-blue-600" />
                 <span className="px-2 py-0.5 bg-white border border-slate-300 rounded-md">
-                  {receiver.hubCode || meta.receiverHubCode || 'HUB-HN-001'}
+                  {receiver.hubCode ||
+                    meta.receiverHubCode ||
+                    (receiver.province && receiver.ward
+                      ? resolveHubForAddress(receiver.province, receiver.ward, receiver.district).hubCode
+                      : 'HUB-HN-001')}
                 </span>
               </div>
             </div>
@@ -1105,49 +1229,79 @@ function OrderDetailModal({
             </div>
           </div>
 
-          {/* Courier Info Card */}
-          <div className="p-4 bg-blue-50/70 border border-blue-200 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div className="flex items-center gap-3">
-              <div className="flex h-11 w-11 items-center justify-center bg-blue-600 text-white font-bold rounded-xl shadow-md">
+          {/* Courier / In-Transit Info Card */}
+          {courierResolution.isInTransit || courierResolution.isUnassigned ? (
+            <div className="p-4 bg-slate-50 border border-slate-200 rounded-xl flex items-center gap-3">
+              <div className="flex h-11 w-11 items-center justify-center bg-blue-100 text-blue-700 font-bold rounded-xl shadow-sm shrink-0">
                 <Truck className="h-5 w-5" />
               </div>
               <div className="space-y-0.5">
                 <div className="flex items-center gap-2">
-                  <span className="font-extrabold text-slate-900 text-sm">{courier.name}</span>
-                  <span className="px-2 py-0.5 bg-emerald-100 text-emerald-800 text-[10px] font-bold border border-emerald-200 rounded-full">
-                    Bưu tá phát hàng
+                  <span className="font-extrabold text-slate-900 text-sm">{courierResolution.cardTitle}</span>
+                  <span className="px-2 py-0.5 bg-blue-100 text-blue-800 text-[10px] font-bold border border-blue-200 rounded-full">
+                    {courierResolution.badgeLabel}
                   </span>
                 </div>
-                <p className="text-[11px] text-slate-500 font-medium">
-                  {courier.hubName} • Tuyến phát trọng điểm
+                <p className="text-xs text-slate-600 leading-relaxed">
+                  {courierResolution.statusDescription}
                 </p>
-                <p className="text-xs font-mono font-bold text-blue-700">
-                  {formatCourierPhone(courier.phone)}
+                <p className="text-[11px] text-blue-700 font-semibold pt-0.5">
+                  {courierResolution.isInTransit ? 'Bưu cục kế tiếp' : 'Bưu cục phụ trách'}: {courierResolution.hubLabel}
                 </p>
               </div>
             </div>
+          ) : courier ? (
+            <div className="p-4 bg-blue-50/70 border border-blue-200 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <div className="flex h-11 w-11 items-center justify-center bg-blue-600 text-white font-bold rounded-xl shadow-md">
+                  <Truck className="h-5 w-5" />
+                </div>
+                <div className="space-y-0.5">
+                  <div className="flex items-center gap-2">
+                    <span className="font-extrabold text-slate-900 text-sm">{courier.name}</span>
+                    <span
+                      className="px-2 py-0.5 text-[10px] font-bold border rounded-full"
+                      style={{
+                        backgroundColor: courierResolution.badgeBg,
+                        color: courierResolution.badgeTextColor,
+                        borderColor: courierResolution.badgeBorder,
+                      }}
+                    >
+                      {courierResolution.badgeLabel}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-slate-500 font-medium">
+                    {courierResolution.hubLabel} • {courierResolution.isPickup ? 'Bưu cục nhận gửi' : 'Tuyến phát trọng điểm'}
+                  </p>
+                  <p className="text-xs font-mono font-bold text-blue-700">
+                    {courier.phone ? formatCourierPhone(courier.phone) : 'Chưa có số liên hệ'}
+                  </p>
+                  <p className="text-xs text-slate-600">{courierResolution.statusDescription}</p>
+                </div>
+              </div>
 
-            <div className="flex items-center gap-2 self-end sm:self-center">
-              <a
-                href={`tel:${courier.phone}`}
-                className="inline-flex items-center gap-1.5 px-3 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded-lg shadow-sm transition"
-              >
-                <Phone className="h-3.5 w-3.5" />
-                <span>Gọi bưu tá</span>
-              </a>
-              <button
-                type="button"
-                onClick={() => {
-                  navigator.clipboard.writeText(courier.phone);
-                  alert(`Đã sao chép SĐT bưu tá: ${courier.phone}`);
-                }}
-                className="p-2 border border-slate-300 bg-white hover:bg-slate-50 text-slate-600 rounded-lg transition"
-                title="Sao chép SĐT bưu tá"
-              >
-                <Copy className="h-3.5 w-3.5" />
-              </button>
+              {courier.phone && <div className="flex items-center gap-2 self-end sm:self-center">
+                <a
+                  href={`tel:${courier.phone}`}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded-lg shadow-sm transition"
+                >
+                  <Phone className="h-3.5 w-3.5" />
+                  <span>Gọi bưu tá</span>
+                </a>
+                <button
+                  type="button"
+                  onClick={() => {
+                    navigator.clipboard.writeText(courier.phone);
+                    alert(`Đã sao chép SĐT bưu tá: ${courier.phone}`);
+                  }}
+                  className="p-2 border border-slate-300 bg-white hover:bg-slate-50 text-slate-600 rounded-lg transition"
+                  title="Sao chép SĐT bưu tá"
+                >
+                  <Copy className="h-3.5 w-3.5" />
+                </button>
+              </div>}
             </div>
-          </div>
+          ) : null}
 
           {/* Receiver Confirmation Section */}
           {isReceiver ? (
@@ -1191,15 +1345,15 @@ function OrderDetailModal({
                 <div className="p-3 bg-rose-50 border border-rose-200 text-rose-900 text-xs rounded-lg space-y-1.5">
                   <div className="font-semibold flex items-center gap-2">
                     <AlertTriangle className="h-4 w-4 text-rose-600 shrink-0" />
-                    <span>Nexus đã ghi nhận phản ánh của bạn. Bưu cục phát sẽ trực tiếp đối soát hành trình với bưu tá {courier.name}.</span>
+                    <span>Nexus đã ghi nhận phản ánh của bạn. Bưu cục phát sẽ trực tiếp đối soát hành trình với bưu tá {activeOrFallbackCourier.name}.</span>
                   </div>
-                  <a
-                    href={`tel:${courier.phone}`}
+                  {activeOrFallbackCourier.phone && <a
+                    href={`tel:${activeOrFallbackCourier.phone}`}
                     className="inline-flex items-center gap-1 text-xs font-bold text-rose-700 underline"
                   >
                     <Phone className="h-3 w-3" />
-                    Bấm để gọi ngay cho shipper: {courier.phone}
-                  </a>
+                    Bấm để gọi ngay cho shipper: {activeOrFallbackCourier.phone}
+                  </a>}
                 </div>
               ) : (
                 <div className="space-y-2.5">
@@ -1253,37 +1407,104 @@ function OrderDetailModal({
                   {service.type || 'STANDARD'}
                 </span>
               </div>
-              <div className="p-2.5 bg-white border border-slate-200 rounded-lg">
-                <span className="text-[10px] text-slate-400 font-bold uppercase block">Thu hộ COD</span>
-                <span className="font-mono font-black text-blue-700 text-xs">
-                  {formatVnd(Number(meta.codAmount || pkg.codAmount || 0))}
-                </span>
-              </div>
-              <div className="p-2.5 bg-white border border-slate-200 rounded-lg">
-                <span className="text-[10px] text-slate-400 font-bold uppercase block">Cước vận chuyển</span>
-                <span className="font-mono font-black text-slate-800 text-xs">
-                  {isReceiver ? 'Người gửi trả' : formatVnd(Number(meta.shippingFee || meta.estimatedFee || 18000))}
-                </span>
-              </div>
+            {(() => {
+              const pay = resolveOrderPayment(
+                meta,
+                Number(meta.shippingFee || meta.estimatedFee || 18000),
+                Number(meta.codAmount || pkg.codAmount || 0),
+              );
+
+              return (
+                <>
+                  <div className="p-2.5 bg-white border border-slate-200 rounded-lg">
+                    <span className="text-[10px] text-slate-400 font-bold uppercase block">Thu hộ COD</span>
+                    <span className="font-mono font-black text-blue-700 text-xs">
+                      {formatVnd(pay.codAmount)}
+                    </span>
+                  </div>
+                  <div className="p-2.5 bg-white border border-slate-200 rounded-lg">
+                    <span className="text-[10px] text-slate-400 font-bold uppercase block">Cước vận chuyển</span>
+                    <span className="font-mono font-black text-slate-800 text-xs block">
+                      {isReceiver && pay.payerType === 'SENDER'
+                        ? 'Người gửi trả'
+                        : formatVnd(pay.shippingFee)}
+                    </span>
+                    <span className={`text-[10px] font-bold block mt-0.5 ${
+                      pay.payerType === 'RECEIVER'
+                        ? 'text-amber-700'
+                        : pay.shippingPaymentStatus === 'PAID'
+                          ? 'text-emerald-700'
+                          : 'text-amber-700'
+                    }`}>
+                      {pay.payerType === 'RECEIVER'
+                        ? 'Người nhận trả khi nhận'
+                        : pay.shippingPaymentStatus === 'PAID'
+                          ? 'Người gửi đã thanh toán'
+                          : 'Chờ người gửi thanh toán'}
+                    </span>
+                  </div>
+                </>
+              );
+            })()}
             </div>
 
-            {isReceiver ? (
-              <div className="p-3 bg-blue-50 border border-blue-200 rounded-lg flex items-center justify-between">
-                <div>
-                  <span className="text-[10px] font-extrabold uppercase text-blue-900 block">
-                    Số Tiền Cần Thanh Toán Cho Shipper
-                  </span>
-                  <span className="text-base font-black text-blue-700 font-mono">
-                    {Number(meta.codAmount || pkg.codAmount || 0) > 0
-                      ? formatVnd(Number(meta.codAmount || pkg.codAmount || 0))
-                      : '0 đ (Không thu tiền)'}
-                  </span>
-                </div>
-                <span className="text-[10px] text-slate-500 max-w-[200px] text-right leading-tight">
-                  Quý khách chỉ trả đúng số tiền COD hiển thị khi nhận kiện hàng.
-                </span>
-              </div>
-            ) : null}
+            {(() => {
+              const pay = resolveOrderPayment(
+                meta,
+                Number(meta.shippingFee || meta.estimatedFee || 18000),
+                Number(meta.codAmount || pkg.codAmount || 0),
+              );
+              const isUnpaidSender =
+                !isReceiver &&
+                pay.payerType === 'SENDER' &&
+                pay.shippingPaymentStatus === 'UNPAID' &&
+                shipment.currentStatus !== 'CANCELLED';
+
+              return (
+                <>
+                  {isUnpaidSender && onPayShipping && (
+                    <div className="p-3 bg-amber-50 border border-amber-200 rounded-lg flex items-center justify-between gap-3 flex-wrap">
+                      <div>
+                        <span className="text-[10px] font-extrabold uppercase text-amber-800 block">
+                          Chờ người gửi thanh toán cước ({formatVnd(pay.shippingFee)})
+                        </span>
+                        <span className="text-[11px] text-amber-900">
+                          Quét mã VietQR để hoàn tất thanh toán cước trực tuyến ngay.
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => onPayShipping(shipment, pay.shippingFee, pay.codAmount)}
+                        className="inline-flex items-center gap-1.5 bg-blue-600 hover:bg-blue-700 text-white px-3.5 py-2 rounded-lg text-xs font-extrabold shadow-xs transition"
+                      >
+                        <QrCode className="h-4 w-4" />
+                        <span>Thanh toán VietQR</span>
+                      </button>
+                    </div>
+                  )}
+
+                  <div className="p-3 bg-blue-50 border border-blue-200 rounded-lg flex items-center justify-between gap-3">
+                    <div>
+                      <span className="text-[10px] font-extrabold uppercase text-blue-900 block">
+                        Tổng Tiền Người Nhận Thanh Toán Cho Shipper
+                      </span>
+                      <span className="text-base font-black text-blue-700 font-mono">
+                        {pay.receiverPayableAmount > 0
+                          ? formatVnd(pay.receiverPayableAmount)
+                          : '0 đ (Không thu tiền)'}
+                      </span>
+                    </div>
+                    <span className="text-[10px] text-slate-600 max-w-[220px] text-right leading-tight">
+                      {pay.payerType === 'RECEIVER'
+                        ? `Bao gồm COD (${formatVnd(pay.codAmount)}) + Cước vận chuyển (${formatVnd(pay.shippingFee)}).`
+                        : pay.codAmount > 0
+                          ? `Chỉ thu hộ tiền hàng COD (${formatVnd(pay.codAmount)}), người gửi chịu cước ship.`
+                          : 'Người gửi thanh toán cước và không thu hộ COD.'}
+                    </span>
+                  </div>
+                </>
+              );
+            })()}
 
             {(meta.deliveryNote || meta.notes) && (
               <div className="p-2.5 bg-amber-50 border border-amber-200 rounded-lg text-amber-900 text-[11px]">

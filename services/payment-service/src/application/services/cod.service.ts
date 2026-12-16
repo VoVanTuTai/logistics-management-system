@@ -13,7 +13,10 @@ import type {
   CodCollectionStatus,
   CodDailySettlementQuery,
   CodDailySettlementSummary,
+  CodErpExportQuery,
+  CodErpExportResult,
   CodRecord,
+  ErpAccountingFormat,
   CodSettlementBatch,
   CodSummary,
   CodSettlementQr,
@@ -83,12 +86,30 @@ export class CodService {
     }
 
     const metadata = input.metadata ?? null;
-    const codAmount = normalizeMoney(
+    const paymentMeta = readObject(metadata?.payment);
+    const goodsCodAmount = normalizeMoney(
       readNumber(input.codAmount) ??
         readNumber(metadata?.codAmount) ??
-        readNumber(readObject(metadata?.payment)?.codAmount) ??
+        readNumber(paymentMeta?.codAmount) ??
         readNumber(readObject(metadata?.cod)?.amount) ??
         0,
+    );
+    const rawPayer = (
+      readString(metadata?.payerType) ??
+      readString(metadata?.payer) ??
+      readString(paymentMeta?.payer) ??
+      'SENDER'
+    ).toUpperCase();
+    const shippingFee = normalizeMoney(
+      readNumber(metadata?.shippingFee) ??
+        readNumber(metadata?.estimatedFee) ??
+        readNumber(paymentMeta?.shippingFee) ??
+        readNumber(readObject(metadata?.service)?.fee) ??
+        readNumber(readObject(metadata?.pricing)?.totalFee) ??
+        0,
+    );
+    const codAmount = normalizeMoney(
+      goodsCodAmount + (rawPayer === 'RECEIVER' ? shippingFee : 0),
     );
 
     if (codAmount <= 0) {
@@ -726,7 +747,7 @@ export class CodService {
     const ignoredResult = async (
       reason: string,
       context?: {
-        referenceType?: 'SETTLEMENT' | 'SHIPMENT' | null;
+        referenceType?: 'SETTLEMENT' | 'SHIPMENT' | 'SHIPPING_FEE' | null;
         settlement?: CodSettlementBatch | null;
         settlementCode?: string | null;
         shipmentCode?: string | null;
@@ -791,6 +812,186 @@ export class CodService {
         referenceType: null,
         processingStatus: 'UNKNOWN_REFERENCE',
       });
+    }
+
+    if (transaction.referenceType === 'SHIPPING_FEE') {
+      const shipmentCode = transaction.shipmentCode;
+
+      if (!shipmentCode) {
+        return ignoredResult('UNKNOWN_REFERENCE', {
+          referenceType: 'SHIPPING_FEE',
+          processingStatus: 'UNKNOWN_REFERENCE',
+        });
+      }
+
+      let targetShipmentCode = shipmentCode;
+      const digitMatch = /^(\d{12})/.exec(shipmentCode);
+      if (digitMatch) {
+        targetShipmentCode = digitMatch[1];
+      } else {
+        const spMatch = /^(SP\d{8,12})/i.exec(shipmentCode);
+        if (spMatch) {
+          targetShipmentCode = spMatch[1].toUpperCase();
+        } else {
+          targetShipmentCode = shipmentCode.replace(/-(CHUYEN|CHUYENKHOAN|CK|TIEN|KHOAN|T|K|ND|KH)$/i, '');
+        }
+      }
+
+      const shipmentServiceUrl = (
+        process.env.SHIPMENT_SERVICE_URL?.trim() || 'http://localhost:3002'
+      ).replace(/\/+$/, '');
+
+      const getResp = await fetch(
+        `${shipmentServiceUrl}/shipments/${encodeURIComponent(targetShipmentCode)}`,
+        { signal: AbortSignal.timeout(8000) },
+      );
+
+      if (getResp.status === 404) {
+        return ignoredResult(
+          `Shipment "${shipmentCode}" (resolved: "${targetShipmentCode}") was not found for shipping fee payment.`,
+          {
+            referenceType: 'SHIPPING_FEE',
+            shipmentCode,
+            processingStatus: 'UNKNOWN_REFERENCE',
+          },
+        );
+      }
+
+      if (!getResp.ok) {
+        throw new Error(
+          `Unable to fetch shipment "${targetShipmentCode}" from shipment-service (HTTP ${getResp.status}).`,
+        );
+      }
+
+      const shipmentRecord = (await getResp.json()) as {
+        code?: string;
+        currentStatus?: string;
+        metadata?: Record<string, unknown> | null;
+      };
+      const meta =
+        shipmentRecord?.metadata && typeof shipmentRecord.metadata === 'object'
+          ? shipmentRecord.metadata
+          : {};
+      const paymentMeta =
+        meta.payment && typeof meta.payment === 'object'
+          ? (meta.payment as Record<string, unknown>)
+          : {};
+      const serviceMeta =
+        meta.service && typeof meta.service === 'object'
+          ? (meta.service as Record<string, unknown>)
+          : {};
+      const pricingMeta =
+        meta.pricing && typeof meta.pricing === 'object'
+          ? (meta.pricing as Record<string, unknown>)
+          : {};
+
+      const currentShippingPaymentStatus = String(
+        meta.shippingPaymentStatus ?? paymentMeta.shippingPaymentStatus ?? '',
+      ).toUpperCase();
+
+      if (
+        currentShippingPaymentStatus === 'PAID' &&
+        shipmentRecord.currentStatus !== 'AWAITING_PAYMENT'
+      ) {
+        await this.codRecordRepository.updateSettlementPaymentEvent({
+          id: eventRecord.event.id,
+          referenceType: 'SHIPPING_FEE',
+          settlementBatchId: null,
+          settlementCode: null,
+          shipmentCode: targetShipmentCode,
+          codRecordId: null,
+          processingStatus: 'DUPLICATE',
+          ignoredReason: 'Shipping fee is already PAID.',
+        });
+
+        return {
+          success: true,
+          provider: 'SEPAY',
+          providerEventId: transaction.providerEventId,
+          action: 'duplicate',
+          referenceType: 'SHIPPING_FEE',
+          settlementCode: null,
+          settlementId: null,
+          shipmentCode: targetShipmentCode,
+          codRecordId: null,
+          amount: transaction.amount,
+          ignoredReason: 'Shipping fee is already PAID.',
+        };
+      }
+
+      const expectedShippingFee = normalizeMoney(
+        readNumber(meta.shippingFee) ??
+          readNumber(meta.estimatedFee) ??
+          readNumber(paymentMeta.shippingFee) ??
+          readNumber(serviceMeta.fee) ??
+          readNumber(pricingMeta.totalFee) ??
+          0,
+      );
+      const amountTolerance = Number(process.env.SEPAY_AMOUNT_TOLERANCE_VND ?? '0');
+
+      if (
+        expectedShippingFee > 0 &&
+        transaction.amount + amountTolerance < expectedShippingFee
+      ) {
+        return ignoredResult(
+          `SePay transferAmount ${transaction.amount} is less than required shipping fee ${expectedShippingFee}.`,
+          {
+            referenceType: 'SHIPPING_FEE',
+            shipmentCode: targetShipmentCode,
+            processingStatus: 'AMOUNT_MISMATCH',
+          },
+        );
+      }
+
+      const confirmResp = await fetch(
+        `${shipmentServiceUrl}/shipments/${encodeURIComponent(targetShipmentCode)}/shipping-payment/confirm`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            paymentMethod: 'VIETQR',
+            paidAmount: transaction.amount,
+            transferRef: transaction.referenceCode ?? transaction.providerEventId,
+            paidBy: 'sepay:webhook',
+          }),
+          signal: AbortSignal.timeout(8000),
+        },
+      );
+
+      if (!confirmResp.ok) {
+        const errText = await confirmResp.text().catch(() => '');
+        throw new Error(
+          `Failed to confirm shipping payment for "${targetShipmentCode}" (HTTP ${confirmResp.status}): ${errText}`,
+        );
+      }
+
+      await this.codRecordRepository.updateSettlementPaymentEvent({
+        id: eventRecord.event.id,
+        referenceType: 'SHIPPING_FEE',
+        settlementBatchId: null,
+        settlementCode: null,
+        shipmentCode: targetShipmentCode,
+        codRecordId: null,
+        processingStatus: 'CONFIRMED',
+        ignoredReason: null,
+      });
+
+      this.logger.log(
+        `SePay shipping fee confirmed for shipment ${targetShipmentCode}; amount=${transaction.amount}; event=${transaction.providerEventId}`,
+      );
+
+      return {
+        success: true,
+        provider: 'SEPAY',
+        providerEventId: transaction.providerEventId,
+        action: 'confirmed',
+        referenceType: 'SHIPPING_FEE',
+        settlementCode: null,
+        settlementId: null,
+        shipmentCode: targetShipmentCode,
+        codRecordId: null,
+        amount: transaction.amount,
+      };
     }
 
     if (transaction.referenceType === 'SHIPMENT') {
@@ -1066,11 +1267,11 @@ export class CodService {
 
   getCompanyBankInfo(): CompanyBankInfo {
     return {
-      bankName: process.env.COMPANY_BANK_NAME ?? 'Vietcombank',
-      accountNumber: process.env.COMPANY_BANK_ACCOUNT_NUMBER ?? '1234567890',
+      bankName: process.env.COMPANY_BANK_NAME ?? 'MBBank',
+      accountNumber: process.env.COMPANY_BANK_ACCOUNT_NUMBER ?? '0869500573',
       accountName:
-        process.env.COMPANY_BANK_ACCOUNT_NAME ?? 'CONG TY TNHH NEXUS EXPRESS',
-      bin: process.env.COMPANY_BANK_BIN ?? '970436',
+        process.env.COMPANY_BANK_ACCOUNT_NAME ?? 'VO VAN TU TAI',
+      bin: process.env.COMPANY_BANK_BIN ?? '970422',
     };
   }
 
@@ -1084,6 +1285,112 @@ export class CodService {
     });
 
     return `https://qr.sepay.vn/img?${searchParams.toString()}`;
+  }
+
+  async exportSettlementsErpCsv(
+    query: CodErpExportQuery,
+  ): Promise<CodErpExportResult> {
+    const summary = await this.getDailySettlement(query);
+    const bankInfo = this.getCompanyBankInfo();
+    const rawFormat = (query.format ?? 'MISA').trim().toUpperCase();
+    const format: ErpAccountingFormat =
+      rawFormat === 'SAP' || rawFormat === 'GENERIC' ? rawFormat : 'MISA';
+    const bankCode =
+      query.bankCode?.trim().toUpperCase() ||
+      resolveSePayQrBankCode(bankInfo).toUpperCase();
+
+    const csvEscape = (value: string | number | null | undefined): string => {
+      const str = value == null ? '' : String(value);
+      return /[",\n\r]/.test(str) ? `"${str.replace(/"/g, '""')}"` : str;
+    };
+
+    const headers =
+      format === 'SAP'
+        ? [
+            'PostingDate',
+            'DocumentNo',
+            'Reference',
+            'DebitGL',
+            'CreditGL',
+            'Amount',
+            'Currency',
+            'BankCode',
+            'BankBIN',
+            'BankAccount',
+            'ProfitCenter',
+            'Status',
+          ]
+        : [
+            'NgayChungTu',
+            'SoChungTu',
+            'DienGiai',
+            'TaiKhoanNo',
+            'TaiKhoanCo',
+            'SoTienVND',
+            'MaNganHang',
+            'MaBIN',
+            'SoTaiKhoan',
+            'MaBuuCuc',
+            'MaBuuTa',
+            'TrangThai',
+          ];
+
+    const lines: string[] = [headers.join(',')];
+    let totalAmount = 0;
+
+    for (const batch of summary.batches) {
+      const postingDate = batch.reportDate.toISOString().slice(0, 10);
+      const debitAccount = '1121'; // Tiền gửi ngân hàng (TT200/2014/TT-BTC)
+      const creditAccount = '3388'; // Phải trả hộ COD cho Merchant
+      const description = `Doi soat COD ${batch.settlementCode} - Hub ${batch.hubCode} - Courier ${batch.courierId} (${batch.items.length} don)`;
+      totalAmount += batch.totalAmount;
+
+      const rowValues =
+        format === 'SAP'
+          ? [
+              postingDate,
+              batch.settlementCode,
+              batch.transferMemo,
+              debitAccount,
+              creditAccount,
+              Math.round(batch.totalAmount),
+              'VND',
+              bankCode,
+              bankInfo.bin,
+              bankInfo.accountNumber,
+              batch.hubCode,
+              batch.status,
+            ]
+          : [
+              postingDate,
+              batch.settlementCode,
+              description,
+              debitAccount,
+              creditAccount,
+              Math.round(batch.totalAmount),
+              bankCode,
+              bankInfo.bin,
+              bankInfo.accountNumber,
+              batch.hubCode,
+              batch.courierId,
+              batch.status,
+            ];
+
+      lines.push(rowValues.map(csvEscape).join(','));
+    }
+
+    const csv = `\uFEFF${lines.join('\r\n')}\r\n`;
+    const filename = `nexus-cod-${format.toLowerCase()}-${summary.reportDate}.csv`;
+
+    return {
+      filename,
+      format,
+      reportDate: summary.reportDate,
+      bankCode,
+      rowCount: summary.batches.length,
+      totalAmount,
+      csv,
+    };
   }
 
   private verifySePayWebhook(input: HandleSePaySettlementWebhookInput): void {
@@ -1519,7 +1826,7 @@ function mapSePayApiTransactionToWebhookPayload(
 
 interface NormalizedSePayTransaction {
   providerEventId: string;
-  referenceType: 'SETTLEMENT' | 'SHIPMENT' | null;
+  referenceType: 'SETTLEMENT' | 'SHIPMENT' | 'SHIPPING_FEE' | null;
   settlementCode: string | null;
   shipmentCode: string | null;
   amount: number;
@@ -1558,7 +1865,10 @@ function normalizeSePayPayload(
     providerEventId,
     referenceType: reference.referenceType,
     settlementCode: reference.referenceType === 'SETTLEMENT' ? reference.code : null,
-    shipmentCode: reference.referenceType === 'SHIPMENT' ? reference.code : null,
+    shipmentCode:
+      reference.referenceType === 'SHIPMENT' || reference.referenceType === 'SHIPPING_FEE'
+        ? reference.code
+        : null,
     amount: normalizeMoney(amount),
     accountNumber: normalizeOptionalFilter(payload.accountNumber),
     transferType: normalizeOptionalFilter(payload.transferType)?.toLowerCase() ?? null,
@@ -1568,7 +1878,7 @@ function normalizeSePayPayload(
 }
 
 function extractCodReference(payload: SePaySettlementWebhookPayload): {
-  referenceType: 'SETTLEMENT' | 'SHIPMENT' | null;
+  referenceType: 'SETTLEMENT' | 'SHIPMENT' | 'SHIPPING_FEE' | null;
   code: string | null;
 } {
   const directCode = normalizeOptionalFilter(payload.code)?.toUpperCase();
@@ -1599,6 +1909,15 @@ function extractCodReference(payload: SePaySettlementWebhookPayload): {
     };
   }
 
+  const shippingFeeMatch = /\b(?:NEXUS\s*)?CUOC\s*([A-Z0-9][A-Z0-9_-]{2,64})\b/.exec(haystack);
+
+  if (shippingFeeMatch) {
+    return {
+      referenceType: 'SHIPPING_FEE',
+      code: shippingFeeMatch[1].replace(/_+/g, '-'),
+    };
+  }
+
   const shipmentMatch = /\bCOD\s+([A-Z0-9][A-Z0-9_-]{2,64})\b/.exec(haystack);
 
   if (shipmentMatch) {
@@ -1620,8 +1939,10 @@ function isSettlementCode(value: string): boolean {
 
 function toWebhookReferenceType(
   value: string | null,
-): 'SETTLEMENT' | 'SHIPMENT' | null {
-  return value === 'SETTLEMENT' || value === 'SHIPMENT' ? value : null;
+): 'SETTLEMENT' | 'SHIPMENT' | 'SHIPPING_FEE' | null {
+  return value === 'SETTLEMENT' || value === 'SHIPMENT' || value === 'SHIPPING_FEE'
+    ? value
+    : null;
 }
 
 function parseSePayTransactionDate(value: string | null | undefined): Date | null {

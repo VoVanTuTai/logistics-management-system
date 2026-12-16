@@ -95,6 +95,14 @@ export function getStoredAuthSession(): AuthSessionDto | null {
   }
 }
 
+function getVietnamDateKey(dateMs: number): string {
+  const vnTime = new Date(dateMs + 7 * 60 * 60 * 1000);
+  const year = vnTime.getUTCFullYear();
+  const month = String(vnTime.getUTCMonth() + 1).padStart(2, '0');
+  const day = String(vnTime.getUTCDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
 function isClientSessionExpired(): boolean {
   const raw = localStorage.getItem(AUTH_STORAGE_KEY);
   if (!raw) {
@@ -108,7 +116,14 @@ function isClientSessionExpired(): boolean {
     }
 
     const storedAt = new Date(parsed.storedAt).getTime();
-    return Number.isNaN(storedAt) || Date.now() - storedAt >= CLIENT_SESSION_TTL_MS;
+    if (Number.isNaN(storedAt)) {
+      return true;
+    }
+    const now = Date.now();
+    return (
+      now - storedAt >= CLIENT_SESSION_TTL_MS ||
+      getVietnamDateKey(storedAt) !== getVietnamDateKey(now)
+    );
   } catch {
     return true;
   }
@@ -160,9 +175,11 @@ export async function refreshAuthSession(
     })
     .catch(async (error) => {
       await clearAuthSession();
-      useAuthStore
-        .getState()
-        .setAuthError('Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.');
+      const reasonMessage =
+        error instanceof Error && error.message.trim().length > 0
+          ? error.message
+          : 'Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.';
+      useAuthStore.getState().setAuthError(reasonMessage);
       throw error;
     })
     .finally(() => {

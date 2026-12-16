@@ -90,6 +90,13 @@ export interface CompensationClaim {
   evidencePhotos: ClaimEvidencePhoto[];
   auditTrail: ClaimAuditScan[];
   
+  // Beneficiary Bank Account for Compensation Payout (Merchant / Walk-in Customer)
+  beneficiaryBankName?: string | null;
+  beneficiaryBankCode?: string | null;
+  beneficiaryAccountNumber?: string | null;
+  beneficiaryAccountHolder?: string | null;
+  payoutTransactionRef?: string | null;
+
   // Settlement & Payment
   merchantPaidAt?: string;
   hubDeductedAt?: string;

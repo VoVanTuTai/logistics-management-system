@@ -9,6 +9,7 @@ import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { handleMobileDownload } from './lib/mobile-downloads.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -108,6 +109,7 @@ function createStaticAppServer(appConfig) {
   const server = http.createServer((req, res) => {
     const parsedUrl = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
     const pathname = decodeURIComponent(parsedUrl.pathname);
+    if (handleMobileDownload(req, res, pathname)) return;
 
     // 1. API Reverse Proxy check: Route all API prefixes to Gateway BFF
     if (isApiRequest(pathname)) {

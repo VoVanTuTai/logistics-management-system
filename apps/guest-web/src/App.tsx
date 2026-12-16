@@ -1,3 +1,4 @@
+import { CustomerComplaintsPage } from './pages/CustomerComplaintsPage';
 import React, { useState, useEffect, useMemo } from 'react';
 import {
   BrowserRouter,
@@ -55,6 +56,7 @@ import {
   ArrowUpRight,
   ArrowDownLeft,
   Image as ImageIcon,
+  Camera,
   Lock,
   Bell,
   UserPlus,
@@ -63,6 +65,8 @@ import {
   Printer,
   Container,
   Layers,
+  CreditCard,
+  Banknote,
 } from 'lucide-react';
 import qrcode from 'qrcode-generator';
 
@@ -76,10 +80,16 @@ import { JtServicesShowcase } from './components/JtServicesShowcase';
 import { JtCommitmentsAndSteps } from './components/JtCommitmentsAndSteps';
 import LoginPage from './pages/LoginPage';
 import { FloatingAiChatWidget } from './components/FloatingAiChatWidget';
+import { ShippingPaymentModal } from './components/ShippingPaymentModal';
+import { getCustomerBankAccount } from './utils/bankAccountService';
 import { OrdersPage } from './pages/OrdersPage';
 import { TermsOfServicePage } from './pages/terms/TermsOfServicePage';
 import { useAuthStore } from './store/useAuthStore';
 import { resolveCourierForOrder, formatCourierPhone } from './utils/courierResolver';
+import {
+  resolveOrderPayment,
+  type PayerType,
+} from './utils/shippingPayment';
 import {
   trackingApi,
   type UnifiedTrackingResponse,
@@ -90,16 +100,20 @@ import { authApi } from './services/api/auth.api';
 import { computeFallbackQuote } from './utils/pricingCalculator';
 import { shipmentApi, type ShipmentResponse } from './services/api/shipment.api';
 import { masterdataApi, type HubRecord } from './services/api/masterdata.api';
+import { findHubForAddress, normalizeLocation } from './utils/hubMatching';
 import {
   normalizeMediaPublicUrl,
   cleanCustomerNote,
   formatCustomerTimelineEvent,
+  isPickupTimelineEvent,
+  isDeliveryTimelineEvent,
   formatVnd,
 } from './utils/trackingUtils';
 import {
   getWardsForProvince,
   findMatchingHubsForLocation,
   parseApiAdministrativeUnits,
+  resolveHubForAddress,
   VIETNAM_ADMINISTRATIVE_DATA,
   type AdminUnitProvince,
   type AdminUnitWard,
@@ -210,6 +224,9 @@ function getMilestoneIndex(status?: string | null): number {
 
 function getStatusBadgeDetails(status?: string | null) {
   const s = (status || 'CREATED').toUpperCase();
+  if (s === 'AWAITING_PAYMENT') {
+    return { label: 'Chờ Thanh Toán (Chưa Tạo Đơn)', bg: 'bg-orange-500/10 text-orange-700 border-orange-300', dot: 'bg-orange-500 animate-pulse' };
+  }
   if (s === 'DELIVERED' || s === 'COMPLETED') {
     return { label: 'Giao Hàng Thành Công', bg: 'bg-emerald-500/10 text-emerald-700 border-emerald-300', dot: 'bg-emerald-500' };
   }
@@ -273,12 +290,32 @@ function TrackingPage() {
   // Search state
   const [trackingCode, setTrackingCode] = useState('');
   const [receiverPhone, setReceiverPhone] = useState('');
-  const [selectedPodImage, setSelectedPodImage] = useState<string | null>(null);
+  const [selectedProofModal, setSelectedProofModal] = useState<{
+    url: string;
+    title: string;
+    subtitle?: string;
+    tag?: string;
+    occurredAt?: string | null;
+    location?: string | null;
+  } | null>(null);
+  const setSelectedPodImage = (url: string | null) => {
+    if (!url) {
+      setSelectedProofModal(null);
+    } else {
+      setSelectedProofModal({
+        url,
+        title: 'Ảnh Minh Chứng Giao Hàng (Proof of Delivery - POD)',
+        subtitle: 'Ảnh chữ ký hoặc hình chụp bưu kiện đã được bàn giao tận tay người nhận.',
+        tag: 'KÝ NHẬN POD',
+      });
+    }
+  };
   const [isSearching, setIsSearching] = useState(false);
   const [searchError, setSearchError] = useState<string | null>(null);
   const [searchResult, setSearchResult] = useState<UnifiedTrackingResponse | null>(null);
   const [copiedLink, setCopiedLink] = useState(false);
   const [isQrModalOpen, setIsQrModalOpen] = useState(false);
+  const [isTrackingPaymentModalOpen, setIsTrackingPaymentModalOpen] = useState(false);
 
   // Fee Estimator State
   const [calcOrigin, setCalcOrigin] = useState('Thành phố Hồ Chí Minh');
@@ -479,8 +516,18 @@ function TrackingPage() {
   }, [pkgDimensions]);
   const pkgChargeableWeight = Math.max(pkgGrossWeight, pkgVolumetricWeight);
 
-  const originHubCode = searchResult?.order?.routing?.originHubCode || searchResult?.order?.sender?.hubCode || 'HUB-HCM-001';
-  const destHubCode = searchResult?.order?.routing?.destinationHubCode || searchResult?.order?.receiver?.hubCode || 'HUB-HN-001';
+  const originHubCode =
+    searchResult?.order?.routing?.originHubCode ||
+    searchResult?.order?.sender?.hubCode ||
+    (searchResult?.order?.sender?.province && searchResult?.order?.sender?.ward
+      ? resolveHubForAddress(searchResult.order.sender.province, searchResult.order.sender.ward, searchResult.order.sender.district || undefined).hubCode
+      : 'HUB-HCM-001');
+  const destHubCode =
+    searchResult?.order?.routing?.destinationHubCode ||
+    searchResult?.order?.receiver?.hubCode ||
+    (searchResult?.order?.receiver?.province && searchResult?.order?.receiver?.ward
+      ? resolveHubForAddress(searchResult.order.receiver.province, searchResult.order.receiver.ward, searchResult.order.receiver.district || undefined).hubCode
+      : 'HUB-HN-001');
   const sealNumber = `SEAL-VN-${(searchResult?.shipmentCode || '2026').slice(-4)}-X8`;
 
   return (
@@ -619,18 +666,53 @@ function TrackingPage() {
                 {sealNumber}
               </p>
             </div>
-            <div>
-              <span className="text-[10px] uppercase font-bold text-slate-400 block">Cước Vận Chuyển</span>
-              <p className="font-bold text-blue-700 mt-0.5">
-                NGƯỜI GỬI ĐÃ TRẢ (PREPAID)
-              </p>
-            </div>
-            <div>
-              <span className="text-[10px] uppercase font-bold text-slate-400 block">Thu Hộ Khi Nhận (COD)</span>
-              <p className="font-mono font-extrabold text-blue-700 mt-0.5">
-                {(searchResult.order?.codAmount || 0) > 0 ? `${(searchResult.order?.codAmount || 0).toLocaleString('vi-VN')} VNĐ` : '0 VNĐ (Không Thu COD)'}
-              </p>
-            </div>
+            {(() => {
+              const pay = resolveOrderPayment(
+                searchResult.order as any,
+                Number(searchResult.order?.estimatedFee || 0),
+                Number(searchResult.order?.codAmount || 0),
+              );
+              return (
+                <>
+                  <div>
+                    <span className="text-[10px] uppercase font-bold text-slate-400 block">Cước Vận Chuyển</span>
+                    {pay.payerType === 'RECEIVER' ? (
+                      <p className="font-bold text-amber-700 mt-0.5">
+                        NGƯỜI NHẬN TRẢ ({formatVnd(pay.shippingFee)})
+                      </p>
+                    ) : pay.shippingPaymentStatus === 'PAID' ? (
+                      <p className="font-bold text-emerald-700 mt-0.5">
+                        NGƯỜI GỬI ĐÃ TRẢ (PREPAID)
+                      </p>
+                    ) : (
+                      <div className="flex flex-wrap items-center gap-1.5 mt-0.5">
+                        <span className="font-bold text-amber-700">
+                          CHỜ NGƯỜI GỬI THANH TOÁN ({formatVnd(pay.shippingFee)})
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setIsTrackingPaymentModalOpen(true)}
+                          className="inline-flex items-center gap-1 text-[10px] font-extrabold bg-blue-600 hover:bg-blue-700 text-white px-2 py-0.5 rounded-full transition"
+                        >
+                          <QrCode className="w-3 h-3" />
+                          Thanh toán VietQR
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                  <div>
+                    <span className="text-[10px] uppercase font-bold text-slate-400 block">
+                      Tổng Thu Khi Nhận ({pay.payerType === 'RECEIVER' ? 'COD + Cước' : 'COD'})
+                    </span>
+                    <p className="font-mono font-extrabold text-blue-700 mt-0.5">
+                      {pay.receiverPayableAmount > 0
+                        ? `${pay.receiverPayableAmount.toLocaleString('vi-VN')} VNĐ`
+                        : '0 VNĐ (Không Thu Tiền)'}
+                    </p>
+                  </div>
+                </>
+              );
+            })()}
           </div>
 
           {/* 4-Leg Logistics Pipeline Visual Stepper */}
@@ -762,32 +844,69 @@ function TrackingPage() {
                                 </p>
                               )}
 
-                              {/* Proof Image (POD) */}
-                              {ev.proofImageUrl && (
-                                <div className="mt-2.5 pt-2 border-t border-slate-200">
-                                  <div className="flex items-center gap-1.5 text-[10px] font-bold uppercase text-slate-600 mb-1.5">
-                                    <ImageIcon className="h-3.5 w-3.5 text-blue-600" />
-                                    <span>Bằng chứng giao hàng (POD):</span>
-                                  </div>
-                                  <button
-                                    type="button"
-                                    onClick={() => setSelectedPodImage(ev.proofImageUrl || null)}
-                                    className="group relative inline-block cursor-pointer overflow-hidden border border-slate-200 bg-slate-100 rounded-lg shadow-xs hover:shadow-md transition text-left"
-                                    title="Bấm để xem ảnh phóng to"
-                                  >
-                                    <img
-                                      src={ev.proofImageUrl}
-                                      alt="Minh chứng giao hàng POD"
-                                      className="h-20 w-32 object-cover transition duration-300 group-hover:scale-105"
-                                      loading="lazy"
-                                    />
-                                    <div className="absolute inset-0 bg-slate-900/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center gap-1 text-white text-[11px] font-bold">
-                                      <Eye className="h-3.5 w-3.5" />
-                                      <span>Xem ảnh</span>
+                              {/* Proof Image (Pickup, Delivery POD, or Inspection) */}
+                              {ev.proofImageUrl && (() => {
+                                const isPickup = isPickupTimelineEvent(ev);
+                                const isDelivery = isDeliveryTimelineEvent(ev);
+                                const proofLabel = isPickup
+                                  ? 'Ảnh minh chứng khi lấy hàng:'
+                                  : isDelivery
+                                  ? 'Ảnh minh chứng khi giao hàng (POD):'
+                                  : 'Ảnh minh chứng kiểm soát vận hành:';
+                                const modalTitle = isPickup
+                                  ? 'Ảnh Minh Chứng Khi Lấy Hàng (Proof of Pickup)'
+                                  : isDelivery
+                                  ? 'Ảnh Minh Chứng Khi Giao Hàng (Proof of Delivery - POD)'
+                                  : 'Ảnh Minh Chứng Kiểm Soát Vận Hành';
+                                const modalTag = isPickup ? 'LẤY HÀNG' : isDelivery ? 'GIAO HÀNG (POD)' : 'VẬN HÀNH';
+
+                                return (
+                                  <div className="mt-2.5 pt-2 border-t border-slate-200">
+                                    <div className="flex items-center justify-between gap-2 mb-1.5 flex-wrap">
+                                      <div className="flex items-center gap-1.5 text-[10px] font-bold uppercase text-slate-600">
+                                        <Camera className="h-3.5 w-3.5 text-blue-600 shrink-0" />
+                                        <span>{proofLabel}</span>
+                                      </div>
+                                      <a
+                                        href={ev.proofImageUrl}
+                                        target="_blank"
+                                        rel="noreferrer"
+                                        className="inline-flex items-center gap-1 text-[11px] font-bold text-blue-600 hover:text-blue-800 hover:underline bg-blue-50 hover:bg-blue-100 px-2.5 py-1 rounded-md border border-blue-200 transition"
+                                        title="Mở link xem hình ảnh đầy đủ trong tab mới"
+                                      >
+                                        <span>Link xem hình</span>
+                                        <ExternalLink className="h-3.5 w-3.5" />
+                                      </a>
                                     </div>
-                                  </button>
-                                </div>
-                              )}
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setSelectedProofModal({
+                                          url: ev.proofImageUrl!,
+                                          title: modalTitle,
+                                          subtitle: `Ảnh chụp tại mốc "${formatted.title}" - ${ev.locationText || ev.locationCode || 'Trạm bưu chính'}`,
+                                          tag: modalTag,
+                                          occurredAt: ev.occurredAt,
+                                          location: ev.locationText || ev.locationCode,
+                                        })
+                                      }
+                                      className="group relative inline-block cursor-pointer overflow-hidden border border-slate-200 bg-slate-100 rounded-lg shadow-xs hover:shadow-md transition text-left"
+                                      title="Bấm để xem ảnh phóng to"
+                                    >
+                                      <img
+                                        src={ev.proofImageUrl}
+                                        alt={modalTitle}
+                                        className="h-20 w-32 object-cover transition duration-300 group-hover:scale-105"
+                                        loading="lazy"
+                                      />
+                                      <div className="absolute inset-0 bg-slate-900/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center gap-1 text-white text-[11px] font-bold">
+                                        <Eye className="h-3.5 w-3.5" />
+                                        <span>Xem ảnh</span>
+                                      </div>
+                                    </button>
+                                  </div>
+                                );
+                              })()}
                             </div>
                           </div>
 
@@ -847,6 +966,171 @@ function TrackingPage() {
                 </div>
               </div>
 
+              {/* Dedicated Pickup & Delivery Proof Photos Card */}
+              <div className="border border-slate-200 p-4 bg-white rounded-xl space-y-3.5 shadow-xs">
+                <div className="flex items-center justify-between border-b border-slate-100 pb-2.5">
+                  <span className="text-xs font-bold uppercase tracking-wider text-slate-900 flex items-center gap-1.5">
+                    <Camera className="w-3.5 h-3.5 text-blue-600" />
+                    Minh Chứng Hình Ảnh Khi Lấy & Giao Hàng
+                  </span>
+                  <span className="text-[10px] font-mono font-bold px-2 py-0.5 bg-blue-50 text-blue-700 border border-blue-200 rounded-full">
+                    CHỨNG THỰC BƯU CHÍNH
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                  {/* Proof 1: Khi lấy hàng (Pickup Proof) */}
+                  <div className="p-3 bg-slate-50 border border-slate-200 rounded-lg flex flex-col justify-between space-y-2.5">
+                    <div>
+                      <div className="flex items-center justify-between mb-1.5">
+                        <span className="text-[10px] font-mono font-bold text-slate-500 uppercase">
+                          1. Khi Lấy Hàng (Pickup)
+                        </span>
+                        {searchResult.proofPhotos?.pickupPhotoUrl ? (
+                          <span className="text-[9px] font-bold text-emerald-800 bg-emerald-100 px-1.5 py-0.5 rounded-full flex items-center gap-0.5">
+                            <Check className="w-2.5 h-2.5 text-emerald-600" /> ĐÃ CHỤP
+                          </span>
+                        ) : (
+                          <span className="text-[9px] font-medium text-slate-400 bg-slate-200/60 px-1.5 py-0.5 rounded-full">
+                            CHƯA CÓ
+                          </span>
+                        )}
+                      </div>
+
+                      {searchResult.proofPhotos?.pickupPhotoUrl ? (
+                        <div className="space-y-1.5">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setSelectedProofModal({
+                                url: searchResult.proofPhotos!.pickupPhotoUrl!,
+                                title: 'Ảnh Minh Chứng Khi Lấy Hàng (Proof of Pickup)',
+                                subtitle: 'Ảnh bưu gửi được bưu tá tiếp nhận chụp thực tế khi lấy hàng từ người gửi.',
+                                tag: 'TIẾP NHẬN BƯU GỬI',
+                                occurredAt: searchResult.proofPhotos?.pickupOccurredAt,
+                                location: searchResult.proofPhotos?.pickupLocation || originHubCode,
+                              })
+                            }
+                            className="group relative w-full h-28 cursor-pointer overflow-hidden border border-slate-200 bg-slate-100 rounded-lg shadow-2xs hover:shadow-md transition text-left block"
+                            title="Bấm để xem ảnh phóng to"
+                          >
+                            <img
+                              src={searchResult.proofPhotos.pickupPhotoUrl}
+                              alt="Minh chứng khi lấy hàng"
+                              className="w-full h-full object-cover transition duration-300 group-hover:scale-105"
+                              loading="lazy"
+                            />
+                            <div className="absolute inset-0 bg-slate-900/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center gap-1 text-white text-[11px] font-bold">
+                              <Eye className="h-3.5 w-3.5" />
+                              <span>Xem ảnh phóng to</span>
+                            </div>
+                          </button>
+                          {searchResult.proofPhotos.pickupOccurredAt && (
+                            <p className="text-[10px] text-slate-500 font-mono">
+                              Thời điểm: {new Date(searchResult.proofPhotos.pickupOccurredAt).toLocaleString('vi-VN')}
+                            </p>
+                          )}
+                        </div>
+                      ) : (
+                        <div className="h-28 border border-dashed border-slate-300 bg-white/70 rounded-lg flex flex-col items-center justify-center text-center p-3 text-slate-400">
+                          <ImageIcon className="w-6 h-6 text-slate-300 mb-1" />
+                          <span className="text-[11px]">Chưa có ảnh lấy hàng</span>
+                          <span className="text-[9px] text-slate-400 mt-0.5">Sẽ cập nhật khi bưu tá quét nhận</span>
+                        </div>
+                      )}
+                    </div>
+
+                    {searchResult.proofPhotos?.pickupPhotoUrl ? (
+                      <a
+                        href={searchResult.proofPhotos.pickupPhotoUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="w-full py-1.5 px-2 bg-blue-50 hover:bg-blue-100 text-blue-700 hover:text-blue-900 border border-blue-200 rounded-md text-[11px] font-bold flex items-center justify-center gap-1 transition"
+                        title="Mở ảnh gốc trong tab mới"
+                      >
+                        <span>Link xem hình lấy hàng</span>
+                        <ExternalLink className="h-3 w-3" />
+                      </a>
+                    ) : null}
+                  </div>
+
+                  {/* Proof 2: Khi giao hàng (Delivery POD Proof) */}
+                  <div className="p-3 bg-slate-50 border border-slate-200 rounded-lg flex flex-col justify-between space-y-2.5">
+                    <div>
+                      <div className="flex items-center justify-between mb-1.5">
+                        <span className="text-[10px] font-mono font-bold text-slate-500 uppercase">
+                          2. Khi Giao Hàng (POD)
+                        </span>
+                        {searchResult.proofPhotos?.deliveryPhotoUrl ? (
+                          <span className="text-[9px] font-bold text-emerald-800 bg-emerald-100 px-1.5 py-0.5 rounded-full flex items-center gap-0.5">
+                            <Check className="w-2.5 h-2.5 text-emerald-600" /> ĐÃ KÝ NHẬN
+                          </span>
+                        ) : (
+                          <span className="text-[9px] font-medium text-slate-400 bg-slate-200/60 px-1.5 py-0.5 rounded-full">
+                            CHƯA CÓ
+                          </span>
+                        )}
+                      </div>
+
+                      {searchResult.proofPhotos?.deliveryPhotoUrl ? (
+                        <div className="space-y-1.5">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setSelectedProofModal({
+                                url: searchResult.proofPhotos!.deliveryPhotoUrl!,
+                                title: 'Ảnh Minh Chứng Giao Hàng (Proof of Delivery - POD)',
+                                subtitle: 'Ảnh chữ ký hoặc hình chụp bưu kiện đã được bàn giao tận tay người nhận.',
+                                tag: 'KÝ NHẬN POD',
+                                occurredAt: searchResult.proofPhotos?.deliveryOccurredAt,
+                                location: searchResult.proofPhotos?.deliveryLocation || destHubCode,
+                              })
+                            }
+                            className="group relative w-full h-28 cursor-pointer overflow-hidden border border-slate-200 bg-slate-100 rounded-lg shadow-2xs hover:shadow-md transition text-left block"
+                            title="Bấm để xem ảnh phóng to"
+                          >
+                            <img
+                              src={searchResult.proofPhotos.deliveryPhotoUrl}
+                              alt="Minh chứng giao hàng POD"
+                              className="w-full h-full object-cover transition duration-300 group-hover:scale-105"
+                              loading="lazy"
+                            />
+                            <div className="absolute inset-0 bg-slate-900/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center gap-1 text-white text-[11px] font-bold">
+                              <Eye className="h-3.5 w-3.5" />
+                              <span>Xem ảnh phóng to</span>
+                            </div>
+                          </button>
+                          {searchResult.proofPhotos.deliveryOccurredAt && (
+                            <p className="text-[10px] text-slate-500 font-mono">
+                              Thời điểm: {new Date(searchResult.proofPhotos.deliveryOccurredAt).toLocaleString('vi-VN')}
+                            </p>
+                          )}
+                        </div>
+                      ) : (
+                        <div className="h-28 border border-dashed border-slate-300 bg-white/70 rounded-lg flex flex-col items-center justify-center text-center p-3 text-slate-400">
+                          <ImageIcon className="w-6 h-6 text-slate-300 mb-1" />
+                          <span className="text-[11px]">Chưa có ảnh giao hàng</span>
+                          <span className="text-[9px] text-slate-400 mt-0.5">Sẽ hiển thị khi giao thành công</span>
+                        </div>
+                      )}
+                    </div>
+
+                    {searchResult.proofPhotos?.deliveryPhotoUrl ? (
+                      <a
+                        href={searchResult.proofPhotos.deliveryPhotoUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="w-full py-1.5 px-2 bg-blue-50 hover:bg-blue-100 text-blue-700 hover:text-blue-900 border border-blue-200 rounded-md text-[11px] font-bold flex items-center justify-center gap-1 transition"
+                        title="Mở ảnh gốc trong tab mới"
+                      >
+                        <span>Link xem hình giao hàng</span>
+                        <ExternalLink className="h-3 w-3" />
+                      </a>
+                    ) : null}
+                  </div>
+                </div>
+              </div>
+
               {/* Package Specifications & IATA Volumetric Measurements */}
               <div className="border border-slate-200 p-4 bg-white rounded-xl space-y-3.5 shadow-xs">
                 <div className="flex items-center justify-between border-b border-slate-100 pb-2.5">
@@ -890,33 +1174,91 @@ function TrackingPage() {
                     </div>
                   </div>
 
-                  {/* Freight Ledger */}
-                  <div className="p-3 bg-slate-50 border border-slate-200 rounded-lg flex items-center justify-between">
-                    <div>
-                      <span className="text-[10px] font-bold text-slate-400 uppercase block">Cước Phí Vận Chuyển</span>
-                      <p className="text-xs font-bold text-slate-800 mt-0.5">Người gửi đã thanh toán</p>
-                    </div>
-                    <span className="text-[10px] font-bold px-2 py-0.5 bg-blue-50 text-blue-800 border border-blue-200 rounded-full">
-                      PREPAID
-                    </span>
-                  </div>
+                  {/* Freight Ledger & Receiver Payable */}
+                  {(() => {
+                    const pay = resolveOrderPayment(
+                      searchResult.order as any,
+                      Number(searchResult.order?.estimatedFee || 0),
+                      Number(searchResult.order?.codAmount || 0),
+                    );
+                    const isUnpaidSender =
+                      pay.payerType === 'SENDER' && pay.shippingPaymentStatus === 'UNPAID';
+                    return (
+                      <>
+                        <div className={`p-3 rounded-lg border space-y-2.5 ${isUnpaidSender ? 'bg-amber-50/70 border-amber-200' : 'bg-slate-50 border-slate-200'}`}>
+                          <div className="flex items-center justify-between gap-2">
+                            <div>
+                              <span className="text-[10px] font-bold text-slate-500 uppercase block">
+                                Cước Phí Vận Chuyển
+                              </span>
+                              <p className="text-xs font-bold text-slate-900 mt-0.5">
+                                {pay.payerType === 'RECEIVER'
+                                  ? `Người nhận thanh toán (${formatVnd(pay.shippingFee)})`
+                                  : pay.shippingPaymentStatus === 'PAID'
+                                    ? `Người gửi đã thanh toán${pay.shippingFee > 0 ? ` (${formatVnd(pay.shippingFee)})` : ''}`
+                                    : `Người gửi thanh toán — Chờ thanh toán (${formatVnd(pay.shippingFee)})`}
+                              </p>
+                            </div>
+                            {pay.payerType === 'RECEIVER' ? (
+                              <span className="text-[10px] font-bold px-2 py-0.5 bg-amber-100 text-amber-800 border border-amber-300 rounded-full shrink-0">
+                                NGƯỜI NHẬN TRẢ
+                              </span>
+                            ) : pay.shippingPaymentStatus === 'PAID' ? (
+                              <span className="text-[10px] font-bold px-2 py-0.5 bg-emerald-50 text-emerald-700 border border-emerald-200 rounded-full shrink-0">
+                                ĐÃ THANH TOÁN
+                              </span>
+                            ) : (
+                              <span className="text-[10px] font-bold px-2 py-0.5 bg-amber-100 text-amber-800 border border-amber-300 rounded-full shrink-0">
+                                CHỜ THANH TOÁN
+                              </span>
+                            )}
+                          </div>
 
-                  {/* COD & Collector Box */}
-                  <div className="p-3.5 bg-blue-50 border border-blue-200 rounded-lg flex items-center justify-between shadow-2xs">
-                    <div>
-                      <span className="text-[10px] font-bold text-blue-700 uppercase tracking-wider block">
-                        Tiền Thu Hộ COD Khi Nhận Hàng
-                      </span>
-                      <p className="text-lg font-black text-blue-900 font-mono mt-0.5">
-                        {(searchResult.order?.codAmount || 0) > 0
-                          ? `${(searchResult.order?.codAmount || 0).toLocaleString('vi-VN')} VNĐ`
-                          : '0 VNĐ (Không Thu Tiền)'}
-                      </p>
-                    </div>
-                    <span className="text-[11px] font-bold text-blue-700 bg-white px-2.5 py-1 border border-blue-200 rounded-full">
-                      Thanh toán Shipper
-                    </span>
-                  </div>
+                          {isUnpaidSender && (
+                            <div className="pt-2 border-t border-amber-200/80 flex items-center justify-between gap-2">
+                              <span className="text-[11px] text-amber-900 font-medium">
+                                {pay.shippingPaymentMethod === 'CASH'
+                                  ? 'Thanh toán tiền mặt cho bưu tá hoặc quét VietQR ngay:'
+                                  : 'Người gửi quét mã VietQR để hoàn tất cước vận chuyển:'}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => setIsTrackingPaymentModalOpen(true)}
+                                className="inline-flex items-center gap-1.5 bg-blue-600 hover:bg-blue-700 text-white px-3 py-1.5 rounded-lg text-[11px] font-extrabold shadow-xs transition shrink-0"
+                              >
+                                <QrCode className="w-3.5 h-3.5" />
+                                Thanh toán VietQR
+                              </button>
+                            </div>
+                          )}
+                        </div>
+
+                        {/* COD & Collector Box */}
+                        <div className="p-3.5 bg-blue-50 border border-blue-200 rounded-lg flex items-center justify-between gap-2 shadow-2xs">
+                          <div>
+                            <span className="text-[10px] font-bold text-blue-700 uppercase tracking-wider block">
+                              Tổng Tiền Người Nhận Thanh Toán Khi Giao
+                            </span>
+                            <p className="text-lg font-black text-blue-900 font-mono mt-0.5">
+                              {pay.receiverPayableAmount > 0
+                                ? `${pay.receiverPayableAmount.toLocaleString('vi-VN')} VNĐ`
+                                : '0 VNĐ (Không Thu Tiền)'}
+                            </p>
+                            <p className="text-[10px] text-blue-700/80 font-medium mt-0.5">
+                              {pay.payerType === 'RECEIVER'
+                                ? `Gồm tiền hàng COD (${formatVnd(pay.codAmount)}) + Cước vận chuyển (${formatVnd(pay.shippingFee)})`
+                                : pay.codAmount > 0
+                                  ? `Chỉ thu tiền hàng COD (${formatVnd(pay.codAmount)}) — Đã miễn phí vận chuyển cho người nhận`
+                                  : 'Người gửi thanh toán cước & không thu hộ COD'}
+                            </p>
+                          </div>
+                          <span className="text-[11px] font-bold text-blue-700 bg-white px-2.5 py-1 border border-blue-200 rounded-full shrink-0">
+                            {pay.receiverPayableAmount > 0 ? 'Thanh toán Shipper' : '0 đ'}
+                          </span>
+                        </div>
+                      </>
+                    );
+                  })()}
                 </div>
               </div>
 
@@ -1345,50 +1687,106 @@ function TrackingPage() {
         </div>
       )}
 
-      {/* Lightbox / POD Proof Image Preview Modal */}
-      {selectedPodImage && (
+      {/* Lightbox / Proof Image Preview Modal */}
+      {selectedProofModal && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/80 backdrop-blur-sm"
           role="dialog"
           aria-modal="true"
         >
-          <div className="relative max-w-2xl w-full bg-white p-4 md:p-6 shadow-2xl border-2 border-slate-900 space-y-3">
-            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+          <div className="relative max-w-2xl w-full bg-white p-4 md:p-6 shadow-2xl border-2 border-slate-900 rounded-xl space-y-3">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3 gap-2">
               <div className="flex items-center gap-2">
-                <ImageIcon className="h-5 w-5 text-blue-600" />
-                <h3 className="text-sm font-black text-slate-900">Ảnh Minh Chứng Giao Hàng (POD)</h3>
+                <Camera className="h-5 w-5 text-blue-600 shrink-0" />
+                <div>
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <h3 className="text-sm font-black text-slate-900">{selectedProofModal.title}</h3>
+                    {selectedProofModal.tag && (
+                      <span className="text-[10px] font-bold text-blue-700 bg-blue-50 px-2 py-0.5 rounded-full border border-blue-200">
+                        {selectedProofModal.tag}
+                      </span>
+                    )}
+                  </div>
+                  {selectedProofModal.subtitle && (
+                    <p className="text-[11px] text-slate-500 mt-0.5">{selectedProofModal.subtitle}</p>
+                  )}
+                </div>
               </div>
               <button
                 type="button"
-                onClick={() => setSelectedPodImage(null)}
-                className="p-1 text-slate-400 hover:text-slate-600 hover:bg-slate-100 transition"
+                onClick={() => setSelectedProofModal(null)}
+                className="p-1 text-slate-400 hover:text-slate-600 hover:bg-slate-100 rounded-lg transition cursor-pointer shrink-0"
                 aria-label="Đóng xem ảnh"
               >
                 <X className="h-5 w-5" />
               </button>
             </div>
-            <div className="max-h-[68vh] overflow-hidden bg-slate-950 flex items-center justify-center p-2 border border-slate-800">
+
+            <div className="max-h-[68vh] overflow-hidden bg-slate-950 flex items-center justify-center p-2 border border-slate-800 rounded-lg">
               <img
-                src={selectedPodImage}
-                alt="Minh chứng POD phóng to"
+                src={selectedProofModal.url}
+                alt={selectedProofModal.title}
                 className="max-h-[64vh] w-auto max-w-full object-contain"
               />
             </div>
-            <div className="flex items-center justify-between pt-1 text-xs">
+
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pt-1 text-xs">
               <span className="text-[11px] text-slate-500 font-medium">
-                Ảnh ký nhận POD được đồng bộ từ thiết bị bưu tá Nexus Delivery (MinIO).
+                Ảnh minh chứng được bảo chứng và lưu trữ toàn vẹn trên hệ thống Nexus Object Storage (MinIO).
               </span>
-              <a
-                href={selectedPodImage}
-                target="_blank"
-                rel="noreferrer"
-                className="text-blue-600 hover:underline font-bold text-xs flex items-center gap-1"
-              >
-                Mở trong tab mới <ExternalLink className="h-3.5 w-3.5" />
-              </a>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    void navigator.clipboard.writeText(selectedProofModal.url);
+                    alert('Đã sao chép link ảnh thành công!');
+                  }}
+                  className="px-2.5 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs rounded-md transition flex items-center gap-1 cursor-pointer"
+                  title="Sao chép link hình ảnh"
+                >
+                  <Copy className="h-3.5 w-3.5" />
+                  <span>Sao chép link</span>
+                </button>
+                <a
+                  href={selectedProofModal.url}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="px-2.5 py-1 bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs rounded-md transition flex items-center gap-1"
+                >
+                  <span>Mở link xem hình trực tiếp</span>
+                  <ExternalLink className="h-3.5 w-3.5" />
+                </a>
+              </div>
             </div>
           </div>
         </div>
+      )}
+      {searchResult?.order && (
+        <ShippingPaymentModal
+          isOpen={isTrackingPaymentModalOpen}
+          orderCode={searchResult.shipmentCode}
+          shippingFee={Number(searchResult.order.estimatedFee || 0)}
+          codAmount={Number(searchResult.order.codAmount || 0)}
+          accessToken={token}
+          onClose={() => setIsTrackingPaymentModalOpen(false)}
+          onPaymentConfirmed={() => {
+            setSearchResult((prev) =>
+              prev && prev.order
+                ? {
+                    ...prev,
+                    order: {
+                      ...prev.order,
+                      payerType: 'SENDER',
+                      shippingPaymentMethod: 'VIETQR',
+                      shippingPaymentStatus: 'PAID',
+                      shippingPaidAt: new Date().toISOString(),
+                      receiverPayableAmount: Number(prev.order.codAmount || 0),
+                    },
+                  }
+                : prev,
+            );
+          }}
+        />
       )}
     </div>
   );
@@ -1597,6 +1995,15 @@ function CreateOrderPage() {
     initialPrefill?.serviceType || 'STANDARD',
   );
   const [codAmount, setCodAmount] = useState(initialPrefill?.codAmount || 0);
+  const [payerType, setPayerType] = useState<PayerType>(
+    initialPrefill?.payer === 'RECEIVER' ? 'RECEIVER' : 'SENDER',
+  );
+  const [shippingPaymentMethod, setShippingPaymentMethod] = useState<'VIETQR' | 'CASH'>('VIETQR');
+  const [pendingPaymentOrder, setPendingPaymentOrder] = useState<{
+    code: string;
+    shippingFee: number;
+    codAmount: number;
+  } | null>(null);
   const [notes, setNotes] = useState(initialPrefill?.notes || '');
 
   // Chuẩn quốc tế IATA: Thể tích quy đổi = (D x R x C) / 6000
@@ -1645,10 +2052,7 @@ function CreateOrderPage() {
       .then((hubs) => {
         if (Array.isArray(hubs) && hubs.length > 0) {
           setAllHubs(hubs);
-          const sMatching = findMatchingHubsForLocation(hubs, senderProvince);
-          if (sMatching.length > 0) setSenderHubCode(sMatching[0].code);
-          const rMatching = findMatchingHubsForLocation(hubs, receiverProvince);
-          if (rMatching.length > 0) setReceiverHubCode(rMatching[0].code);
+
         }
       })
       .catch(() => {});
@@ -1670,27 +2074,78 @@ function CreateOrderPage() {
     [allHubs, receiverProvince],
   );
 
-  // Sync sender wards & hub when sender province changes
-  useEffect(() => {
-    if (senderWards.length > 0) {
-      setSenderWard(senderWards[0].name);
-      setSenderDistrict(senderWards[0].district || '');
-    }
-    if (senderMatchingHubs.length > 0) {
-      setSenderHubCode(senderMatchingHubs[0].code);
-    }
-  }, [senderProvince, senderWards, senderMatchingHubs]);
+  // Keep ward and district in sync, including AI-prefilled and saved addresses, while preserving district for duplicate ward names (e.g. Phường 13).
+  const getWardOptionValue = (
+    ward: { name: string; displayName: string },
+    wards: Array<{ name: string }>,
+  ) => (wards.filter((item) => item.name === ward.name).length > 1 ? ward.displayName : ward.name);
 
-  // Sync receiver wards & hub when receiver province changes
+  const selectedSenderWardObj = useMemo(
+    () =>
+      senderWards.find(
+        (ward) =>
+          normalizeLocation(ward.name) === normalizeLocation(senderWard) &&
+          (!senderDistrict || !ward.district || normalizeLocation(ward.district) === normalizeLocation(senderDistrict)),
+      ) ||
+      senderWards.find((ward) => normalizeLocation(ward.name) === normalizeLocation(senderWard)) ||
+      senderWards[0],
+    [senderWards, senderWard, senderDistrict],
+  );
+
+  const selectedReceiverWardObj = useMemo(
+    () =>
+      receiverWards.find(
+        (ward) =>
+          normalizeLocation(ward.name) === normalizeLocation(receiverWard) &&
+          (!receiverDistrict || !ward.district || normalizeLocation(ward.district) === normalizeLocation(receiverDistrict)),
+      ) ||
+      receiverWards.find((ward) => normalizeLocation(ward.name) === normalizeLocation(receiverWard)) ||
+      receiverWards[0],
+    [receiverWards, receiverWard, receiverDistrict],
+  );
+
   useEffect(() => {
-    if (receiverWards.length > 0) {
-      setReceiverWard(receiverWards[0].name);
-      setReceiverDistrict(receiverWards[0].district || '');
+    if (selectedSenderWardObj) {
+      if (selectedSenderWardObj.name !== senderWard) setSenderWard(selectedSenderWardObj.name);
+      if ((selectedSenderWardObj.district || '') !== senderDistrict) setSenderDistrict(selectedSenderWardObj.district || '');
     }
-    if (receiverMatchingHubs.length > 0) {
-      setReceiverHubCode(receiverMatchingHubs[0].code);
+  }, [senderProvince, selectedSenderWardObj, senderWard, senderDistrict]);
+
+  useEffect(() => {
+    if (selectedReceiverWardObj) {
+      if (selectedReceiverWardObj.name !== receiverWard) setReceiverWard(selectedReceiverWardObj.name);
+      if ((selectedReceiverWardObj.district || '') !== receiverDistrict) setReceiverDistrict(selectedReceiverWardObj.district || '');
     }
-  }, [receiverProvince, receiverWards, receiverMatchingHubs]);
+  }, [receiverProvince, selectedReceiverWardObj, receiverWard, receiverDistrict]);
+
+  useEffect(() => {
+    if (pickupMethod === 'DROP_OFF') return;
+    const hub = findHubForAddress(allHubs, senderProvince, senderWard, senderDistrict);
+    if (hub?.code) {
+      setSenderHubCode(hub.code);
+    } else if (allHubs.length === 0) {
+      setSenderHubCode(resolveHubForAddress(senderProvince, senderWard, senderDistrict).hubCode);
+    } else {
+      setSenderHubCode('');
+    }
+  }, [allHubs, senderProvince, senderWard, senderDistrict, pickupMethod]);
+
+  useEffect(() => {
+    const hub = findHubForAddress(allHubs, receiverProvince, receiverWard, receiverDistrict);
+    if (hub?.code) {
+      setReceiverHubCode(hub.code);
+    } else if (allHubs.length === 0) {
+      setReceiverHubCode(resolveHubForAddress(receiverProvince, receiverWard, receiverDistrict).hubCode);
+    } else {
+      setReceiverHubCode('');
+    }
+  }, [allHubs, receiverProvince, receiverWard, receiverDistrict]);
+
+  useEffect(() => {
+    if (pickupMethod === 'DROP_OFF' && !senderMatchingHubs.some((hub) => hub.code === senderHubCode)) {
+      setSenderHubCode(senderMatchingHubs[0]?.code || '');
+    }
+  }, [pickupMethod, senderMatchingHubs, senderHubCode]);
 
   // Real-time Pricing Engine calculation with debounce (includes weight + dimensions)
   useEffect(() => {
@@ -1887,13 +2342,28 @@ function CreateOrderPage() {
           fee: liveFee,
         },
         shippingFee: liveFee,
+        estimatedFee: liveFee,
         codAmount: codAmount,
+        payerType,
+        payer: payerType,
+        paymentMethod: payerType === 'RECEIVER' ? 'RECEIVER_COD' : shippingPaymentMethod,
+        shippingPaymentMethod: payerType === 'RECEIVER' ? 'RECEIVER_COD' : shippingPaymentMethod,
+        shippingPaymentStatus: payerType === 'RECEIVER' ? 'PAY_AT_DELIVERY' : 'UNPAID',
+        payment: {
+          payer: payerType,
+          shippingFee: liveFee,
+          codAmount,
+          shippingPaymentMethod: payerType === 'RECEIVER' ? 'RECEIVER_COD' : shippingPaymentMethod,
+          shippingPaymentStatus: payerType === 'RECEIVER' ? 'PAY_AT_DELIVERY' : 'UNPAID',
+          receiverPayableAmount: codAmount + (payerType === 'RECEIVER' ? liveFee : 0),
+        },
         notes: notes.trim(),
         deliveryNote: notes.trim(),
         originHubCode: senderHubCode,
         destinationHubCode: receiverHubCode,
         senderHubCode: senderHubCode,
         receiverHubCode: receiverHubCode,
+        senderBankAccount: getCustomerBankAccount(phone || useAuthStore.getState().user?.id || '') || undefined,
         routing: {
           originHubCode: senderHubCode,
           destinationHubCode: receiverHubCode,
@@ -1907,10 +2377,19 @@ function CreateOrderPage() {
       } catch {}
       setPrefill(null);
 
-      setSuccessMsg(`Tạo vận đơn #${res.code} thành công! Đang chuyển đến danh sách đơn hàng...`);
-      setTimeout(() => {
-        navigate('/orders');
-      }, 1200);
+      if (payerType === 'SENDER' && shippingPaymentMethod === 'VIETQR') {
+        setSuccessMsg(`Đơn hàng #${res.code} đã được lưu ở trạng thái Chờ thanh toán (chưa được tạo vận hành). Vui lòng quét mã VietQR để hoàn tất.`);
+        setPendingPaymentOrder({
+          code: res.code,
+          shippingFee: liveFee,
+          codAmount,
+        });
+      } else {
+        setSuccessMsg(`Tạo vận đơn #${res.code} thành công! Đang chuyển đến danh sách đơn hàng...`);
+        setTimeout(() => {
+          navigate('/orders');
+        }, 1200);
+      }
     } catch (err: any) {
       if (
         err?.message?.includes('Invalid or expired access token') ||
@@ -2292,15 +2771,20 @@ function CreateOrderPage() {
                 </label>
                 <select
                   className="mt-1 w-full border border-slate-300 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-900 rounded-lg outline-none focus:bg-white focus:border-blue-600 focus:ring-2 focus:ring-blue-600/10 transition"
-                  value={senderWard}
+                  value={selectedSenderWardObj ? getWardOptionValue(selectedSenderWardObj, senderWards) : senderWard}
                   onChange={(e) => {
-                    const found = senderWards.find((w) => w.name === e.target.value);
-                    setSenderWard(e.target.value);
-                    if (found?.district) setSenderDistrict(found.district);
+                    const found =
+                      senderWards.find((w) => getWardOptionValue(w, senderWards) === e.target.value) ||
+                      senderWards.find((w) => w.name === e.target.value);
+                    setSenderWard(found?.name || e.target.value);
+                    setSenderDistrict(found?.district || '');
                   }}
                 >
                   {senderWards.map((w) => (
-                    <option key={w.name} value={w.name}>
+                    <option
+                      key={w.code || `${w.name}-${w.district || ''}`}
+                      value={getWardOptionValue(w, senderWards)}
+                    >
                       {w.displayName}
                     </option>
                   ))}
@@ -2422,15 +2906,20 @@ function CreateOrderPage() {
                 </label>
                 <select
                   className="mt-1 w-full border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-900 rounded-lg outline-none focus:bg-white focus:border-blue-600 focus:ring-2 focus:ring-blue-600/10 transition"
-                  value={receiverWard}
+                  value={selectedReceiverWardObj ? getWardOptionValue(selectedReceiverWardObj, receiverWards) : receiverWard}
                   onChange={(e) => {
-                    const found = receiverWards.find((w) => w.name === e.target.value);
-                    setReceiverWard(e.target.value);
-                    if (found?.district) setReceiverDistrict(found.district);
+                    const found =
+                      receiverWards.find((w) => getWardOptionValue(w, receiverWards) === e.target.value) ||
+                      receiverWards.find((w) => w.name === e.target.value);
+                    setReceiverWard(found?.name || e.target.value);
+                    setReceiverDistrict(found?.district || '');
                   }}
                 >
                   {receiverWards.map((w) => (
-                    <option key={w.name} value={w.name}>
+                    <option
+                      key={w.code || `${w.name}-${w.district || ''}`}
+                      value={getWardOptionValue(w, receiverWards)}
+                    >
                       {w.displayName}
                     </option>
                   ))}
@@ -2573,6 +3062,105 @@ function CreateOrderPage() {
                   value={codAmount}
                   onChange={(e) => setCodAmount(parseFloat(e.target.value) || 0)}
                 />
+                <p className="text-[10px] text-slate-500 mt-1">
+                  Nhập 0 nếu không thu hộ tiền hàng từ người nhận.
+                </p>
+              </div>
+
+              {/* CHỌN BÊN THANH TOÁN CƯỚC VẬN CHUYỂN */}
+              <div className="space-y-2 pt-1">
+                <label className="block text-[11px] font-bold text-slate-600 uppercase">
+                  Bên Thanh Toán Cước Vận Chuyển *
+                </label>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setPayerType('SENDER')}
+                    className={`p-2.5 rounded-xl border text-left transition ${
+                      payerType === 'SENDER'
+                        ? 'bg-blue-50 border-blue-600 ring-2 ring-blue-600/15'
+                        : 'bg-slate-50 border-slate-200 hover:bg-white'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between">
+                      <span className={`text-xs font-extrabold ${payerType === 'SENDER' ? 'text-blue-800' : 'text-slate-700'}`}>
+                        Người gửi trả
+                      </span>
+                      <span className={`w-3.5 h-3.5 rounded-full border flex items-center justify-center ${payerType === 'SENDER' ? 'border-blue-600 bg-blue-600' : 'border-slate-300'}`}>
+                        {payerType === 'SENDER' && <Check className="w-2.5 h-2.5 text-white" />}
+                      </span>
+                    </div>
+                    <p className="text-[10px] text-slate-500 mt-0.5 leading-tight">
+                      Freeship cho người nhận
+                    </p>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setPayerType('RECEIVER')}
+                    className={`p-2.5 rounded-xl border text-left transition ${
+                      payerType === 'RECEIVER'
+                        ? 'bg-blue-50 border-blue-600 ring-2 ring-blue-600/15'
+                        : 'bg-slate-50 border-slate-200 hover:bg-white'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between">
+                      <span className={`text-xs font-extrabold ${payerType === 'RECEIVER' ? 'text-blue-800' : 'text-slate-700'}`}>
+                        Người nhận trả
+                      </span>
+                      <span className={`w-3.5 h-3.5 rounded-full border flex items-center justify-center ${payerType === 'RECEIVER' ? 'border-blue-600 bg-blue-600' : 'border-slate-300'}`}>
+                        {payerType === 'RECEIVER' && <Check className="w-2.5 h-2.5 text-white" />}
+                      </span>
+                    </div>
+                    <p className="text-[10px] text-slate-500 mt-0.5 leading-tight">
+                      Thu cước khi giao hàng
+                    </p>
+                  </button>
+                </div>
+
+                {payerType === 'SENDER' ? (
+                  <div className="p-3 bg-blue-50/60 border border-blue-200 rounded-xl space-y-2">
+                    <span className="text-[10px] font-extrabold uppercase text-blue-800 block">
+                      Hình thức người gửi thanh toán cước
+                    </span>
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setShippingPaymentMethod('VIETQR')}
+                        className={`flex items-center gap-1.5 px-2.5 py-2 rounded-lg border text-[11px] font-bold transition ${
+                          shippingPaymentMethod === 'VIETQR'
+                            ? 'bg-blue-600 text-white border-blue-600 shadow-xs'
+                            : 'bg-white text-slate-700 border-slate-200 hover:border-blue-400'
+                        }`}
+                      >
+                        <QrCode className="w-3.5 h-3.5 shrink-0" />
+                        <span>VietQR ngay</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setShippingPaymentMethod('CASH')}
+                        className={`flex items-center gap-1.5 px-2.5 py-2 rounded-lg border text-[11px] font-bold transition ${
+                          shippingPaymentMethod === 'CASH'
+                            ? 'bg-blue-600 text-white border-blue-600 shadow-xs'
+                            : 'bg-white text-slate-700 border-slate-200 hover:border-blue-400'
+                        }`}
+                      >
+                        <Banknote className="w-3.5 h-3.5 shrink-0" />
+                        <span>Tiền mặt khi gửi</span>
+                      </button>
+                    </div>
+                    <p className="text-[10px] text-blue-800/80 leading-relaxed">
+                      {shippingPaymentMethod === 'VIETQR'
+                        ? 'Chỉ cần quét mã VietQR để chuyển khoản tự động. Nếu thoát trước khi thanh toán, đơn sẽ lưu ở trạng thái Chờ thanh toán (chưa tạo vận hành).'
+                        : 'Bạn thanh toán tiền mặt trực tiếp cho bưu tá lúc đến lấy hàng hoặc tại bưu cục.'}
+                    </p>
+                  </div>
+                ) : (
+                  <div className="p-2.5 bg-amber-50 border border-amber-200 rounded-lg text-[10px] text-amber-900 leading-relaxed">
+                    Người gửi không cần trả cước lúc gửi. Khi giao, bưu tá sẽ thu từ người nhận tổng cộng{' '}
+                    <strong>{formatVnd(codAmount + liveFee)}</strong> (gồm COD {formatVnd(codAmount)} + Cước {formatVnd(liveFee)}).
+                  </div>
+                )}
               </div>
 
               <div>
@@ -2599,10 +3187,22 @@ function CreateOrderPage() {
                 <span>Tiền thu hộ COD:</span>
                 <span className="font-bold font-mono text-slate-900">{formatVnd(codAmount)}</span>
               </div>
+              <div className="flex items-center justify-between text-xs text-slate-600">
+                <span>Người nhận trả khi nhận hàng:</span>
+                <span className="font-bold font-mono text-emerald-700">
+                  {payerType === 'RECEIVER'
+                    ? formatVnd(codAmount + liveFee)
+                    : codAmount > 0
+                      ? formatVnd(codAmount)
+                      : '0 đ (Không thu tiền)'}
+                </span>
+              </div>
               <div className="flex items-center justify-between pt-2 border-t border-dashed border-slate-200 text-xs font-extrabold text-blue-800">
-                <span>TỔNG CƯỚC ƯỚC TÍNH:</span>
+                <span>
+                  {payerType === 'SENDER' ? 'NGƯỜI GỬI THANH TOÁN:' : 'NGƯỜI GỬI CẦN TRẢ:'}
+                </span>
                 <span className="text-base font-black font-mono text-blue-700">
-                  {isCalculatingFee ? 'Đang tính...' : formatVnd(liveFee)}
+                  {isCalculatingFee ? 'Đang tính...' : payerType === 'SENDER' ? formatVnd(liveFee) : '0 đ'}
                 </span>
               </div>
             </div>
@@ -2617,6 +3217,11 @@ function CreateOrderPage() {
               <>
                 <RefreshCw className="w-4 h-4 animate-spin" />
                 Đang gửi thông tin...
+              </>
+            ) : payerType === 'SENDER' && shippingPaymentMethod === 'VIETQR' ? (
+              <>
+                <CreditCard className="w-4 h-4" />
+                Tạo Đơn & Thanh Toán VietQR
               </>
             ) : (
               <>
@@ -2633,6 +3238,24 @@ function CreateOrderPage() {
           )}
         </div>
       </form>
+
+      {/* VIETQR SHIPPING PAYMENT MODAL RIGHT AFTER ORDER CREATION */}
+      {pendingPaymentOrder && (
+        <ShippingPaymentModal
+          isOpen={true}
+          orderCode={pendingPaymentOrder.code}
+          shippingFee={pendingPaymentOrder.shippingFee}
+          codAmount={pendingPaymentOrder.codAmount}
+          accessToken={token}
+          onClose={() => {
+            setPendingPaymentOrder(null);
+            navigate('/orders');
+          }}
+          onPaymentConfirmed={() => {
+            setSuccessMsg(`Đơn hàng #${pendingPaymentOrder.code} đã thanh toán cước và được tạo thành công!`);
+          }}
+        />
+      )}
 
       {/* QUICK SENDER AUTH MODAL FOR GUESTS */}
       {isAuthModalOpen && (
@@ -3613,6 +4236,7 @@ export default function App() {
         <Route path="track/:code" element={<TrackingPage />} />
         <Route path="create" element={<CreateOrderPage />} />
         <Route path="orders" element={<OrdersPage />} />
+        <Route path="complaints" element={<CustomerComplaintsPage />} />
         <Route path="history" element={<OrdersPage />} />
         <Route path="network" element={<NetworkDirectoryPage />} />
         <Route path="terms-of-service" element={<TermsOfServicePage />} />

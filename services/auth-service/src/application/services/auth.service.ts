@@ -1,6 +1,8 @@
 import {
   BadRequestException,
   ConflictException,
+  HttpException,
+  HttpStatus,
   Inject,
   Injectable,
   NotFoundException,
@@ -70,8 +72,76 @@ const COURIER_ROLE_SET = new Set(['COURIER', 'SHIPPER']);
 const MERCHANT_ROLE_SET = new Set(['MERCHANT']);
 const CUSTOMER_ROLE_SET = new Set(['CUSTOMER']);
 
+interface FailedLoginRecord {
+  attempts: number;
+  firstAttemptAt: number;
+  lockedUntil: number | null;
+}
+
+const DEFAULT_MAX_FAILED_LOGIN_ATTEMPTS = 5;
+const DEFAULT_LOCKOUT_DURATION_MS = 15 * 60 * 1000; // 15 minutes
+const VIETNAM_TZ_OFFSET_MS = 7 * 60 * 60 * 1000; // Asia/Ho_Chi_Minh (UTC+7, no DST)
+
+export const SESSION_REVOKE_REASON_REPLACED = 'REPLACED_BY_NEW_LOGIN';
+export const SESSION_REVOKE_REASON_DAILY_EXPIRED = 'DAILY_SESSION_EXPIRED';
+export const SESSION_REVOKE_REASON_EXPIRED = 'SESSION_EXPIRED';
+
+export function getVietnamDateKey(date: Date): string {
+  const vnTime = new Date(date.getTime() + VIETNAM_TZ_OFFSET_MS);
+  const year = vnTime.getUTCFullYear();
+  const month = String(vnTime.getUTCMonth() + 1).padStart(2, '0');
+  const day = String(vnTime.getUTCDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
+export function getEndOfVietnamDay(date: Date): Date {
+  const vnTime = new Date(date.getTime() + VIETNAM_TZ_OFFSET_MS);
+  const endOfVnDayUtcMs =
+    Date.UTC(
+      vnTime.getUTCFullYear(),
+      vnTime.getUTCMonth(),
+      vnTime.getUTCDate(),
+      23,
+      59,
+      59,
+      999,
+    ) - VIETNAM_TZ_OFFSET_MS;
+  return new Date(endOfVnDayUtcMs);
+}
+
+export function isDifferentVietnamDay(issuedAt: Date, now: Date = new Date()): boolean {
+  return getVietnamDateKey(issuedAt) !== getVietnamDateKey(now);
+}
+
+export function capExpiryToVietnamDay(candidate: Date, referenceDate: Date): Date {
+  const endOfDay = getEndOfVietnamDay(referenceDate);
+  return candidate.getTime() <= endOfDay.getTime() ? candidate : endOfDay;
+}
+
+export function formatSessionRevokeMessage(revokeReason?: string | null): string {
+  if (revokeReason === SESSION_REVOKE_REASON_REPLACED) {
+    return 'Tài khoản đã được đăng nhập trên thiết bị khác. Phiên làm việc hiện tại đã kết thúc, vui lòng đăng nhập lại.';
+  }
+  if (revokeReason === SESSION_REVOKE_REASON_DAILY_EXPIRED) {
+    return 'Phiên làm việc trong ngày đã kết thúc (00:00). Vui lòng đăng nhập lại cho ngày làm việc mới.';
+  }
+  return 'Phiên đăng nhập không hợp lệ hoặc đã hết hạn. Vui lòng đăng nhập lại.';
+}
+
 @Injectable()
 export class AuthService {
+  private readonly failedLoginTracker = new Map<string, FailedLoginRecord>();
+  private readonly maxFailedLoginAttempts = Math.max(
+    1,
+    Number.parseInt(process.env.AUTH_MAX_FAILED_ATTEMPTS ?? '', 10) ||
+      DEFAULT_MAX_FAILED_LOGIN_ATTEMPTS,
+  );
+  private readonly lockoutDurationMs = Math.max(
+    1000,
+    Number.parseInt(process.env.AUTH_LOCKOUT_DURATION_MS ?? '', 10) ||
+      DEFAULT_LOCKOUT_DURATION_MS,
+  );
+
   constructor(
     @Inject(UserAccountRepository)
     private readonly userAccountRepository: UserAccountRepository,
@@ -83,18 +153,120 @@ export class AuthService {
     private readonly adminAuditService: AdminAuditService,
   ) {}
 
+  getLoginLockoutStatus(username: string): {
+    isLocked: boolean;
+    attempts: number;
+    maxAttempts: number;
+    retryAfterSeconds: number;
+  } {
+    const key = username.trim().toLowerCase();
+    const record = this.failedLoginTracker.get(key);
+    const now = Date.now();
+
+    if (!record) {
+      return {
+        isLocked: false,
+        attempts: 0,
+        maxAttempts: this.maxFailedLoginAttempts,
+        retryAfterSeconds: 0,
+      };
+    }
+
+    if (record.lockedUntil && record.lockedUntil > now) {
+      return {
+        isLocked: true,
+        attempts: record.attempts,
+        maxAttempts: this.maxFailedLoginAttempts,
+        retryAfterSeconds: Math.ceil((record.lockedUntil - now) / 1000),
+      };
+    }
+
+    if (record.lockedUntil && record.lockedUntil <= now) {
+      this.failedLoginTracker.delete(key);
+    }
+
+    return {
+      isLocked: false,
+      attempts: record.lockedUntil ? 0 : record.attempts,
+      maxAttempts: this.maxFailedLoginAttempts,
+      retryAfterSeconds: 0,
+    };
+  }
+
+  clearLoginLockout(username: string): void {
+    this.failedLoginTracker.delete(username.trim().toLowerCase());
+  }
+
+  private assertAccountNotLocked(username: string): void {
+    const status = this.getLoginLockoutStatus(username);
+    if (status.isLocked) {
+      const minutesLeft = Math.max(1, Math.ceil(status.retryAfterSeconds / 60));
+      throw new HttpException(
+        {
+          statusCode: HttpStatus.TOO_MANY_REQUESTS,
+          code: 'ACCOUNT_LOCKED',
+          message: `Tài khoản tạm khóa ${minutesLeft} phút do nhập sai mật khẩu quá ${status.maxAttempts} lần liên tiếp.`,
+          retryAfterSeconds: status.retryAfterSeconds,
+        },
+        HttpStatus.TOO_MANY_REQUESTS,
+      );
+    }
+  }
+
+  private async recordFailedLoginAttempt(
+    username: string,
+    user: UserAccount | null,
+  ): Promise<void> {
+    const key = username.trim().toLowerCase();
+    const now = Date.now();
+    const current = this.failedLoginTracker.get(key);
+    const isWindowExpired =
+      !current || now - current.firstAttemptAt > this.lockoutDurationMs;
+
+    const nextAttempts = isWindowExpired ? 1 : current.attempts + 1;
+    const lockedUntil =
+      nextAttempts >= this.maxFailedLoginAttempts
+        ? now + this.lockoutDurationMs
+        : null;
+
+    this.failedLoginTracker.set(key, {
+      attempts: nextAttempts,
+      firstAttemptAt: isWindowExpired ? now : current.firstAttemptAt,
+      lockedUntil,
+    });
+
+    if (lockedUntil) {
+      await this.adminAuditService.record({
+        action: 'AUTH_ACCOUNT_LOCKED',
+        targetType: 'USER',
+        targetId: user?.id ?? key,
+        before: { attempts: nextAttempts - 1 },
+        after: {
+          username: key,
+          attempts: nextAttempts,
+          lockedUntil: new Date(lockedUntil).toISOString(),
+        },
+      });
+      this.assertAccountNotLocked(username);
+    }
+  }
+
   async login(input: LoginInput): Promise<LoginResult> {
     if (!input.username || !input.password) {
       throw new BadRequestException('username and password are required.');
     }
 
+    this.assertAccountNotLocked(input.username);
+
     const user = await this.userAccountRepository.findByUsername(input.username);
 
     if (!user || user.status !== 'ACTIVE') {
+      await this.recordFailedLoginAttempt(input.username, user);
       throw new UnauthorizedException('Sai tên đăng nhập hoặc mật khẩu.');
     }
 
     if (!this.hashService.verify(input.password, user.passwordHash)) {
+      await this.recordFailedLoginAttempt(input.username, user);
       throw new UnauthorizedException('Sai tên đăng nhập hoặc mật khẩu.');
     }
 
@@ -103,15 +275,44 @@ export class AuthService {
       this.normalizeLoginRoleGroup(input.roleGroup),
     );
 
+    this.clearLoginLockout(input.username);
+
+    // Enforce Single Active Device Policy: revoke any prior active session(s) of this account
+    await this.authSessionRepository.revokeAllActiveByUserId(
+      user.id,
+      SESSION_REVOKE_REASON_REPLACED,
+    );
+
     const issuedAt = new Date();
-    const tokens = this.opaqueTokenService.issueTokens(issuedAt);
+    const rawTokens = this.opaqueTokenService.issueTokens(issuedAt);
+    const accessTokenExpiresAt = capExpiryToVietnamDay(
+      new Date(rawTokens.accessTokenExpiresAt),
+      issuedAt,
+    );
+    const refreshTokenExpiresAt = capExpiryToVietnamDay(
+      new Date(rawTokens.refreshTokenExpiresAt),
+      issuedAt,
+    );
+    const tokens = {
+      ...rawTokens,
+      accessTokenExpiresAt: accessTokenExpiresAt.toISOString(),
+      refreshTokenExpiresAt: refreshTokenExpiresAt.toISOString(),
+      expiresInSeconds: Math.max(
+        1,
+        Math.floor((accessTokenExpiresAt.getTime() - issuedAt.getTime()) / 1000),
+      ),
+      refreshExpiresInSeconds: Math.max(
+        1,
+        Math.floor((refreshTokenExpiresAt.getTime() - issuedAt.getTime()) / 1000),
+      ),
+    };
     const session = await this.authSessionRepository.create({
       userId: user.id,
       accessTokenHash: this.hashService.digest(tokens.accessToken),
       refreshTokenHash: this.hashService.digest(tokens.refreshToken),
       issuedAt,
-      accessTokenExpiresAt: new Date(tokens.accessTokenExpiresAt),
-      refreshTokenExpiresAt: new Date(tokens.refreshTokenExpiresAt),
+      accessTokenExpiresAt,
+      refreshTokenExpiresAt,
     });
 
     await this.authOutboxService.enqueueSessionCreated(session, user.username);
@@ -129,12 +330,39 @@ export class AuthService {
     }
 
     const refreshTokenHash = this.hashService.digest(input.refreshToken);
-    const currentSession = await this.authSessionRepository.findActiveByRefreshTokenHash(
+    const currentSession = await this.authSessionRepository.findByRefreshTokenHash(
       refreshTokenHash,
     );
 
-    if (!currentSession || this.isExpired(currentSession.refreshTokenExpiresAt)) {
-      throw new UnauthorizedException('Refresh token is invalid or expired.');
+    if (!currentSession) {
+      throw new UnauthorizedException(formatSessionRevokeMessage(null));
+    }
+
+    if (currentSession.status !== 'ACTIVE') {
+      throw new UnauthorizedException(
+        formatSessionRevokeMessage(currentSession.revokeReason),
+      );
+    }
+
+    const now = new Date();
+    if (isDifferentVietnamDay(currentSession.issuedAt, now)) {
+      await this.authSessionRepository.revoke(
+        currentSession.id,
+        SESSION_REVOKE_REASON_DAILY_EXPIRED,
+      );
+      throw new UnauthorizedException(
+        formatSessionRevokeMessage(SESSION_REVOKE_REASON_DAILY_EXPIRED),
+      );
+    }
+
+    if (this.isExpired(currentSession.refreshTokenExpiresAt, now)) {
+      await this.authSessionRepository.revoke(
+        currentSession.id,
+        SESSION_REVOKE_REASON_EXPIRED,
+      );
+      throw new UnauthorizedException(
+        formatSessionRevokeMessage(SESSION_REVOKE_REASON_EXPIRED),
+      );
     }
 
     const user = await this.getActiveUser(currentSession.userId);
@@ -142,13 +370,33 @@ export class AuthService {
       user,
       this.normalizeLoginRoleGroup(input.roleGroup),
     );
-    const issuedAt = new Date();
-    const tokens = this.opaqueTokenService.issueTokens(issuedAt);
+    const rawTokens = this.opaqueTokenService.issueTokens(now);
+    const accessTokenExpiresAt = capExpiryToVietnamDay(
+      new Date(rawTokens.accessTokenExpiresAt),
+      currentSession.issuedAt,
+    );
+    const refreshTokenExpiresAt = capExpiryToVietnamDay(
+      new Date(rawTokens.refreshTokenExpiresAt),
+      currentSession.issuedAt,
+    );
+    const tokens = {
+      ...rawTokens,
+      accessTokenExpiresAt: accessTokenExpiresAt.toISOString(),
+      refreshTokenExpiresAt: refreshTokenExpiresAt.toISOString(),
+      expiresInSeconds: Math.max(
+        1,
+        Math.floor((accessTokenExpiresAt.getTime() - now.getTime()) / 1000),
+      ),
+      refreshExpiresInSeconds: Math.max(
+        1,
+        Math.floor((refreshTokenExpiresAt.getTime() - now.getTime()) / 1000),
+      ),
+    };
     const session = await this.authSessionRepository.rotateTokens(currentSession.id, {
       accessTokenHash: this.hashService.digest(tokens.accessToken),
       refreshTokenHash: this.hashService.digest(tokens.refreshToken),
-      accessTokenExpiresAt: new Date(tokens.accessTokenExpiresAt),
-      refreshTokenExpiresAt: new Date(tokens.refreshTokenExpiresAt),
+      accessTokenExpiresAt,
+      refreshTokenExpiresAt,
     });
 
     await this.authOutboxService.enqueueSessionRefreshed(session, user.username);
@@ -212,21 +460,70 @@ export class AuthService {
     }
 
     const accessTokenHash = this.hashService.digest(input.accessToken);
-    const session = await this.authSessionRepository.findActiveByAccessTokenHash(
+    const session = await this.authSessionRepository.findByAccessTokenHash(
       accessTokenHash,
     );
 
-    if (!session || this.isExpired(session.accessTokenExpiresAt)) {
+    if (!session) {
       return {
         active: false,
         sessionId: null,
         user: null,
         accessTokenExpiresAt: null,
+        revokeReason: 'SESSION_NOT_FOUND',
+        message: formatSessionRevokeMessage(null),
+      };
+    }
+
+    if (session.status !== 'ACTIVE') {
+      return {
+        active: false,
+        sessionId: null,
+        user: null,
+        accessTokenExpiresAt: null,
+        revokeReason: session.revokeReason,
+        message: formatSessionRevokeMessage(session.revokeReason),
+      };
+    }
+
+    const now = new Date();
+    if (isDifferentVietnamDay(session.issuedAt, now)) {
+      await this.authSessionRepository.revoke(
+        session.id,
+        SESSION_REVOKE_REASON_DAILY_EXPIRED,
+      );
+      return {
+        active: false,
+        sessionId: null,
+        user: null,
+        accessTokenExpiresAt: null,
+        revokeReason: SESSION_REVOKE_REASON_DAILY_EXPIRED,
+        message: formatSessionRevokeMessage(SESSION_REVOKE_REASON_DAILY_EXPIRED),
+      };
+    }
+
+    if (this.isExpired(session.accessTokenExpiresAt, now)) {
+      if (this.isExpired(session.refreshTokenExpiresAt, now)) {
+        await this.authSessionRepository.revoke(
+          session.id,
+          SESSION_REVOKE_REASON_EXPIRED,
+        );
+      }
+      return {
+        active: false,
+        sessionId: null,
+        user: null,
+        accessTokenExpiresAt: null,
+        revokeReason: SESSION_REVOKE_REASON_EXPIRED,
+        message: formatSessionRevokeMessage(SESSION_REVOKE_REASON_EXPIRED),
       };
     }
 
     const accessTtlSeconds = Number(process.env.ACCESS_TOKEN_TTL_SECONDS ?? 86400);
-    const slidingExpiresAt = new Date(Date.now() + accessTtlSeconds * 1000);
+    const slidingExpiresAt = capExpiryToVietnamDay(
+      new Date(now.getTime() + accessTtlSeconds * 1000),
+      session.issuedAt,
+    );
     const touchedSession = await this.authSessionRepository.touch(
       session.id,
       slidingExpiresAt,
@@ -239,6 +536,8 @@ export class AuthService {
         sessionId: null,
         user: null,
         accessTokenExpiresAt: null,
+        revokeReason: 'USER_INACTIVE',
+        message: 'Tài khoản đã bị vô hiệu hóa hoặc không tồn tại.',
       };
     }
 
@@ -247,6 +546,8 @@ export class AuthService {
       sessionId: touchedSession.id,
       user: this.toAuthenticatedUser(user),
       accessTokenExpiresAt: touchedSession.accessTokenExpiresAt.toISOString(),
+      revokeReason: null,
+      message: null,
     };
   }
 
@@ -505,16 +806,48 @@ export class AuthService {
       throw new BadRequestException('accessToken is required.');
     }
 
-    const session = await this.authSessionRepository.findActiveByAccessTokenHash(
+    const session = await this.authSessionRepository.findByAccessTokenHash(
       this.hashService.digest(accessToken),
     );
 
-    if (!session || this.isExpired(session.accessTokenExpiresAt)) {
-      throw new UnauthorizedException('Access token is invalid or expired.');
+    if (!session) {
+      throw new UnauthorizedException(formatSessionRevokeMessage(null));
+    }
+
+    if (session.status !== 'ACTIVE') {
+      throw new UnauthorizedException(
+        formatSessionRevokeMessage(session.revokeReason),
+      );
+    }
+
+    const now = new Date();
+    if (isDifferentVietnamDay(session.issuedAt, now)) {
+      await this.authSessionRepository.revoke(
+        session.id,
+        SESSION_REVOKE_REASON_DAILY_EXPIRED,
+      );
+      throw new UnauthorizedException(
+        formatSessionRevokeMessage(SESSION_REVOKE_REASON_DAILY_EXPIRED),
+      );
+    }
+
+    if (this.isExpired(session.accessTokenExpiresAt, now)) {
+      if (this.isExpired(session.refreshTokenExpiresAt, now)) {
+        await this.authSessionRepository.revoke(
+          session.id,
+          SESSION_REVOKE_REASON_EXPIRED,
+        );
+      }
+      throw new UnauthorizedException(
+        formatSessionRevokeMessage(SESSION_REVOKE_REASON_EXPIRED),
+      );
     }
 
     const accessTtlSeconds = Number(process.env.ACCESS_TOKEN_TTL_SECONDS ?? 86400);
-    const slidingExpiresAt = new Date(Date.now() + accessTtlSeconds * 1000);
+    const slidingExpiresAt = capExpiryToVietnamDay(
+      new Date(now.getTime() + accessTtlSeconds * 1000),
+      session.issuedAt,
+    );
     return this.authSessionRepository.touch(session.id, slidingExpiresAt);
   }
 
@@ -528,8 +861,8 @@ export class AuthService {
     return user;
   }
 
-  private isExpired(date: Date): boolean {
-    return date.getTime() <= Date.now();
+  private isExpired(date: Date, now: Date = new Date()): boolean {
+    return date.getTime() <= now.getTime();
   }
 
   private toAuthenticatedUser(user: UserAccount): AuthenticatedUser {

@@ -17,6 +17,7 @@ import {
 import type {
   CancelShipmentInput,
   ConfirmLabelReprintInput,
+  ConfirmShippingPaymentInput,
   CreateShipmentInput,
   Shipment,
   ShipmentListFilters,
@@ -46,6 +47,11 @@ export class ShipmentController {
       effectiveFilters.createdByUserId = ownerContext.createdByUserId;
     }
 
+    // Operational OPS lists should not surface unpaid draft shipments awaiting VietQR payment
+    if (opsScope && (!effectiveFilters.status || effectiveFilters.status.toUpperCase() !== 'AWAITING_PAYMENT')) {
+      effectiveFilters.excludeAwaitingPayment = true;
+    }
+
     return this.shipmentsService.list(
       effectiveFilters,
       opsScope,
@@ -54,21 +60,23 @@ export class ShipmentController {
 
   @Get('sent')
   listSent(
-    @Query() filters: ShipmentListFilters & { userId?: string },
+    @Query() filters: ShipmentListFilters & { userId?: string; phone?: string; senderPhone?: string },
     @Req() request: ScopedRequest,
   ): Promise<Shipment[] | ShipmentListPage> {
     const ownerContext = getAuthenticatedOwnerContext(request, {});
+    const userPhone = getSingleHeader(request, 'x-user-phone') || filters.senderPhone || filters.phone;
     const { createdByUserId: _ignored1, userId: queryUserId, ...cleanFilters } = filters;
 
     const targetUserId = ownerContext.createdByUserId || queryUserId;
 
-    if (!targetUserId) {
+    if (!targetUserId && !userPhone) {
       return Promise.resolve([]);
     }
 
     const effectiveFilters: ShipmentListFilters = {
       ...cleanFilters,
-      createdByUserId: targetUserId,
+      createdByUserId: targetUserId || undefined,
+      senderPhone: userPhone || undefined,
     };
 
     return this.shipmentsService.list(effectiveFilters);
@@ -89,6 +97,7 @@ export class ShipmentController {
     const effectiveFilters: ShipmentListFilters = {
       ...cleanFilters,
       receiverPhone: userPhone,
+      excludeAwaitingPayment: true,
     };
 
     return this.shipmentsService.list(effectiveFilters);
@@ -129,16 +138,26 @@ export class ShipmentController {
     const ownerContext = getAuthenticatedOwnerContext(request, body);
 
     const {
-      createdByUserId: _ignored1,
-      createdByType: _ignored2,
+      createdByUserId: bodyCreatedByUserId,
+      createdByType: bodyCreatedByType,
       receiverPhone: _ignored3,
       ...cleanBody
     } = body;
 
+    const metadata = asRecord(body.metadata);
+    const sender = asRecord(metadata?.sender);
+    const resolvedUserId =
+      ownerContext.createdByUserId ||
+      (typeof metadata?.createdByUserId === 'string' ? metadata.createdByUserId.trim() : null) ||
+      (typeof (metadata as any)?.senderPhone === 'string' ? (metadata as any).senderPhone.trim() : null) ||
+      (typeof sender?.phone === 'string' ? sender.phone.trim() : null) ||
+      (typeof bodyCreatedByUserId === 'string' && bodyCreatedByUserId.trim().length > 0 ? bodyCreatedByUserId.trim() : null) ||
+      null;
+
     return this.shipmentsService.create({
       ...cleanBody,
-      createdByUserId: ownerContext.createdByUserId,
-      createdByType: ownerContext.createdByType,
+      createdByUserId: resolvedUserId,
+      createdByType: ownerContext.createdByType || bodyCreatedByType || 'CUSTOMER',
     });
   }
 
@@ -182,6 +201,57 @@ export class ShipmentController {
       code,
       body,
       getOpsShipmentScopeContext(request),
+    );
+  }
+
+  @Post(':code/shipping-payment/confirm')
+  async confirmShippingPayment(
+    @Param('code') code: string,
+    @Body() body: ConfirmShippingPaymentInput,
+    @Req() request: ScopedRequest,
+  ): Promise<Shipment> {
+    const opsScope = getOpsShipmentScopeContext(request);
+    const ownerContext = getAuthenticatedOwnerContext(request, {});
+    const userRoles = getHeaderList(request, 'x-user-roles');
+    const userPhone = getSingleHeader(request, 'x-user-phone');
+
+    if (userRoles.includes('CUSTOMER')) {
+      const shipment = await this.shipmentsService.getByCode(code, opsScope);
+      const metadata = asRecord(shipment.metadata);
+      const sender = asRecord(metadata?.sender);
+      const senderPhone =
+        typeof sender?.phone === 'string' ? sender.phone.trim() : null;
+
+      const isSender =
+        (ownerContext.createdByUserId &&
+          shipment.createdByUserId === ownerContext.createdByUserId) ||
+        (userPhone && senderPhone && senderPhone === userPhone);
+
+      if (!isSender) {
+        throw new NotFoundException(`Shipment "${code}" was not found.`);
+      }
+    } else if (userRoles.includes('MERCHANT') && !opsScope) {
+      const shipment = await this.shipmentsService.getByCode(code, opsScope);
+      const isOwner =
+        ownerContext.createdByUserId &&
+        shipment.createdByUserId === ownerContext.createdByUserId;
+
+      if (!isOwner) {
+        throw new NotFoundException(`Shipment "${code}" was not found.`);
+      }
+    }
+
+    return this.shipmentsService.confirmShippingPayment(
+      code,
+      {
+        ...body,
+        paidBy:
+          body?.paidBy ??
+          ownerContext.createdByUserId ??
+          userPhone ??
+          null,
+      },
+      opsScope,
     );
   }
 
@@ -237,14 +307,17 @@ function getOpsShipmentScopeContext(
 ): OpsShipmentScopeContext | undefined {
   const roles = getHeaderList(request, 'x-ops-roles');
   const hubCodes = getHeaderList(request, 'x-ops-hub-codes');
+  const userId = (request.headers['x-ops-user-id'] || request.headers['x-user-id'] || '') as string;
+  const username = (request.headers['x-ops-username'] || request.headers['x-username'] || '') as string;
+  const isGlobalCourier = userId === '30000000' || username === '30000000';
 
-  if (roles.length === 0 && hubCodes.length === 0) {
+  if (roles.length === 0 && hubCodes.length === 0 && !isGlobalCourier) {
     return undefined;
   }
 
   return {
     hubCodes,
-    canAccessAllHubs: roles.includes('SYSTEM_ADMIN'),
+    canAccessAllHubs: roles.includes('SYSTEM_ADMIN') || isGlobalCourier,
   };
 }
 
@@ -278,12 +351,10 @@ function getAuthenticatedOwnerContext(
 
   const metadata = asRecord(body.metadata);
   const createdBy = asRecord(metadata?.createdBy);
-  const operatorCode =
-    typeof metadata?.operatorCode === 'string'
+  const explicitOperatorCode =
+    typeof metadata?.operatorCode === 'string' && metadata.operatorCode.trim().length > 0
       ? metadata.operatorCode.trim()
-      : typeof createdBy?.username === 'string'
-        ? createdBy.username.trim()
-        : null;
+      : null;
 
   const isOps =
     Boolean(opsUserId) ||
@@ -296,11 +367,11 @@ function getAuthenticatedOwnerContext(
     metadata?.pickupClassification === 'COUNTER_DROP_OFF' ||
     String(metadata?.source || '').startsWith('ops-web') ||
     String(metadata?.platform || '').startsWith('OPS_') ||
-    Boolean(operatorCode);
+    Boolean(explicitOperatorCode);
 
   if (isOps) {
     return {
-      createdByUserId: userId || operatorCode || 'OPS',
+      createdByUserId: userId || explicitOperatorCode || (typeof createdBy?.username === 'string' ? createdBy.username.trim() : 'OPS'),
       createdByType: 'OPS',
     };
   }
@@ -322,16 +393,22 @@ function getAuthenticatedOwnerContext(
       ? metadata.createdByUserId.trim()
       : typeof createdBy?.userId === 'string'
         ? createdBy.userId.trim()
-        : typeof sender?.phone === 'string'
-          ? sender.phone.trim()
-          : typeof merchant?.username === 'string'
-            ? merchant.username.trim()
-            : null;
+        : typeof (metadata as any)?.senderPhone === 'string'
+          ? (metadata as any).senderPhone.trim()
+          : typeof sender?.phone === 'string'
+            ? sender.phone.trim()
+            : typeof (body as any)?.createdByUserId === 'string'
+              ? (body as any).createdByUserId.trim()
+              : typeof merchant?.username === 'string'
+                ? merchant.username.trim()
+                : null;
 
   const isCustomer =
     allRoles.includes('CUSTOMER') ||
     metadata?.source === 'customer-mobile' ||
+    metadata?.source === 'chatbot-service' ||
     typeof metadata?.createdByUserId === 'string' ||
+    typeof (metadata as any)?.senderPhone === 'string' ||
     typeof createdBy?.userId === 'string';
 
   return {

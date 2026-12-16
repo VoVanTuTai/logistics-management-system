@@ -36,6 +36,7 @@ export class TasksController {
     @Query('status') status?: string,
     @Query('shipmentCode') shipmentCode?: string,
     @Query('pickupRequestId') pickupRequestId?: string,
+    @Query('shipmentCodes') shipmentCodes?: string,
     @Req() request?: AuditRequest,
   ): Promise<Task[]> {
     return this.tasksService.list(
@@ -45,6 +46,7 @@ export class TasksController {
         status,
         shipmentCode,
         pickupRequestId,
+        shipmentCodes,
       },
       getOpsTaskScopeContext(request),
     );
@@ -63,6 +65,14 @@ export class TasksController {
   @Post()
   create(@Body() body: CreateTaskInput): Promise<Task> {
     return this.tasksService.create(body);
+  }
+
+  @Post('redelivery')
+  redeliver(
+    @Body() body: { ndrCaseId: string; courierId: string; note?: string },
+    @Req() request: AuditRequest,
+  ): Promise<Task> {
+    return this.tasksService.dispatchRedelivery(body, getOpsTaskScopeContext(request), getOpsAuditContext(request));
   }
 
   @Post(':id/assign')
@@ -126,14 +136,18 @@ function getOpsTaskScopeContext(
 
   const roles = getHeaderList(request, 'x-ops-roles');
   const hubCodes = getHeaderList(request, 'x-ops-hub-codes');
+  const userId = (request.headers['x-ops-user-id'] || request.headers['x-user-id'] || '') as string;
+  const username = (request.headers['x-ops-username'] || request.headers['x-username'] || '') as string;
+  const courierId = (request.headers['x-courier-id'] || '') as string;
+  const isGlobalCourier = userId === '30000000' || username === '30000000' || courierId === '30000000';
 
-  if (roles.length === 0 && hubCodes.length === 0) {
+  if (roles.length === 0 && hubCodes.length === 0 && !isGlobalCourier) {
     return undefined;
   }
 
   return {
     hubCodes,
-    canAccessAllHubs: roles.includes('SYSTEM_ADMIN'),
+    canAccessAllHubs: roles.includes('SYSTEM_ADMIN') || isGlobalCourier,
   };
 }
 

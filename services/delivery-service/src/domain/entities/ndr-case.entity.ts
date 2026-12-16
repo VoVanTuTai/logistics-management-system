@@ -3,6 +3,7 @@ export const NDR_CASE_STATUSES = [
   'CREATED',
   'RESCHEDULED',
   'RETURN_REQUESTED',
+  'RESOLVED',
 ] as const;
 
 export type NdrCaseStatus = (typeof NDR_CASE_STATUSES)[number];
@@ -53,6 +54,7 @@ export interface CreateNdrCaseInput {
   reportedHubCode?: string | null;
   note?: string | null;
   status?: NdrCaseStatus;
+  rescheduleAt?: Date | string | null;
 }
 
 export interface ReportShipmentExceptionInput {

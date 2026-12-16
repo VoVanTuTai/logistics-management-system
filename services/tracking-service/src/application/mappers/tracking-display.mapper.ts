@@ -15,6 +15,7 @@ export const TRACKING_BUSINESS_EVENTS = [
   'delivery.delivered',
   'delivery.failed',
   'ndr.created',
+  'ndr.rescheduled',
   'return.started',
   'return.completed',
 ] as const;
@@ -39,6 +40,7 @@ export const TRACKING_STATUS_BY_EVENT: Record<
   'delivery.delivered': 'DELIVERED',
   'delivery.failed': 'DELIVERY_FAILED',
   'ndr.created': 'DELIVERY_FAILED',
+  'ndr.rescheduled': 'NDR_CREATED',
   'return.started': 'RETURNING',
   'return.completed': 'RETURNED',
 };
@@ -93,6 +95,7 @@ const EVENT_LABELS_VI: Record<TrackingBusinessEventType, string> = {
   'delivery.delivered': 'Ký nhận',
   'delivery.failed': 'Ghi nhận vấn đề',
   'ndr.created': 'Ghi nhận vấn đề',
+  'ndr.rescheduled': 'Khách hẹn lại ngày giao',
   'return.started': 'Bắt đầu hoàn hàng',
   'return.completed': 'Hoàn hàng thành công',
 };
@@ -173,6 +176,10 @@ export function toTimelineTextVi(
       return 'Đơn hàng đang được giao';
     }
 
+    if (taskType === 'PICKUP') {
+      return 'Điều phối bưu tá lấy hàng';
+    }
+
     return EVENT_LABELS_VI['task.assigned'];
   }
 
@@ -228,32 +235,62 @@ export function toTimelineTextVi(
     return `Đơn hàng đang gặp sự cố: ${issueName}. Đang chờ xử lý`;
   }
 
+  if (
+    event.event_type === 'ndr.rescheduled' ||
+    (event.event_type === 'ndr.created' &&
+      readNestedString(event.data, ['ndrCase', 'status']) === 'RESCHEDULED')
+  ) {
+    const rescheduleAt = readNestedString(event.data, ['ndrCase', 'rescheduleAt']);
+    if (rescheduleAt) {
+      const parsed = new Date(rescheduleAt);
+      const formatted = Number.isNaN(parsed.getTime())
+        ? rescheduleAt
+        : parsed.toLocaleString('vi-VN');
+      return `Khách hẹn giao lại vào ${formatted}`;
+    }
+    return 'Khách hẹn lại ngày giao';
+  }
+
   return EVENT_LABELS_VI[event.event_type];
 }
 
 export function extractTimelineNote(event: TrackingEventEnvelope): string | null {
   if (event.event_type === 'manifest.sealed') {
-    const employeeName = readNestedString(event.data, ['seal', 'employeeName']) ?? 'N/A';
-    const employeeCode = readNestedString(event.data, ['seal', 'employeeCode']) ?? 'N/A';
-    const hubCode = readNestedString(event.data, ['seal', 'processingHubCode']) ?? 'N/A';
+    const employeeName = readNestedString(event.data, ['seal', 'employeeName']);
+    const employeeCode = readNestedString(event.data, ['seal', 'employeeCode']);
+    const hubCode =
+      readNestedString(event.data, ['seal', 'processingHubCode']) ??
+      readNestedString(event.data, ['manifest', 'originHubCode']);
     const note = readNestedString(event.data, ['seal', 'note']);
-    return joinTimelineNoteParts([`${employeeName} - ${employeeCode} - ${hubCode}`, note]);
+    const metaHeader = [employeeName, employeeCode, hubCode].filter(Boolean).join(' - ') || null;
+    return joinTimelineNoteParts([metaHeader, note]);
   }
   
   if (event.event_type === 'manifest.received') {
-    const employeeName = readNestedString(event.data, ['receive', 'receivedByName']) ?? 'N/A';
-    const employeeCode = readNestedString(event.data, ['receive', 'receivedBy']) ?? 'N/A';
-    const hubCode = readNestedString(event.data, ['receive', 'processingHubCode']) ?? 'N/A';
+    const employeeName = readNestedString(event.data, ['receive', 'receivedByName']);
+    const employeeCode = readNestedString(event.data, ['receive', 'receivedBy']);
+    const hubCode =
+      readNestedString(event.data, ['receive', 'processingHubCode']) ??
+      readNestedString(event.data, ['receive', 'locationCode']) ??
+      readNestedString(event.data, ['manifest', 'destinationHubCode']);
     const note = readNestedString(event.data, ['receive', 'note']);
-    return joinTimelineNoteParts([`${employeeName} - ${employeeCode} - ${hubCode}`, note]);
+    const metaHeader = [employeeName, employeeCode, hubCode].filter(Boolean).join(' - ') || null;
+    return joinTimelineNoteParts([metaHeader, note]);
   }
 
   if (event.event_type === 'manifest.unsealed') {
-    const employeeName = readNestedString(event.data, ['unseal', 'unsealedByName']) ?? readNestedString(event.data, ['unseal', 'employeeName']) ?? 'N/A';
-    const employeeCode = readNestedString(event.data, ['unseal', 'unsealedBy']) ?? readNestedString(event.data, ['unseal', 'employeeCode']) ?? 'N/A';
-    const hubCode = readNestedString(event.data, ['unseal', 'processingHubCode']) ?? 'N/A';
+    const employeeName =
+      readNestedString(event.data, ['unseal', 'unsealedByName']) ??
+      readNestedString(event.data, ['unseal', 'employeeName']);
+    const employeeCode =
+      readNestedString(event.data, ['unseal', 'unsealedBy']) ??
+      readNestedString(event.data, ['unseal', 'employeeCode']);
+    const hubCode =
+      readNestedString(event.data, ['unseal', 'processingHubCode']) ??
+      readNestedString(event.data, ['manifest', 'destinationHubCode']);
     const note = readNestedString(event.data, ['unseal', 'note']);
-    return joinTimelineNoteParts([`${employeeName} - ${employeeCode} - ${hubCode}`, note]);
+    const metaHeader = [employeeName, employeeCode, hubCode].filter(Boolean).join(' - ') || null;
+    return joinTimelineNoteParts([metaHeader, note]);
   }
 
   if (event.event_type === 'scan.outbound' || event.event_type === 'scan.inbound' || event.event_type === 'scan.pickup_confirmed') {
@@ -286,7 +323,7 @@ export function extractTimelineNote(event: TrackingEventEnvelope): string | null
     return deliveryNote;
   }
 
-  if (event.event_type === 'ndr.created') {
+  if (event.event_type === 'ndr.created' || event.event_type === 'ndr.rescheduled') {
     const note = readNestedString(event.data, ['ndrCase', 'note']);
     const attachmentUrls = extractAttachmentUrls(
       readNestedValue(event.data, ['ndrCase', 'attachments']),
@@ -312,8 +349,8 @@ export function extractTimelineNote(event: TrackingEventEnvelope): string | null
       (taskNote && taskNote.toLowerCase().includes('tự động'));
 
     const dispatchTag = isSystem
-      ? '🤖 [Hệ thống tự động điều phối]'
-      : `👤 [Điều hành viên ${actorName} điều phối]`;
+      ? '[Hệ thống tự động điều phối]'
+      : `[Điều hành viên ${actorName} điều phối]`;
 
     const assignments = readNestedValue(event.data, ['task', 'assignments']);
     let courierId: string | null = null;
@@ -330,6 +367,11 @@ export function extractTimelineNote(event: TrackingEventEnvelope): string | null
       ?? null;
 
     let infoParts: string[] = [dispatchTag];
+    if (taskType === 'PICKUP') {
+      infoParts.push('Nhiệm vụ: Lấy hàng tại kho');
+    } else if (taskType === 'DELIVERY') {
+      infoParts.push('Nhiệm vụ: Giao hàng cho khách');
+    }
     if (courierId) infoParts.push(`Shipper: ${courierId}`);
     if (hubCode) infoParts.push(`Hub: ${hubCode}`);
     const infoText = infoParts.join(' - ');
@@ -445,6 +487,99 @@ function normalizeUrl(value: unknown): string | null {
   }
 
   return normalized;
+}
+
+export function normalizeMediaPublicUrl(url?: string | null): string | null {
+  if (!url || typeof url !== 'string') return null;
+  const trimmed = url.trim();
+  if (!trimmed) return null;
+
+  if (trimmed.startsWith('https://minio.nexus-ex.site')) {
+    return trimmed;
+  }
+
+  return trimmed
+    .replace(/^http:\/\/minio:9000\/?/i, 'https://minio.nexus-ex.site/')
+    .replace(/^http:\/\/localhost:9000\/?/i, 'https://minio.nexus-ex.site/')
+    .replace(/^http:\/\/127\.0\.0\.1:9000\/?/i, 'https://minio.nexus-ex.site/')
+    .replace(/^http:\/\/103\.82\.20\.51:19000\/?/i, 'https://minio.nexus-ex.site/')
+    .replace(/^http:\/\/103\.82\.20\.51:9000\/?/i, 'https://minio.nexus-ex.site/')
+    .replace(/^http:\/\/minio\.nexus-ex\.site\/?/i, 'https://minio.nexus-ex.site/');
+}
+
+export function extractTimelineProofImage(payload: unknown): string | null {
+  if (!payload || typeof payload !== 'object') return null;
+  const raw = payload as any;
+  const data = raw.data || {};
+
+  // 1. Delivery POD imageUrl / podImageUrl
+  const podImage =
+    readNestedString(data, ['pod', 'imageUrl']) ||
+    readNestedString(data, ['pod', 'url']) ||
+    readNestedString(data, ['pod', 'photoUrl']) ||
+    readNestedString(data, ['pod', 'podImageUrl']) ||
+    readNestedString(data, ['deliveryAttempt', 'podImageUrl']) ||
+    readNestedString(data, ['deliveryAttempt', 'imageUrl']) ||
+    readNestedString(data, ['deliveryAttempt', 'photoUrl']) ||
+    readNestedString(data, ['podImageUrl']) ||
+    readNestedString(data, ['deliveryPhotoUrl']);
+
+  if (podImage) return normalizeMediaPublicUrl(podImage);
+
+  // 2. Pickup proof
+  const pickupImage =
+    readNestedString(data, ['scanEvent', 'photoUrl']) ||
+    readNestedString(data, ['scanEvent', 'imageUrl']) ||
+    readNestedString(data, ['scanEvent', 'proofPhotoUri']) ||
+    readNestedString(data, ['pickup', 'photoUrl']) ||
+    readNestedString(data, ['pickup', 'imageUrl']) ||
+    readNestedString(data, ['pickup', 'proofPhotoUri']) ||
+    readNestedString(data, ['pickupPhotoUrl']) ||
+    readNestedString(data, ['pickupProofUrl']);
+
+  if (pickupImage) return normalizeMediaPublicUrl(pickupImage);
+
+  // 3. General photoUrl / proofImageUrl / evidence
+  const generalPhoto =
+    readNestedString(data, ['photoUrl']) ||
+    readNestedString(data, ['proofImageUrl']) ||
+    readNestedString(data, ['imageUrl']) ||
+    readNestedString(data, ['evidenceUrl']) ||
+    readNestedString(data, ['task', 'metadata', 'photoUrl']) ||
+    readNestedString(data, ['task', 'metadata', 'proofPhotoUri']);
+
+  if (generalPhoto) return normalizeMediaPublicUrl(generalPhoto);
+
+  // 4. Attachments (e.g. NDR case)
+  const attachments =
+    readNestedValue(data, ['ndrCase', 'attachments']) ||
+    readNestedValue(data, ['attachments']);
+  if (Array.isArray(attachments) && attachments.length > 0) {
+    for (const att of attachments) {
+      const attUrl = typeof att === 'string' ? att : (att?.url || att?.thumbnailUrl || att?.uri);
+      if (typeof attUrl === 'string' && attUrl.trim()) {
+        return normalizeMediaPublicUrl(attUrl.trim());
+      }
+    }
+  }
+
+  // 5. URL inside note text
+  const rawNote =
+    readNestedString(data, ['scanEvent', 'note']) ||
+    readNestedString(data, ['deliveryAttempt', 'note']) ||
+    readNestedString(data, ['pod', 'note']) ||
+    readNestedString(data, ['receiveRecord', 'note']) ||
+    readNestedString(data, ['note']) ||
+    (typeof raw.note === 'string' ? raw.note : null);
+
+  if (rawNote) {
+    const urlMatches = rawNote.match(/(?:https?:\/\/[^\s"'<>()|]+|data:image\/[a-zA-Z]+;base64,[^\s"'<>()|]+)/i);
+    if (urlMatches) {
+      return normalizeMediaPublicUrl(urlMatches[0]);
+    }
+  }
+
+  return null;
 }
 
 function normalizeValue(value: unknown): string | null {
