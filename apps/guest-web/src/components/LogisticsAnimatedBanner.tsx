@@ -285,16 +285,14 @@ export const LogisticsAnimatedBanner: React.FC<LogisticsAnimatedBannerProps> = (
         {PROMO_SLIDES.map((s, idx) => (
           <div
             key={s.id}
-            className={`absolute inset-0 transition-opacity duration-1000 ease-in-out ${
-              idx === currentSlide ? 'opacity-100' : 'opacity-0 pointer-events-none'
-            }`}
+            className={`absolute inset-0 transition-opacity duration-1000 ease-in-out ${idx === currentSlide ? 'opacity-100' : 'opacity-0 pointer-events-none'
+              }`}
           >
             <img
               src={s.bgImage}
               alt={s.headlineMain}
-              className={`w-full h-full object-cover transition-transform duration-7000 ease-out ${
-                idx === currentSlide ? 'scale-105' : 'scale-100'
-              }`}
+              className={`w-full h-full object-cover transition-transform duration-7000 ease-out ${idx === currentSlide ? 'scale-105' : 'scale-100'
+                }`}
             />
           </div>
         ))}
@@ -453,11 +451,10 @@ export const LogisticsAnimatedBanner: React.FC<LogisticsAnimatedBannerProps> = (
               key={idx}
               type="button"
               onClick={() => setCurrentSlide(idx)}
-              className={`h-1.5 rounded-full transition-all duration-300 cursor-pointer ${
-                idx === currentSlide
-                  ? 'w-8 bg-blue-500 shadow-xs'
-                  : 'w-3 bg-white/50 hover:bg-white/80'
-              }`}
+              className={`h-1.5 rounded-full transition-all duration-300 cursor-pointer ${idx === currentSlide
+                ? 'w-8 bg-blue-500 shadow-xs'
+                : 'w-3 bg-white/50 hover:bg-white/80'
+                }`}
               aria-label={`Đi tới banner ${idx + 1}`}
             />
           ))}
@@ -496,72 +493,68 @@ export const LogisticsAnimatedBanner: React.FC<LogisticsAnimatedBannerProps> = (
         {/* Navigation Tabs Header (Full-Width 1536px) */}
         <div className="w-full max-w-[1536px] mx-auto border-b border-slate-100">
           <div className="grid grid-cols-2 sm:grid-cols-4 divide-x divide-slate-100 bg-slate-50/70">
-          <button
-            type="button"
-            onClick={() => setActiveTab('track')}
-            className={`py-3.5 px-4 flex items-center justify-center gap-2 text-xs font-black transition cursor-pointer ${
-              activeTab === 'track'
+            <button
+              type="button"
+              onClick={() => setActiveTab('track')}
+              className={`py-3.5 px-4 flex items-center justify-center gap-2 text-xs font-black transition cursor-pointer ${activeTab === 'track'
                 ? 'bg-white text-blue-600 border-t-2 border-blue-600 shadow-2xs'
                 : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100/60'
-            }`}
-          >
-            <Search className="h-4 w-4 text-blue-600" />
-            <span>Tra Cứu Vận Đơn</span>
-          </button>
+                }`}
+            >
+              <Search className="h-4 w-4 text-blue-600" />
+              <span>Tra Cứu Vận Đơn</span>
+            </button>
 
-          <button
-            type="button"
-            onClick={() => {
-              setActiveTab('calc');
-              handleAction('calculator');
-            }}
-            className={`py-3.5 px-4 flex items-center justify-center gap-2 text-xs font-bold transition cursor-pointer ${
-              activeTab === 'calc'
+            <button
+              type="button"
+              onClick={() => {
+                setActiveTab('calc');
+                handleAction('calculator');
+              }}
+              className={`py-3.5 px-4 flex items-center justify-center gap-2 text-xs font-bold transition cursor-pointer ${activeTab === 'calc'
                 ? 'bg-white text-blue-600 border-t-2 border-blue-600 shadow-2xs'
                 : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100/60'
-            }`}
-          >
-            <Calculator className="h-4 w-4 text-emerald-600" />
-            <span>Ước Tính Cước Phí</span>
-          </button>
+                }`}
+            >
+              <Calculator className="h-4 w-4 text-emerald-600" />
+              <span>Ước Tính Cước Phí</span>
+            </button>
 
-          <button
-            type="button"
-            onClick={() => {
-              setActiveTab('network');
-              navigate('/network');
-            }}
-            className={`py-3.5 px-4 flex items-center justify-center gap-2 text-xs font-bold transition cursor-pointer ${
-              activeTab === 'network'
+            <button
+              type="button"
+              onClick={() => {
+                setActiveTab('network');
+                navigate('/network');
+              }}
+              className={`py-3.5 px-4 flex items-center justify-center gap-2 text-xs font-bold transition cursor-pointer ${activeTab === 'network'
                 ? 'bg-white text-blue-600 border-t-2 border-blue-600 shadow-2xs'
                 : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100/60'
-            }`}
-          >
-            <MapPin className="h-4 w-4 text-amber-500" />
-            <span>34 Bưu Cục Toàn Quốc</span>
-          </button>
+                }`}
+            >
+              <MapPin className="h-4 w-4 text-amber-500" />
+              <span>34 Bưu Cục Toàn Quốc</span>
+            </button>
 
-          <button
-            type="button"
-            onClick={() => {
-              setActiveTab('zalo');
-              handleAction('zalo');
-            }}
-            className={`py-3.5 px-4 flex items-center justify-center gap-2 text-xs font-bold transition cursor-pointer ${
-              activeTab === 'zalo'
+            <button
+              type="button"
+              onClick={() => {
+                setActiveTab('zalo');
+                handleAction('zalo');
+              }}
+              className={`py-3.5 px-4 flex items-center justify-center gap-2 text-xs font-bold transition cursor-pointer ${activeTab === 'zalo'
                 ? 'bg-white text-blue-600 border-t-2 border-blue-600 shadow-2xs'
                 : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100/60'
-            }`}
-          >
-            <PhoneCall className="h-4 w-4 text-blue-500" />
-            <span>Hotline / Zalo 24/7</span>
-          </button>
+                }`}
+            >
+              <PhoneCall className="h-4 w-4 text-blue-500" />
+              <span>Hotline / Zalo 24/7</span>
+            </button>
+          </div>
         </div>
-      </div>
 
-      {/* Tab 1: Tra Cứu Vận Đơn (Full-Width Responsive 1536px Console) */}
-      {activeTab === 'track' && (
-        <div className="w-full max-w-[1536px] mx-auto p-5 sm:p-7 bg-white rounded-b-2xl border-x border-b border-slate-200 shadow-xs space-y-4">
+        {/* Tab 1: Tra Cứu Vận Đơn (Full-Width Responsive 1536px Console) */}
+        {activeTab === 'track' && (
+          <div className="w-full max-w-[1536px] mx-auto p-5 sm:p-7 bg-white rounded-b-2xl border-x border-b border-slate-200 shadow-xs space-y-4">
             {/* Account Status / Security Badge */}
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
               {isLoggedIn ? (
