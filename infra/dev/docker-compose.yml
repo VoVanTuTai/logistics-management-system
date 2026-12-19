@@ -44,7 +44,7 @@ services:
       retries: 10
 
   minio:
-    image: minio/minio:latest
+    image: pgsty/silo:latest
     container_name: NEXUS-dev-minio
     restart: unless-stopped
     ports:
@@ -63,7 +63,7 @@ services:
       retries: 5
 
   minio-create-bucket:
-    image: minio/mc:latest
+    image: pgsty/mc:latest
     container_name: NEXUS-dev-minio-setup
     depends_on:
       minio:
@@ -73,18 +73,20 @@ services:
       /usr/bin/mc alias set myminio http://minio:9000 minioadmin minioadmin123;
       /usr/bin/mc mb myminio/nexus-pod-images --ignore-existing;
       /usr/bin/mc anonymous set public myminio/nexus-pod-images;
-      cat >/tmp/minio-cors.json <<EOF
-      [
-        {
-          "AllowedOrigins": ["*"],
-          "AllowedMethods": ["GET", "PUT", "HEAD"],
-          "AllowedHeaders": ["*"],
-          "ExposeHeaders": ["ETag"],
-          "MaxAgeSeconds": 3000
-        }
-      ]
+      cat >/tmp/minio-cors.xml <<EOF
+      <CORSConfiguration xmlns="http://s3.amazonaws.com/doc/2006-03-01/">
+        <CORSRule>
+          <AllowedOrigin>*</AllowedOrigin>
+          <AllowedMethod>GET</AllowedMethod>
+          <AllowedMethod>PUT</AllowedMethod>
+          <AllowedMethod>HEAD</AllowedMethod>
+          <AllowedHeader>*</AllowedHeader>
+          <ExposeHeader>ETag</ExposeHeader>
+          <MaxAgeSeconds>3000</MaxAgeSeconds>
+        </CORSRule>
+      </CORSConfiguration>
       EOF
-      /usr/bin/mc cors set myminio/nexus-pod-images /tmp/minio-cors.json;
+      /usr/bin/mc cors set myminio/nexus-pod-images /tmp/minio-cors.xml;
       exit 0;
       '
 

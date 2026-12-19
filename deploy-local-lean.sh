@@ -13,27 +13,31 @@ echo "NEXUS LOGISTICS - TRIEN KHAI HE THONG (LEAN PRODUCTION HYBRID)"
 echo "He thong: 14 Microservices + 5 Web Apps + 4 Ha Tang Du Lieu"
 echo "=================================================================================="
 
-# 1. Kiem tra Docker Desktop
+# 1. Kiem tra Docker daemon (Colima/Docker Desktop)
 echo ""
 echo "[1/6] Kiem tra trang thai Docker daemon..."
 if ! docker info >/dev/null 2>&1; then
-  echo "  [WAIT] Docker daemon chua chay. Dang mo Docker Desktop..."
-  if [[ -d "/Applications/Docker.app" ]]; then
+  if command -v colima >/dev/null 2>&1; then
+    echo "  [WAIT] Docker daemon chua chay. Dang khoi dong Colima..."
+    colima start --cpu 4 --memory 3 --vm-type vz --mount-type virtiofs >/dev/null 2>&1 || true
+    echo "  [WAIT] Dang doi Colima khoi dong hoan tat (toi da 40s)..."
+  elif [[ -d "/Applications/Docker.app" ]]; then
+    echo "  [WAIT] Docker daemon chua chay. Dang mo Docker Desktop..."
     open -a Docker
     echo "  [WAIT] Dang doi Docker khoi dong hoan tat (toi da 40s)..."
-    for i in {1..20}; do
-      if docker info >/dev/null 2>&1; then
-        echo "  [OK] Docker Desktop da san sang."
-        break
-      fi
-      sleep 2
-    done
   fi
+  for i in {1..20}; do
+    if docker info >/dev/null 2>&1; then
+      echo "  [OK] Docker daemon da san sang."
+      break
+    fi
+    sleep 2
+  done
 fi
 
 if ! docker info >/dev/null 2>&1; then
   echo "  [ERROR] Khong the ket noi toi Docker daemon." >&2
-  echo "  Huong dan: Vui long mo Docker Desktop bang tay roi chay lai script nay." >&2
+  echo "  Huong dan: Vui long khoi dong Colima (colima start) roi chay lai script nay." >&2
   exit 1
 fi
 echo "  [OK] Docker daemon dang hoat dong binh thuong."
