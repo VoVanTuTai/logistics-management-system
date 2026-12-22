@@ -1550,13 +1550,15 @@ export class LogisticsToolsService {
     fromCity = 'HO CHI MINH',
     toCity = 'HA NOI',
     customerTier: 'GUEST' | 'STANDARD' | 'VIP_ENTERPRISE' = 'GUEST',
-    dimensionsCm?: { length: number; width: number; height: number }
+    dimensionsCm?: { length: number; width: number; height: number },
+    codAmount = 0,
   ): Promise<PricingResult> {
-    this.logger.log(`Tool calculatePricing invoked: ${weightKg}kg, dim=${JSON.stringify(dimensionsCm)}, ${serviceType}, ${fromCity} -> ${toCity}, tier=${customerTier}`);
+    this.logger.log(`Tool calculatePricing invoked: ${weightKg}kg, dim=${JSON.stringify(dimensionsCm)}, ${serviceType}, ${fromCity} -> ${toCity}, tier=${customerTier}, cod=${codAmount}`);
 
     const sType = (serviceType || 'STANDARD').toUpperCase();
     const cleanFrom = fromCity.toUpperCase();
     const cleanTo = toCity.toUpperCase();
+    const safeCodAmount = Math.max(0, Number(codAmount) || 0);
 
     // 1. Thử gọi microservice pricing-service (:3012/quotes)
     try {
@@ -1571,6 +1573,7 @@ export class LogisticsToolsService {
             weightKg,
             dimensionsCm: dimensionsCm || undefined,
           },
+          codAmount: safeCodAmount,
           customerTier,
         }),
         signal: AbortSignal.timeout(2000),
@@ -1650,7 +1653,8 @@ export class LogisticsToolsService {
       zoneName = 'Liên tỉnh phổ thông';
     }
 
-    const subtotalFee = baseFee + excessFee + zoneSurcharge;
+    const codFee = safeCodAmount > 0 ? Math.min(Math.max(Math.round(safeCodAmount * 0.005), 5000), 35000) : 0;
+    const subtotalFee = baseFee + excessFee + zoneSurcharge + codFee;
     const totalFee = subtotalFee;
     const estimatedReturnFee = Math.round(totalFee * 0.5);
 
