@@ -263,14 +263,37 @@ export function TaskDetailScreen({ navigation, route }: Props): React.JSX.Elemen
       'address',
     ]) ?? 'N/A';
   const shipmentNote =
-    readMetadataString(shipmentMetadata, ['note', 'shipmentNote']) ?? 'N/A';
+    readMetadataString(shipmentMetadata, [
+      'note',
+      'shipmentNote',
+      'deliveryNote',
+      'notes',
+      'package.note',
+      'parcel.note',
+    ]) ?? 'Không có ghi chú';
+  const parcelItemsRaw = readMetadataPath(shipmentMetadata, 'parcel.items');
+  const parcelFirstItemName =
+    Array.isArray(parcelItemsRaw) && parcelItemsRaw.length > 0
+      ? parcelItemsRaw
+          .map((item) => {
+            if (!item || typeof item !== 'object') return null;
+            const rec = item as Record<string, unknown>;
+            return typeof rec.name === 'string' && rec.name.trim() ? rec.name.trim() : null;
+          })
+          .filter((v): v is string => Boolean(v))
+          .join(', ') || null
+      : null;
   const itemType =
     readMetadataString(shipmentMetadata, [
       'itemType',
       'package.itemType',
+      'package.itemName',
+      'itemName',
       'goodsName',
       'productName',
-    ]) ?? 'N/A';
+    ]) ??
+    parcelFirstItemName ??
+    'Hàng tiêu chuẩn';
   const serviceType =
     readMetadataString(shipmentMetadata, ['service.type', 'serviceType', 'pricing.serviceType']) ?? 'STANDARD';
   const isExpress24h = isExpress24hOrder({
@@ -286,21 +309,28 @@ export function TaskDetailScreen({ navigation, route }: Props): React.JSX.Elemen
     'service.inspectionPolicy',
   ]);
   const inspectionBadge = getInspectionPolicyBadge(inspectionPolicyRaw);
-  const weightKg = readMetadataNumber(shipmentMetadata, [
-    'weightKg',
-    'package.weightKg',
-  ]);
+  const parcelWeightGram = readMetadataNumber(shipmentMetadata, ['parcel.weightGram']);
+  const pricingWeightKg = readMetadataNumber(shipmentMetadata, ['pricing.actualWeightKg']);
+  const weightKg =
+    readMetadataNumber(shipmentMetadata, ['weightKg', 'package.weightKg']) ??
+    (parcelWeightGram !== null && parcelWeightGram > 0
+      ? Number((parcelWeightGram / 1000).toFixed(2))
+      : null) ??
+    (pricingWeightKg !== null && pricingWeightKg > 0 ? pricingWeightKg : null);
   const lengthCm = readMetadataNumber(shipmentMetadata, [
     'lengthCm',
     'package.dimensionsCm.length',
+    'parcel.lengthCm',
   ]);
   const widthCm = readMetadataNumber(shipmentMetadata, [
     'widthCm',
     'package.dimensionsCm.width',
+    'parcel.widthCm',
   ]);
   const heightCm = readMetadataNumber(shipmentMetadata, [
     'heightCm',
     'package.dimensionsCm.height',
+    'parcel.heightCm',
   ]);
   const financials = React.useMemo(
     () =>
@@ -310,15 +340,17 @@ export function TaskDetailScreen({ navigation, route }: Props): React.JSX.Elemen
       }),
     [shipmentMetadata, shipmentQuery.data?.codAmount],
   );
-  const codAmount = financials.goodsCodAmount > 0 ? financials.goodsCodAmount : null;
-  const receiverTotalAmount =
-    financials.totalAmountDue > 0 ? financials.totalAmountDue : codAmount;
-  const declaredValue = readMetadataNumber(shipmentMetadata, [
-    'declaredValue',
-    'package.declaredValue',
-  ]);
-  const orderShippingFee = financials.shippingFee > 0 ? financials.shippingFee : null;
   const rawPayerType = financials.payerType;
+  const codAmount = financials.goodsCodAmount;
+  const receiverTotalAmount =
+    rawPayerType === 'RECEIVER' ? financials.totalAmountDue : codAmount;
+  const declaredValue =
+    readMetadataNumber(shipmentMetadata, [
+      'declaredValue',
+      'package.declaredValue',
+      'parcel.declaredValue',
+    ]) ?? 0;
+  const orderShippingFee = financials.shippingFee;
   const rawShippingPaymentStatus = String(
     (shipmentMetadata?.shippingPaymentStatus as string | undefined) ??
       ((shipmentMetadata?.payment as Record<string, unknown> | undefined)
@@ -334,7 +366,7 @@ export function TaskDetailScreen({ navigation, route }: Props): React.JSX.Elemen
   const dimensionText =
     lengthCm !== null || widthCm !== null || heightCm !== null
       ? `${lengthCm ?? '-'}x${widthCm ?? '-'}x${heightCm ?? '-'} cm`
-      : 'N/A';
+      : 'Chưa cập nhật';
 
   const issueReason = readMetadataString(shipmentMetadata, ['issueReason', 'exceptionReason', 'ndrReason', 'ndrCase.issueType']);
   const issueEmployeeName = readMetadataString(shipmentMetadata, ['issueEmployeeName', 'exceptionEmployeeName', 'ndrCase.reportedByName', 'reportedBy']);
@@ -544,7 +576,15 @@ export function TaskDetailScreen({ navigation, route }: Props): React.JSX.Elemen
               </Text>
             ) : null}
 
-            {!shipmentQuery.isLoading && !shipmentQuery.isError ? (
+            {!shipmentQuery.isLoading && !shipmentQuery.isError && !shipmentQuery.data ? (
+              <View style={styles.loadingRow}>
+                <Text style={styles.loadingText}>
+                  Chưa có dữ liệu đơn hàng (vui lòng kiểm tra mạng và bấm Reload).
+                </Text>
+              </View>
+            ) : null}
+
+            {!shipmentQuery.isLoading && !shipmentQuery.isError && Boolean(shipmentQuery.data) ? (
               <>
                 <View
                   style={[

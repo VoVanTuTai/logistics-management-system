@@ -14,12 +14,15 @@ import {
   useCameraPermissions,
 } from 'expo-camera';
 
+import { useQueryClient } from '@tanstack/react-query';
+
 import { parsePickupScannedCode } from '../../features/scan/pickup.scanner.adapter';
 import { resolveShipmentScanCode } from '../../features/scan/shipment-code';
 import { shipmentApi } from '../../features/shipment/shipment.api';
 import { tasksApi } from '../../features/tasks/tasks.api';
 import type { TaskDto } from '../../features/tasks/tasks.types';
 import type { AppNavigatorParamList } from '../../navigation/types';
+import { shouldQueueOffline } from '../../services/api/client';
 import { useAppStore } from '../../store/appStore';
 import { theme } from '../../theme';
 import { resolveCourierId } from '../../utils/courier';
@@ -60,6 +63,7 @@ export function DeliverySignScanScreen({
 }: Props): React.JSX.Element {
   const session = useAppStore((state) => state.session);
   const setGlobalError = useAppStore((state) => state.setGlobalError);
+  const queryClient = useQueryClient();
   const [permission, requestPermission] = useCameraPermissions();
 
   const accessToken = session?.tokens.accessToken ?? null;
@@ -131,6 +135,18 @@ export function DeliverySignScanScreen({
           shipmentCode,
         });
       } catch (error) {
+        if (shouldQueueOffline(error)) {
+          const cachedTasks =
+            queryClient.getQueryData<TaskDto[]>(['tasks', 'assigned', courierId]) ?? [];
+          const cachedDeliveryTask = findDeliveryTaskByShipment(cachedTasks, shipmentCode);
+          playScanSuccessSound();
+          navigation.replace('DeliveryProof', {
+            taskId: cachedDeliveryTask?.id,
+            taskCode: cachedDeliveryTask?.taskCode,
+            shipmentCode,
+          });
+          return;
+        }
         playScanWarningSound();
         setErrorMessage(
           `Không tìm thấy hoặc không xác minh được mã ${shipmentCode}: ${toErrorMessage(error)}`,
@@ -140,7 +156,7 @@ export function DeliverySignScanScreen({
         setIsVerifyingScan(false);
       }
     },
-    [accessToken, courierId, navigation, setGlobalError],
+    [accessToken, courierId, navigation, queryClient, setGlobalError],
   );
 
   React.useEffect(() => {

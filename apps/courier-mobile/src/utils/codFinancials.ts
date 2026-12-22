@@ -86,6 +86,7 @@ export function resolveDeliveryFinancials(input: {
     'payment.codAmount',
     'package.codAmount',
     'cod.amount',
+    'financials.codAmount',
   ]);
   const goodsCodAmount = normalizeVnd(
     metadataGoodsCod !== null ? metadataGoodsCod : (input.shipmentCodAmount ?? 0),
@@ -105,6 +106,7 @@ export function resolveDeliveryFinancials(input: {
       'pricing.totalFee',
       'estimatedFee',
       'service.fee',
+      'financials.totalFee',
       'fee',
     ]) ?? 0,
   );

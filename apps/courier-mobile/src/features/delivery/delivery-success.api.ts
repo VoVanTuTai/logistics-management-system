@@ -1,4 +1,4 @@
-import { ApiClientError, courierApiClient } from '../../services/api/client';
+import { ApiClientError, courierApiClient, shouldQueueOffline } from '../../services/api/client';
 import { courierEndpoints } from '../../services/api/endpoints';
 import type {
   DeliverySuccessPayload,
@@ -68,6 +68,9 @@ async function resolvePodImagePayload(
       podImageUrl: publicPodImageUrl,
     };
   } catch (error) {
+    if (shouldQueueOffline(error)) {
+      throw error;
+    }
     console.warn('[resolvePodImagePayload] Failed to resolve POD image URL, falling back:', error);
     const safeShipmentCode = payload.shipmentCode.replace(/[^a-zA-Z0-9_-]/g, '') || 'shipment';
     return {

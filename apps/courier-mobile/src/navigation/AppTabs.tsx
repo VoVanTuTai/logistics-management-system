@@ -10,6 +10,7 @@ import { ScanScreen } from '../screens/scan/ScanScreen';
 import { ChatScreen } from '../screens/chat/ChatScreen';
 import { ProfileScreen } from '../screens/profile/ProfileScreen';
 import { ErrorBoundary } from '../components/common/ErrorBoundary';
+import { useAppStore } from '../store/appStore';
 import { theme } from '../theme';
 
 function SafeCourierMapScreen(): React.JSX.Element {
@@ -76,6 +77,8 @@ function renderTabIcon(
 }
 
 export function AppTabs(): React.JSX.Element {
+  const offlinePendingCount = useAppStore((state) => state.offlinePendingCount);
+
   return (
     <Tab.Navigator
       initialRouteName="Tasks"
@@ -117,7 +120,10 @@ export function AppTabs(): React.JSX.Element {
       <Tab.Screen
         name="Profile"
         component={ProfileScreen}
-        options={{ tabBarLabel: 'Cá nhân' }}
+        options={{
+          tabBarLabel: 'Cá nhân',
+          tabBarBadge: offlinePendingCount > 0 ? offlinePendingCount : undefined,
+        }}
       />
     </Tab.Navigator>
   );

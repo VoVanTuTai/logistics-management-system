@@ -12,6 +12,7 @@ export interface NavigationDestination {
   address: string | null;
   latitude: number | null;
   longitude: number | null;
+  preferCoordinates?: boolean;
 }
 
 function readMetadataPath(
@@ -356,14 +357,131 @@ function resolveLongitudePaths(taskType: TaskType): string[] {
   ];
 }
 
+function normalizeForAddressCompare(value: string): string {
+  return value
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/gi, 'd')
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function isUsableAddress(value: string | null | undefined): value is string {
+  if (typeof value !== 'string') {
+    return false;
+  }
+  const trimmed = value.trim();
+  if (trimmed.length < 3) {
+    return false;
+  }
+  const norm = normalizeForAddressCompare(trimmed);
+  return norm !== 'n a' && norm !== 'na' && norm !== 'chua co dia chi' && norm !== 'chua cap nhat';
+}
+
+function composeFullNavigationAddress(
+  metadata: ShipmentMetadata | null,
+  taskType: TaskType,
+): string | null {
+  const baseAddress = readMetadataString(metadata, resolveAddressPaths(taskType));
+
+  const isPickupOrReturn = taskType === 'PICKUP' || taskType === 'RETURN';
+  const detailAddress = readMetadataString(
+    metadata,
+    isPickupOrReturn
+      ? ['sender.addressDetail', 'pickup.addressDetail', 'sender.rawAddress']
+      : ['receiver.addressDetail', 'recipient.addressDetail', 'delivery.addressDetail', 'receiver.rawAddress'],
+  );
+  const ward = readMetadataString(
+    metadata,
+    isPickupOrReturn
+      ? ['sender.ward', 'senderWard', 'pickup.ward']
+      : ['receiver.ward', 'receiverWard', 'recipient.ward', 'delivery.ward'],
+  );
+  const district = readMetadataString(
+    metadata,
+    isPickupOrReturn
+      ? ['sender.district', 'senderDistrict', 'pickup.district']
+      : ['receiver.district', 'receiverDistrict', 'recipient.district', 'delivery.district'],
+  );
+  const province = readMetadataString(
+    metadata,
+    isPickupOrReturn
+      ? ['sender.province', 'sender.city', 'senderProvince', 'senderCity', 'pickup.province']
+      : ['receiver.province', 'receiver.city', 'receiverProvince', 'receiverCity', 'recipient.province', 'delivery.province'],
+  );
+
+  const primary = isUsableAddress(baseAddress)
+    ? baseAddress
+    : isUsableAddress(detailAddress)
+      ? detailAddress
+      : null;
+
+  const parts: string[] = [];
+  let combinedNormalized = '';
+
+  const appendIfMissing = (segment: string | null) => {
+    if (!isUsableAddress(segment)) {
+      return;
+    }
+    const clean = segment.replace(/\s*,\s*/g, ', ').replace(/^,+|,+$/g, '').trim();
+    if (!clean) {
+      return;
+    }
+    const normSeg = normalizeForAddressCompare(clean);
+    if (!normSeg) {
+      return;
+    }
+    // Tránh lặp lại phường/quận/tỉnh nếu đã có trong chuỗi địa chỉ chính
+    const strippedAdmin = normSeg.replace(/^(phuong|xa|thi tran|quan|huyen|thi xa|thanh pho|tp|tinh)\s+/, '');
+    if (
+      combinedNormalized &&
+      (combinedNormalized.includes(normSeg) ||
+        (strippedAdmin.length >= 3 && combinedNormalized.includes(strippedAdmin)))
+    ) {
+      return;
+    }
+    parts.push(clean);
+    combinedNormalized = `${combinedNormalized} ${normSeg}`.trim();
+  };
+
+  appendIfMissing(primary);
+  appendIfMissing(ward);
+  appendIfMissing(district);
+  appendIfMissing(province);
+
+  return parts.length > 0 ? parts.join(', ') : null;
+}
+
+export function formatGoogleMapsAddressQuery(address: string | null | undefined): string | null {
+  if (!isUsableAddress(address)) {
+    return null;
+  }
+  const cleaned = address
+    .replace(/\s+/g, ' ')
+    .replace(/\s*,\s*/g, ', ')
+    .replace(/,+/g, ',')
+    .replace(/^,\s*|,\s*$/g, '')
+    .trim();
+
+  if (!cleaned) {
+    return null;
+  }
+
+  const norm = normalizeForAddressCompare(cleaned);
+  if (norm.includes('viet nam') || norm.includes('vietnam')) {
+    return cleaned;
+  }
+
+  return `${cleaned}, Việt Nam`;
+}
+
 export function resolveShipmentNavigationDestination(input: {
   taskType: TaskType;
   metadata: ShipmentMetadata | null;
 }): NavigationDestination | null {
-  const address = readMetadataString(
-    input.metadata,
-    resolveAddressPaths(input.taskType),
-  );
+  const address = composeFullNavigationAddress(input.metadata, input.taskType);
   const objectCoordinate = readMetadataCoordinateObject(
     input.metadata,
     resolveCoordinateObjectPaths(input.taskType),
@@ -407,10 +525,18 @@ export async function openGoogleMapsDirections(
     return;
   }
 
-  const destinationQuery =
+  const formattedAddress = formatGoogleMapsAddressQuery(destination.address);
+  const coordinateQuery =
     destination.latitude !== null && destination.longitude !== null
       ? `${destination.latitude},${destination.longitude}`
-      : destination.address;
+      : null;
+
+  // Ưu tiên địa chỉ thực tế ghi trên đơn hàng để Google Maps định vị đúng số nhà/tên đường,
+  // tránh bị lệch về tọa độ tâm bưu cục/phường fallback. Chỉ dùng tọa độ khi không có địa chỉ
+  // hoặc khi màn hình chủ động yêu cầu (ví dụ: mở tâm vùng tuyến phụ trách).
+  const destinationQuery = destination.preferCoordinates
+    ? (coordinateQuery ?? formattedAddress)
+    : (formattedAddress ?? coordinateQuery);
 
   if (!destinationQuery) {
     Alert.alert(

@@ -72,6 +72,7 @@ export function CodStatsScreen({ navigation }: Props): React.JSX.Element {
   // Auto-polling state when active settlement batch is waiting for payment
   const [shouldPoll, setShouldPoll] = React.useState(false);
   const lastActiveBatchId = React.useRef<string | null>(null);
+  const notifiedBatchIdsRef = React.useRef<Set<string>>(new Set());
 
   const dailySettlementQuery = useDailySettlementQuery({
     courierId,
@@ -95,27 +96,38 @@ export function CodStatsScreen({ navigation }: Props): React.JSX.Element {
   const records = recordsQuery.data ?? [];
   const bankInfo = bankInfoQuery.data;
   const dailySettlement = dailySettlementQuery.data;
+  const refetchSummary = summaryQuery.refetch;
+  const refetchRecords = recordsQuery.refetch;
 
   // Monitor settlement status changes
   React.useEffect(() => {
-    const activeBatch = dailySettlement?.batches?.find((b) => b.status === 'WAITING_PAYMENT');
+    if (!dailySettlement) {
+      return;
+    }
+
+    const activeBatch = dailySettlement.batches?.find((b) => b.status === 'WAITING_PAYMENT');
 
     if (activeBatch) {
       lastActiveBatchId.current = activeBatch.id;
       setShouldPoll(true);
     } else {
-      if (lastActiveBatchId.current) {
-        Alert.alert(
-          'Quyết toán thành công',
-          'Hệ thống đã nhận được tiền mặt nộp quyết toán của bạn qua chuyển khoản SePay.',
-        );
-        void summaryQuery.refetch();
-        void recordsQuery.refetch();
+      const previousBatchId = lastActiveBatchId.current;
+      if (previousBatchId && !notifiedBatchIdsRef.current.has(previousBatchId)) {
+        const previousBatch = dailySettlement.batches?.find((b) => b.id === previousBatchId);
         lastActiveBatchId.current = null;
+        if (!previousBatch || previousBatch.status === 'PAID') {
+          notifiedBatchIdsRef.current.add(previousBatchId);
+          Alert.alert(
+            'Quyết toán thành công',
+            'Hệ thống đã nhận được tiền mặt nộp quyết toán của bạn qua chuyển khoản SePay.',
+          );
+          void refetchSummary();
+          void refetchRecords();
+        }
       }
       setShouldPoll(false);
     }
-  }, [dailySettlement, summaryQuery, recordsQuery]);
+  }, [dailySettlement, refetchSummary, refetchRecords]);
 
   /* ── Compute per-method breakdown from records ─────── */
 
