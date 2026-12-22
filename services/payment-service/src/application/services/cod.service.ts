@@ -100,17 +100,38 @@ export class CodService {
       readString(paymentMeta?.payer) ??
       'SENDER'
     ).toUpperCase();
+    const codIncludesShippingFee =
+      paymentMeta?.codIncludesShippingFee === true ||
+      metadata?.codIncludesShippingFee === true;
+    const explicitReceiverPayable =
+      readNumber(paymentMeta?.receiverPayableAmount) ??
+      readNumber(metadata?.receiverPayableAmount);
     const shippingFee = normalizeMoney(
       readNumber(metadata?.shippingFee) ??
-        readNumber(metadata?.estimatedFee) ??
         readNumber(paymentMeta?.shippingFee) ??
+        readNumber(metadata?.estimatedFee) ??
         readNumber(readObject(metadata?.service)?.fee) ??
         readNumber(readObject(metadata?.pricing)?.totalFee) ??
         0,
     );
-    const codAmount = normalizeMoney(
-      goodsCodAmount + (rawPayer === 'RECEIVER' ? shippingFee : 0),
+    const prepaidAmount = normalizeMoney(
+      readNumber(metadata?.prepaidAmount) ??
+        readNumber(paymentMeta?.prepaidAmount) ??
+        0,
     );
+    const codAmount =
+      explicitReceiverPayable !== null && explicitReceiverPayable > 0
+        ? normalizeMoney(explicitReceiverPayable)
+        : normalizeMoney(
+            Math.max(
+              0,
+              goodsCodAmount +
+                (rawPayer === 'RECEIVER' && !codIncludesShippingFee
+                  ? shippingFee
+                  : 0) -
+                prepaidAmount,
+            ),
+          );
 
     if (codAmount <= 0) {
       return {
@@ -187,13 +208,22 @@ export class CodService {
       );
     }
 
+    const expectedAmount = normalizeMoney(codRecord.codAmount);
+    const collectedAmount = normalizeMoney(input.collectedAmount);
+
+    if (expectedAmount > 0 && collectedAmount !== expectedAmount) {
+      throw new BadRequestException(
+        `collectedAmount (${collectedAmount}) must match expected receivable amount (${expectedAmount}) for shipment "${input.shipmentCode}".`,
+      );
+    }
+
     const collectedAt = input.occurredAt
       ? new Date(input.occurredAt)
       : new Date();
 
     const updated = await this.codRecordRepository.markCollected(
       codRecord.id,
-      input.collectedAmount,
+      collectedAmount,
       input.courierId,
       input.paymentMethod,
       collectedAt,

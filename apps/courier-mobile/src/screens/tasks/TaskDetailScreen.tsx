@@ -34,6 +34,7 @@ import {
   openGoogleMapsDirections,
   resolveShipmentNavigationDestination,
 } from '../../utils/directions';
+import { resolveDeliveryFinancials } from '../../utils/codFinancials';
 
 type Props = NativeStackScreenProps<AppNavigatorParamList, 'TaskDetail'>;
 
@@ -301,26 +302,23 @@ export function TaskDetailScreen({ navigation, route }: Props): React.JSX.Elemen
     'heightCm',
     'package.dimensionsCm.height',
   ]);
-  const codAmount =
-    shipmentQuery.data?.codAmount ??
-    readMetadataNumber(shipmentMetadata, ['codAmount', 'payment.codAmount']);
+  const financials = React.useMemo(
+    () =>
+      resolveDeliveryFinancials({
+        shipmentCodAmount: shipmentQuery.data?.codAmount ?? null,
+        metadata: shipmentMetadata,
+      }),
+    [shipmentMetadata, shipmentQuery.data?.codAmount],
+  );
+  const codAmount = financials.goodsCodAmount > 0 ? financials.goodsCodAmount : null;
+  const receiverTotalAmount =
+    financials.totalAmountDue > 0 ? financials.totalAmountDue : codAmount;
   const declaredValue = readMetadataNumber(shipmentMetadata, [
     'declaredValue',
     'package.declaredValue',
   ]);
-  const estimatedFee = readMetadataNumber(shipmentMetadata, [
-    'shippingFee',
-    'estimatedFee',
-    'payment.shippingFee',
-    'pricing.totalFee',
-    'fee',
-  ]);
-  const rawPayerType = String(
-    (shipmentMetadata?.payerType as string | undefined) ??
-      (shipmentMetadata?.payer as string | undefined) ??
-      ((shipmentMetadata?.payment as Record<string, unknown> | undefined)?.payer as string | undefined) ??
-      'SENDER',
-  ).toUpperCase();
+  const orderShippingFee = financials.shippingFee > 0 ? financials.shippingFee : null;
+  const rawPayerType = financials.payerType;
   const rawShippingPaymentStatus = String(
     (shipmentMetadata?.shippingPaymentStatus as string | undefined) ??
       ((shipmentMetadata?.payment as Record<string, unknown> | undefined)
@@ -577,7 +575,7 @@ export function TaskDetailScreen({ navigation, route }: Props): React.JSX.Elemen
                   <Text style={styles.infoLabel}>
                     {rawPayerType === 'RECEIVER' ? 'Tổng thu người nhận (COD + Cước)' : 'Thu hộ COD'}
                   </Text>
-                  <Text style={styles.infoValueStrong}>{formatCurrency(codAmount)}</Text>
+                  <Text style={styles.infoValueStrong}>{formatCurrency(receiverTotalAmount)}</Text>
                 </View>
                 <View style={styles.infoRow}>
                   <Text style={styles.infoLabel}>Thanh toán cước</Text>
@@ -588,8 +586,8 @@ export function TaskDetailScreen({ navigation, route }: Props): React.JSX.Elemen
                   <Text style={styles.infoValue}>{formatCurrency(declaredValue)}</Text>
                 </View>
                 <View style={styles.infoRow}>
-                  <Text style={styles.infoLabel}>Phí dự kiến</Text>
-                  <Text style={styles.infoValue}>{formatCurrency(estimatedFee)}</Text>
+                  <Text style={styles.infoLabel}>Phí vận chuyển</Text>
+                  <Text style={styles.infoValue}>{formatCurrency(orderShippingFee)}</Text>
                 </View>
                 <View style={styles.infoRow}>
                   <Text style={styles.infoLabel}>Khối lượng</Text>
