@@ -44,12 +44,11 @@ export function NexusBrandLogo({
         style={{
           width: size,
           height: size,
-          borderRadius: Math.round(size * 0.28),
-          background: 'linear-gradient(135deg, #0052cc 0%, #0747a6 100%)',
+          borderRadius: 6,
+          background: '#0052cc',
           display: 'inline-flex',
           alignItems: 'center',
           justifyContent: 'center',
-          boxShadow: '0 2px 8px rgba(0, 82, 204, 0.35)',
           flexShrink: 0,
         }}
         aria-hidden="true"
