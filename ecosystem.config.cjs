@@ -350,6 +350,9 @@ module.exports = {
         NEXUS_INTEGRATION_MARKETPLACE_MERCHANT_ID: '41100000',
         OPS_PUBLIC_URL: process.env.OPS_PUBLIC_URL || 'https://ops.nexus-ex.site',
         PUBLIC_TRACKING_PUBLIC_URL: process.env.PUBLIC_TRACKING_PUBLIC_URL || 'https://tracking.nexus-ex.site',
+        CORS_ORIGINS:
+          process.env.CORS_ORIGINS ||
+          'https://ops.nexus-ex.site,https://merchant.nexus-ex.site,https://admin.nexus-ex.site,https://customer.nexus-ex.site,https://courier.nexus-ex.site,https://tracking.nexus-ex.site,https://guest.nexus-ex.site',
       },
       max_memory_restart: '500M',
       autorestart: true,

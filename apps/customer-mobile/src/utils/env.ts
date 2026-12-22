@@ -28,9 +28,37 @@ function normalizeBaseUrl(value: string): string {
 
 function isValidHost(host: string): boolean {
   if (!host || host.length > 255) return false;
-  if (LOCALHOST_HOSTS.has(host.toLowerCase())) return true;
-  if (/^(\d{1,3}\.){3}\d{1,3}$/.test(host)) return true;
-  if (/^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/i.test(host)) return true;
+  const lower = host.toLowerCase();
+  if (LOCALHOST_HOSTS.has(lower)) return true;
+
+  // Reject Android package IDs, permission strings, and file/bundle identifiers
+  if (
+    lower.startsWith('com.') ||
+    lower.startsWith('org.') ||
+    lower.startsWith('net.') ||
+    lower.startsWith('io.') ||
+    lower.startsWith('android.') ||
+    lower.startsWith('expo.') ||
+    lower.includes('.permission.')
+  ) {
+    return false;
+  }
+
+  // IPv4 validation: each octet 0-255, reject version-like 0.x.x.x or 1.0.0.x
+  const ipv4Match = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  if (ipv4Match) {
+    const octets = ipv4Match.slice(1).map(Number);
+    if (octets.some((n) => n < 0 || n > 255)) return false;
+    if (octets[0] === 0 || (octets[0] === 1 && octets[1] === 0 && octets[2] === 0)) {
+      return false;
+    }
+    return true;
+  }
+
+  // Domain validation: require a plausible TLD (2-10 letters)
+  if (/^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*\.[a-z]{2,10}$/i.test(host)) {
+    return true;
+  }
   return false;
 }
 
@@ -71,7 +99,6 @@ function scanHostHintsFromUnknown(
   }
 
   if (typeof value === 'string') {
-    appendHostHint(target, value);
     const trimmedValue = value.trim();
     if (trimmedValue.startsWith('{') && trimmedValue.endsWith('}')) {
       try {
@@ -146,6 +173,8 @@ function appendBrowserRuntimeCandidates(target: string[]): void {
   const hostname = window.location.hostname;
   const port = window.location.port;
 
+  // On deployed domains (customer.nexus-ex.site, ops.nexus-ex.site) or static web proxy (port 5176),
+  // prefer same-origin ('') first — identical to guest-web — so API calls avoid cross-origin CORS issues.
   if (hostname === 'customer.nexus-ex.site' || hostname === 'ops.nexus-ex.site') {
     appendUnique(target, '');
     appendUnique(target, window.location.origin);
@@ -154,17 +183,27 @@ function appendBrowserRuntimeCandidates(target: string[]): void {
     return;
   }
 
+  const isExpoMetroDevPort = port === '8081' || port === '8082' || port === '19006';
+
   if (!LOCALHOST_HOSTS.has(hostname)) {
+    if (!isExpoMetroDevPort) {
+      appendUnique(target, '');
+      appendUnique(target, window.location.origin);
+    }
     appendUnique(target, `http://${hostname}:${DEFAULT_VPS_GATEWAY_PORT}`);
     appendUnique(target, `http://${hostname}:${DEFAULT_LOCAL_GATEWAY_PORT}`);
     if (port === '5176') {
       appendUnique(target, `http://${hostname}:13000`);
     }
   } else {
+    if (!isExpoMetroDevPort) {
+      appendUnique(target, '');
+      appendUnique(target, window.location.origin);
+    }
+    appendUnique(target, `http://localhost:${DEFAULT_LOCAL_GATEWAY_PORT}`);
+    appendUnique(target, `http://127.0.0.1:${DEFAULT_LOCAL_GATEWAY_PORT}`);
     appendUnique(target, `http://127.0.0.1:${DEFAULT_VPS_GATEWAY_PORT}`);
     appendUnique(target, `http://localhost:${DEFAULT_VPS_GATEWAY_PORT}`);
-    appendUnique(target, `http://127.0.0.1:${DEFAULT_LOCAL_GATEWAY_PORT}`);
-    appendUnique(target, `http://localhost:${DEFAULT_LOCAL_GATEWAY_PORT}`);
   }
 }
 
@@ -211,16 +250,52 @@ function appendConfiguredFallbackBaseUrls(target: string[]): void {
   }
 }
 
+function isLocalOrLoopbackUrl(url: string): boolean {
+  try {
+    const parsed = new URL(url);
+    const host = parsed.hostname.toLowerCase();
+    return LOCALHOST_HOSTS.has(host) || host === '10.0.2.2' || host === '10.0.3.2';
+  } catch {
+    return false;
+  }
+}
+
 function resolveGatewayBaseUrls(): string[] {
   const gatewayBaseUrls: string[] = [];
   const configuredBaseUrl = process.env.EXPO_PUBLIC_GATEWAY_BASE_URL ?? process.env.GATEWAY_BASE_URL;
+  const isDevRuntime = typeof __DEV__ !== 'undefined' && __DEV__;
+  const hasPublicConfiguredBase = Boolean(
+    configuredBaseUrl &&
+      configuredBaseUrl.trim().length > 0 &&
+      !isLocalOrLoopbackUrl(normalizeBaseUrl(configuredBaseUrl)),
+  );
 
-  if (configuredBaseUrl && configuredBaseUrl.trim().length > 0) {
-    appendUnique(gatewayBaseUrls, normalizeBaseUrl(configuredBaseUrl));
+  // On web, prioritize browser runtime same-origin candidates BEFORE configured remote URLs
+  // so https://customer.nexus-ex.site and http://localhost:5176 always call same-origin first (matching guest-web).
+  if (Platform.OS === 'web') {
+    appendBrowserRuntimeCandidates(gatewayBaseUrls);
+    if (configuredBaseUrl && configuredBaseUrl.trim().length > 0) {
+      appendUnique(gatewayBaseUrls, normalizeBaseUrl(configuredBaseUrl));
+    }
+  } else {
+    if (configuredBaseUrl && configuredBaseUrl.trim().length > 0) {
+      appendUnique(gatewayBaseUrls, normalizeBaseUrl(configuredBaseUrl));
+    }
+    appendConfiguredFallbackBaseUrls(gatewayBaseUrls);
+    appendBrowserRuntimeCandidates(gatewayBaseUrls);
   }
 
-  appendBrowserRuntimeCandidates(gatewayBaseUrls);
-  appendConfiguredFallbackBaseUrls(gatewayBaseUrls);
+  // Prefer primary HTTPS production domains deployed from this server via Cloudflare Tunnel
+  appendUnique(gatewayBaseUrls, DEFAULT_PUBLIC_GATEWAY_BASE_URL);
+  appendUnique(gatewayBaseUrls, 'https://ops.nexus-ex.site');
+  appendUnique(gatewayBaseUrls, 'https://tracking.nexus-ex.site');
+
+  // In native preview/production APK builds configured with a public gateway URL, never append
+  // emulator/localhost, legacy dead VPS IPs, or Expo constant hints so failover stays crisp (matching courier-mobile).
+  if (Platform.OS !== 'web' && !isDevRuntime && hasPublicConfiguredBase) {
+    const filteredPublicUrls = gatewayBaseUrls.filter((u) => !isLocalOrLoopbackUrl(u));
+    return filteredPublicUrls.length > 0 ? filteredPublicUrls : gatewayBaseUrls;
+  }
 
   const runtimeHosts = collectRuntimeHosts();
   const nonLoopbackRuntimeHosts = runtimeHosts.filter((host) => !LOCALHOST_HOSTS.has(host));
@@ -235,11 +310,6 @@ function resolveGatewayBaseUrls(): string[] {
   }
 
   appendConfiguredFallbackBaseUrls(gatewayBaseUrls);
-
-  appendUnique(gatewayBaseUrls, DEFAULT_PUBLIC_GATEWAY_BASE_URL);
-  appendUnique(gatewayBaseUrls, 'https://ops.nexus-ex.site');
-  appendUnique(gatewayBaseUrls, 'http://103.82.20.51:13000');
-  appendUnique(gatewayBaseUrls, 'http://222.255.181.210:13000');
 
   if (Platform.OS === 'android') {
     appendUnique(gatewayBaseUrls, `http://10.0.2.2:${DEFAULT_VPS_GATEWAY_PORT}`);
