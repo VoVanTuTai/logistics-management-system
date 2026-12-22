@@ -29,6 +29,7 @@ import type {
   RemitCodInput,
   ReconcileSePayTransactionsInput,
   ReconcileSePayTransactionsResult,
+  SePayPaymentStatusResult,
   SePaySettlementWebhookPayload,
   SePaySettlementWebhookResult,
   CodSettlementPaymentEvent,
@@ -728,6 +729,59 @@ export class CodService {
     };
   }
 
+  async getSePayPaymentStatus(
+    paymentRef: string,
+    expectedAmount?: number,
+  ): Promise<SePayPaymentStatusResult> {
+    const cleanedRef = paymentRef
+      .trim()
+      .toUpperCase()
+      .replace(/^NEXUS[\s_-]+CUOC[\s_-]+/i, '')
+      .trim();
+
+    if (!cleanedRef) {
+      return {
+        paid: false,
+        paymentRef: '',
+        amount: 0,
+        providerEventId: null,
+        referenceCode: null,
+        paidAt: null,
+      };
+    }
+
+    const event =
+      await this.codRecordRepository.findInboundPaymentEventByReference(cleanedRef);
+
+    if (!event || event.amount <= 0) {
+      return {
+        paid: false,
+        paymentRef: cleanedRef,
+        amount: 0,
+        providerEventId: null,
+        referenceCode: null,
+        paidAt: null,
+      };
+    }
+
+    const amountTolerance = Number(process.env.SEPAY_AMOUNT_TOLERANCE_VND ?? '0');
+    const minRequired =
+      typeof expectedAmount === 'number' && Number.isFinite(expectedAmount) && expectedAmount > 0
+        ? normalizeMoney(expectedAmount)
+        : 0;
+    const isAmountSufficient =
+      minRequired <= 0 || event.amount + amountTolerance >= minRequired;
+
+    return {
+      paid: isAmountSufficient,
+      paymentRef: cleanedRef,
+      amount: event.amount,
+      providerEventId: event.providerEventId,
+      referenceCode: event.referenceCode,
+      paidAt: (event.transactionDate ?? event.createdAt).toISOString(),
+    };
+  }
+
   async handleSePaySettlementWebhook(
     input: HandleSePaySettlementWebhookInput,
   ): Promise<SePaySettlementWebhookResult> {
@@ -863,8 +917,46 @@ export class CodService {
         if (spMatch) {
           targetShipmentCode = spMatch[1].toUpperCase();
         } else {
-          targetShipmentCode = shipmentCode.replace(/-(CHUYEN|CHUYENKHOAN|CK|TIEN|KHOAN|T|K|ND|KH)$/i, '');
+          const cbMatch = /^(CB[A-Z0-9]{6,16})/i.exec(shipmentCode);
+          if (cbMatch) {
+            targetShipmentCode = cbMatch[1].toUpperCase();
+          } else {
+            targetShipmentCode = shipmentCode.replace(/-(CHUYEN|CHUYENKHOAN|CK|TIEN|KHOAN|T|K|ND|KH)$/i, '');
+          }
         }
+      }
+
+      // Pre-order AI Assistant VietQR payment (e.g. NEXUS CUOC CBOESAW178):
+      // Shipment is created immediately after frontend/chatbot detects this confirmed inbound event.
+      if (/^CB[A-Z0-9]{6,16}$/i.test(targetShipmentCode)) {
+        const normalizedCbRef = targetShipmentCode.toUpperCase();
+        await this.codRecordRepository.updateSettlementPaymentEvent({
+          id: eventRecord.event.id,
+          referenceType: 'SHIPPING_FEE',
+          settlementBatchId: null,
+          settlementCode: null,
+          shipmentCode: normalizedCbRef,
+          codRecordId: null,
+          processingStatus: 'CONFIRMED',
+          ignoredReason: null,
+        });
+
+        this.logger.log(
+          `SePay pre-order chatbot shipping fee confirmed for ref ${normalizedCbRef}; amount=${transaction.amount}; event=${transaction.providerEventId}`,
+        );
+
+        return {
+          success: true,
+          provider: 'SEPAY',
+          providerEventId: transaction.providerEventId,
+          action: 'confirmed',
+          referenceType: 'SHIPPING_FEE',
+          settlementCode: null,
+          settlementId: null,
+          shipmentCode: normalizedCbRef,
+          codRecordId: null,
+          amount: transaction.amount,
+        };
       }
 
       const shipmentServiceUrl = (
@@ -1939,12 +2031,38 @@ function extractCodReference(payload: SePaySettlementWebhookPayload): {
     };
   }
 
+  // Some banks (VCB/TCB/BIDV) replace hyphens with spaces:
+  // "COD 20261222 07912W001 30002022 1BDCEF"
+  const spacedSettlementMatch =
+    /\bCOD[\s-]+(\d{8})[\s-]+([A-Z0-9]{2,24})[\s-]+([A-Z0-9]{2,24})[\s-]+([A-Z0-9]{6})\b/.exec(
+      haystack,
+    );
+
+  if (spacedSettlementMatch) {
+    return {
+      referenceType: 'SETTLEMENT',
+      code: `COD-${spacedSettlementMatch[1]}-${spacedSettlementMatch[2]}-${spacedSettlementMatch[3]}-${spacedSettlementMatch[4]}`,
+    };
+  }
+
+  // Banks / NAPAS / MoMo often strip hyphens (and sometimes spaces), turning
+  // "COD COD-20261222-07912W001-30002022-1BDCEF" into
+  // "COD2026122207912W001300020221BDCEF" or "CODCOD2026122207912W001300020221BDCEF".
+  const compactSettlementMatch = /(?:\b|COD)(COD\d{8}[A-Z0-9]{8,40})\b/.exec(haystack);
+
+  if (compactSettlementMatch) {
+    return {
+      referenceType: 'SETTLEMENT',
+      code: compactSettlementMatch[1],
+    };
+  }
+
   const shippingFeeMatch = /\b(?:NEXUS\s*)?CUOC\s*([A-Z0-9][A-Z0-9_-]{2,64})\b/.exec(haystack);
 
   if (shippingFeeMatch) {
     return {
       referenceType: 'SHIPPING_FEE',
-      code: shippingFeeMatch[1].replace(/_+/g, '-'),
+      code: stripBankTrailingNoise(shippingFeeMatch[1].replace(/_+/g, '-')),
     };
   }
 
@@ -1953,7 +2071,7 @@ function extractCodReference(payload: SePaySettlementWebhookPayload): {
   if (shipmentMatch) {
     return {
       referenceType: 'SHIPMENT',
-      code: shipmentMatch[1].replace(/_+/g, '-'),
+      code: stripBankTrailingNoise(shipmentMatch[1].replace(/_+/g, '-')),
     };
   }
 
@@ -1963,8 +2081,16 @@ function extractCodReference(payload: SePaySettlementWebhookPayload): {
   };
 }
 
+function stripBankTrailingNoise(code: string): string {
+  // Strip common MoMo / NAPAS trailing suffixes glued with a hyphen (e.g. "333262163002-CHUYEN")
+  return code.replace(/-(?:CHUYEN|CK|MOMO|ZALOPAY|VNPAY|FT\d+).*$/i, '');
+}
+
 function isSettlementCode(value: string): boolean {
-  return /^COD-\d{8}-[A-Z0-9][A-Z0-9-]*-[A-Z0-9]{6}$/.test(value);
+  return (
+    /^COD-\d{8}-[A-Z0-9][A-Z0-9-]*-[A-Z0-9]{6}$/.test(value) ||
+    /^COD\d{8}[A-Z0-9]{8,40}$/.test(value)
+  );
 }
 
 function toWebhookReferenceType(

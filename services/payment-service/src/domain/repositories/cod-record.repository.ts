@@ -56,6 +56,10 @@ export abstract class CodRecordRepository {
     filter: CodSettlementPaymentEventFilter,
   ): Promise<CodSettlementPaymentEvent[]>;
 
+  abstract findInboundPaymentEventByReference(
+    paymentRef: string,
+  ): Promise<CodSettlementPaymentEvent | null>;
+
   abstract markCollected(
     id: string,
     collectedAmount: number,
