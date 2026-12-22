@@ -59,8 +59,18 @@ const ROUTER_TOOLS: LlmToolDefinition[] = [
     function: {
       name: 'list_user_shipments',
       description:
-        'Khách hàng đã đăng nhập muốn xem danh sách các đơn hàng của họ (VD: "kiểm tra các đơn của tôi", "đơn hàng gần đây", "xem danh sách đơn"). KHÔNG dùng nếu khách hỏi chính sách chung.',
-      parameters: { type: 'object', properties: {} },
+        'Khách hàng đã đăng nhập muốn xem danh sách các đơn hàng của họ (VD: "kiểm tra các đơn của tôi", "đơn hàng sắp nhận", "đơn tôi vừa gửi", "đơn hàng gần đây", "xem danh sách đơn"). KHÔNG dùng nếu khách hỏi chính sách chung.',
+      parameters: {
+        type: 'object',
+        properties: {
+          direction: {
+            type: 'string',
+            enum: ['ALL', 'SENT', 'RECEIVED'],
+            description:
+              'RECEIVED nếu khách hỏi cụ thể đơn sắp nhận / đơn gửi tới tôi / đơn nhận; SENT nếu khách hỏi đơn tôi gửi / vừa tạo / đã gửi; ALL nếu hỏi chung tất cả đơn hàng.',
+          },
+        },
+      },
     },
   },
   {
@@ -676,7 +686,8 @@ export class IntentRouterService {
         `- NẾU KHÁCH HỎI CHÍNH SÁCH/HƯỚNG DẪN/THỜI GIAN ("làm sao để tạo đơn", "quy định", "hàng cồng kềnh có nhận không", "giao mất mấy ngày") -> BẮT BUỘC gọi answer_policy_rag!\n` +
         `- NẾU KHÁCH TRA CỨU ĐƠN / SỬA ĐƠN ĐÃ CÓ / KHIẾU NẠI -> KHÔNG được gọi create_order_flow!\n` +
         `8. ĐẶC BIỆT VỀ CÂU NÓI XÃ GIAO / CẢM ƠN / XÁC NHẬN ("cảm ơn", "cảm ơn em", "ok em", "ok bạn", "dạ vâng", "được rồi", "tôi hiểu rồi", "mình biết rồi"): BẮT BUỘC gọi greeting. TUYỆT ĐỐI KHÔNG gọi create_order_flow hay track_claim dù trong ngữ cảnh phiên có pendingIntent hay selectedCode!\n` +
-        `9. ĐẶC BIỆT VỀ KHIẾU NẠI / BỒI THƯỜNG: Gọi track_claim (isDamageReport=true) khi khách muốn khiếu nại, mở form khiếu nại, báo sự cố hàng vỡ/thất lạc/sai COD, hoặc tra cứu mã CLM-... CHỈ gọi answer_policy_rag khi khách hỏi về chính sách chung, quy trình, hoặc thời gian giải quyết ("bao giờ xong", "mất bao lâu", "thời hạn bồi thường").`;
+        `9. ĐẶC BIỆT VỀ KHIẾU NẠI / BỒI THƯỜNG: Gọi track_claim (isDamageReport=true) khi khách muốn khiếu nại, mở form khiếu nại, báo sự cố hàng vỡ/thất lạc/sai COD, hoặc tra cứu mã CLM-... CHỈ gọi answer_policy_rag khi khách hỏi về chính sách chung, quy trình, hoặc thời gian giải quyết ("bao giờ xong", "mất bao lâu", "thời hạn bồi thường").\n` +
+        `10. BẢO MẬT PII TOKEN VAULT: Các thông tin cá nhân trong tin nhắn có thể đã được ẩn danh thành token dạng [PERSON_1], [PHONE_1], [ADDR_1], [EMAIL_1], [ID_1]... Khi điền tham số tool (ví dụ create_order_flow, track_shipment), HÃY GIỮ NGUYÊN CHÍNH XÁC các token này vào đúng trường tương ứng (VD: senderName="[PERSON_1]", senderPhone="[PHONE_1]", senderAddress="[ADDR_1]", receiverName="[PERSON_2]", receiverPhone="[PHONE_2]", receiverAddress="[ADDR_2]"). Tuyệt đối không sửa đổi, xóa ngoặc vuông hay tự bịa số thay cho token — hệ thống nội bộ sẽ giải mã an toàn trong RAM.`;
 
       const decision = await this.llmClient.callToolRouter(
         routerSystemPrompt,
@@ -886,8 +897,18 @@ export class IntentRouterService {
       return wrap('FOLLOW_UP_SHIPMENT', { trackingCode: session.selectedCode, attribute: 'general' });
     }
 
-    if (!isPricingQuery && /\b(?:don cua toi|don hang cua toi|cac don|danh sach don|don gan day|don moi|toi co nhung don)\b/i.test(nq)) {
-      return wrap('LIST_USER_SHIPMENTS');
+    if (
+      !isPricingQuery &&
+      /\b(?:don cua toi|don hang cua toi|cac don|danh sach don|don gan day|don moi|toi co nhung don|don sap nhan|don hang sap nhan|don nhan cua toi|don gui den toi|don toi vua gui|don hang toi vua gui)\b/i.test(
+        nq,
+      )
+    ) {
+      const direction = /\b(?:sap nhan|don nhan|gui den toi|gui toi toi|giao cho toi|sap giao)\b/i.test(nq)
+        ? 'RECEIVED'
+        : /\b(?:toi gui|vua gui|da gui|don gui)\b/i.test(nq)
+          ? 'SENT'
+          : 'ALL';
+      return wrap('LIST_USER_SHIPMENTS', { direction });
     }
 
     // PRICING CHECK: Must evaluate BEFORE bare create order inquiry so pricing questions are never intercepted by create order

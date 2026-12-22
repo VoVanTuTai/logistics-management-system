@@ -43,7 +43,9 @@ export interface GraphExecutionOutput {
 @Injectable()
 export class HmasGraphOrchestrator {
   private readonly logger = new Logger(HmasGraphOrchestrator.name);
+  private readonly checkpointer = new MemorySaver();
   private readonly compiledGraph: any;
+  private runSequence = 0;
 
   constructor(
     private readonly guardrails: CarrierGuardrailsService,
@@ -79,8 +81,6 @@ export class HmasGraphOrchestrator {
   }
 
   private buildGraph() {
-    const checkpointer = new MemorySaver();
-
     return new StateGraph(HmasStateAnnotation)
       .addNode(
         'stage0_guardrail',
@@ -146,7 +146,7 @@ export class HmasGraphOrchestrator {
         }
         return END;
       })
-      .compile({ checkpointer });
+      .compile({ checkpointer: this.checkpointer });
   }
 
   async run(
@@ -155,6 +155,7 @@ export class HmasGraphOrchestrator {
     session: ChatSessionContext,
   ): Promise<GraphExecutionOutput> {
     const startTime = Date.now();
+    const turnThreadId = `${conversationId}::turn_${startTime}_${++this.runSequence}`;
     const question = (dto.message || '').trim();
     const isGuest = (!dto.userId && !dto.userPhone && !dto.userName) || dto.senderRole === 'GUEST';
     const userDisplayName = dto.userName || dto.userId || 'Quý khách';
@@ -166,6 +167,11 @@ export class HmasGraphOrchestrator {
       isGuest,
       userDisplayName,
       session,
+      guardrail: undefined,
+      routedIntent: undefined,
+      plan: undefined,
+      rewrittenQuery: undefined,
+      validation: undefined,
       operationContext: '',
       knowledgeContext: '',
       citations: [],
@@ -189,10 +195,19 @@ export class HmasGraphOrchestrator {
       actionChips: null as any,
     };
 
-    const finalState = (await this.compiledGraph.invoke(initialUpdate, {
-      configurable: { thread_id: conversationId },
-      recursionLimit: 12,
-    })) as HmasAgentState;
+    let finalState: HmasAgentState;
+    try {
+      finalState = (await this.compiledGraph.invoke(initialUpdate, {
+        configurable: { thread_id: turnThreadId },
+        recursionLimit: 12,
+      })) as HmasAgentState;
+    } finally {
+      try {
+        await this.checkpointer.deleteThread?.(turnThreadId);
+      } catch {
+        // Ignore cleanup errors on in-memory checkpointer
+      }
+    }
 
     const fullContext = [
       finalState.operationContext
@@ -214,6 +229,12 @@ export class HmasGraphOrchestrator {
       answer = this.formatter.generateOfflineDemoAnswer(question, fullContext, finalState.citations);
     }
     answer = this.formatter.cleanBotFormatting(answer, question);
+    if (!answer) {
+      answer = this.formatter.cleanBotFormatting(
+        this.formatter.generateOfflineDemoAnswer(question, fullContext, finalState.citations),
+        question,
+      );
+    }
     answer = this.formatter.ensurePricingEstimateDisclaimer(
       answer,
       finalState.toolsUsed,
