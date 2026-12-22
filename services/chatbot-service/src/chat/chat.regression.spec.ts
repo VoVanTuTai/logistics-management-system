@@ -902,3 +902,63 @@ test('CREATE_ORDER with payer=RECEIVER still creates order directly on CONFIRM_O
   assert.equal(createdPayloads[0].metadata.payer, 'RECEIVER');
   assert.equal(createdPayloads[0].metadata.shippingPaymentStatus, 'PAY_AT_DELIVERY');
 });
+
+test('opening claim form after asking about a specific order preserves that order code instead of stale selectedShipmentCode', async () => {
+  const handler = orchestrator({
+    trackShipment: async (code) => ({
+      found: true,
+      trackingNumber: code,
+      status: 'DELIVERED',
+      statusText: 'Đã giao hàng',
+      itemName: '2 đôi giày',
+      receiverName: 'Trần Thị B',
+      receiverPhone: '0912345678',
+      timeline: [],
+    }),
+  });
+
+  const s = session('333305349891');
+
+  // Turn 1: User asks about a different specific order 333535795316 while client still passes stale selectedShipmentCode=333305349891
+  const r1 = await router.route(
+    {
+      message: 'đơn hàng 333535795316 của tôi gặp vấn đề, xử lí thế nào',
+      selectedShipmentCode: '333305349891',
+    },
+    s,
+  );
+  const res1 = await handler.execute(
+    {
+      message: 'đơn hàng 333535795316 của tôi gặp vấn đề, xử lí thế nào',
+      selectedShipmentCode: '333305349891',
+    },
+    s,
+    r1,
+  );
+  assert.equal(res1.sessionPatch?.selectedCode, '333535795316');
+  assert.equal(res1.sessionPatch?.pendingIntent, 'CLAIM');
+  assert.equal(res1.actionChips?.[0]?.query, 'Mở form khiếu nại đơn 333535795316');
+  Object.assign(s, res1.sessionPatch);
+
+  // Turn 2a: User confirms via OPEN_CLAIM_FORM action without code in message and stale selectedShipmentCode=333305349891
+  const dto2a = {
+    message: 'Mở form khiếu nại',
+    action: 'OPEN_CLAIM_FORM' as const,
+    selectedShipmentCode: '333305349891',
+  };
+  const r2a = await router.route(dto2a, s);
+  const res2a = await handler.execute(dto2a, s, r2a);
+  assert.equal(res2a.claimFormRequested, true);
+  assert.equal(res2a.claimFormData?.trackingCode, '333535795316');
+
+  // Turn 2b: User confirms with plain text ("Đồng ý") while client still sends stale selectedShipmentCode
+  const dto2b = {
+    message: 'Đồng ý',
+    selectedShipmentCode: '333305349891',
+  };
+  const r2b = await router.route(dto2b, s);
+  assert.equal(r2b.intent, 'TRACK_CLAIM');
+  const res2b = await handler.execute(dto2b, s, r2b);
+  assert.equal(res2b.claimFormRequested, true);
+  assert.equal(res2b.claimFormData?.trackingCode, '333535795316');
+});

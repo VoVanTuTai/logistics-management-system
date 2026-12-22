@@ -197,9 +197,9 @@ export function AdminHubGeofenceMapPage(): React.JSX.Element {
       maxZoom: 19,
     });
 
-    // High clarity logistics basemap
-    L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png', {
-      attribution: '&copy; CARTO &copy; OpenStreetMap',
+    // OpenStreetMap standard basemap (free, no API key required)
+    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      attribution: '&copy; OpenStreetMap contributors',
       maxZoom: 19,
     }).addTo(map);
 

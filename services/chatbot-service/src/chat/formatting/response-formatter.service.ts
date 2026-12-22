@@ -93,6 +93,42 @@ export class ResponseFormatterService {
   }
 
   /**
+   * Ensures every pricing quote reply includes a clear disclaimer stating that the fee is an estimate
+   * based on customer-provided data and may be adjusted transparently upon physical weighing/measurement.
+   */
+  ensurePricingEstimateDisclaimer(
+    answer: string,
+    toolsUsed: string[],
+    operationContext?: string,
+  ): string {
+    const isPricingQuote =
+      toolsUsed.some((tool) => tool.startsWith('calculatePricing(')) ||
+      Boolean(
+        operationContext?.includes(
+          '[BẢNG BÁO GIÁ CƯỚC THỜI GIAN THỰC TỪ MICROSERVICE PRICING-SERVICE]',
+        ),
+      );
+
+    if (!isPricingQuote) {
+      return answer;
+    }
+
+    const norm = normalizeVietnamese(answer);
+    const hasWeighingDisclaimer =
+      (norm.includes('tam tinh') || norm.includes('uoc tinh') || norm.includes('du toan')) &&
+      (norm.includes('can do') || norm.includes('do dac') || norm.includes('chenh lech'));
+
+    if (hasWeighingDisclaimer) {
+      return answer;
+    }
+
+    const disclaimer =
+      '**Lưu ý:** Mức cước trên là **cước tạm tính** do hệ thống tra cứu từ biểu phí dựa trên tuyến đường, khối lượng và kích thước anh/chị cung cấp. Cước chính thức có thể chênh lệch nếu kết quả cân đo thực tế (khối lượng/kích thước quy đổi) khi bưu tá nhận hàng hoặc tại bưu cục khác với thông tin khai báo; mọi điều chỉnh (nếu có) sẽ được thông báo và đối soát minh bạch theo kết quả cân đo thực tế tại bưu cục ạ.';
+
+    return `${answer.trim()}\n\n${disclaimer}`;
+  }
+
+  /**
    * Guards against LLM token cutoffs / truncated trailing sentences.
    * If the text terminates abruptly mid-sentence (e.g., ends with '=', ':', 'theo', or incomplete clause),
    * strips the dangling fragment cleanly back to the last complete sentence/line so the bot never trails off.

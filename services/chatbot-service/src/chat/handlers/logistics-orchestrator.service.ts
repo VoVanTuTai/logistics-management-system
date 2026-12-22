@@ -571,6 +571,8 @@ export class LogisticsOrchestratorService {
 
     const effFrom = fromCity || 'HO CHI MINH';
     const effTo = toCity || (effFrom === 'HA NOI' ? 'HO CHI MINH' : 'HA NOI');
+    const effFromLabel = this.resolveCanonicalProvince(effFrom, true) || effFrom;
+    const effToLabel = this.resolveCanonicalProvince(effTo, true) || effTo;
     const effWeight = Math.max(0.1, weight || 1);
 
     const isIntra = effFrom === effTo;
@@ -609,7 +611,7 @@ export class LogisticsOrchestratorService {
     const toolAugmentedContext =
       `\n[BẢNG BÁO GIÁ CƯỚC THỜI GIAN THỰC TỪ MICROSERVICE PRICING-SERVICE]:\n` +
       `- Ngày giờ hiện tại (lịch thật): ${formatVnCurrentDateTimeBanner()}\n` +
-      `- Tuyến đường chính xác định giá: Từ ${effFrom} đến ${effTo}\n` +
+      `- Tuyến đường chính xác định giá: ${isIntra ? `Nội thành ${effFromLabel}` : `Từ ${effFromLabel} đến ${effToLabel}`} (${effFromLabel} → ${effToLabel})\n` +
       `- Khối lượng thực tế: ${effWeight} kg\n` +
       (volumetricWeightKg > 0
         ? `- Kích thước: ${length}x${width}x${height} cm -> Cân nặng thể tích IATA = (${length}x${width}x${height})/6000 = ${volumetricWeightKg} kg\n`
@@ -619,12 +621,13 @@ export class LogisticsOrchestratorService {
       `  * Gói Tiêu chuẩn đường bộ (STANDARD): ${stdPricing.totalFee.toLocaleString('vi-VN')} VNĐ (Cước cơ sở: ${stdPricing.baseFee.toLocaleString('vi-VN')}đ${stdPricing.excessFee > 0 ? ` + phụ trội cân nặng: ${stdPricing.excessFee.toLocaleString('vi-VN')}đ` : ''}${stdPricing.zoneSurcharge > 0 ? ` + phụ phí tuyến: ${stdPricing.zoneSurcharge.toLocaleString('vi-VN')}đ` : ''}) | Dự kiến giao: ${stdEta.estimatedDelivery}\n` +
       (isIntra && expEta
         ? `  * Gói Hỏa tốc 24h Nội thành (EXPRESS — gắn cờ ưu tiên đỏ cam trên App Bưu tá): ${expPricing.totalFee.toLocaleString('vi-VN')} VNĐ | Dự kiến giao: ${expEta.estimatedDelivery}\n`
-        : `  * Lưu ý Hỏa tốc 24h: Chỉ áp dụng tuyến Nội thành; tuyến liên tỉnh ${effFrom} -> ${effTo} vận chuyển 100% bằng xe tải trung chuyển đường bộ (Linehaul).\n`) +
+        : `  * Lưu ý Hỏa tốc 24h: Chỉ áp dụng tuyến Nội thành; tuyến liên tỉnh ${effFromLabel} → ${effToLabel} vận chuyển 100% bằng xe tải trung chuyển đường bộ (Linehaul).\n`) +
       `  * Chi tiết cấu thành: ${stdPricing.breakdown}\n` +
       (intraHcmPricing
         ? `- Tham chiếu thêm gói Tiêu chuẩn Nội thành TP.HCM cho ${chargeableWeightKg}kg: ${intraHcmPricing.totalFee.toLocaleString('vi-VN')} VNĐ\n`
         : '') +
-      `- HƯỚNG DẪN AI TRẢ LỜI: Trình bày mạch lạc, ngắn gọn, tự nhiên. Nêu rõ tuyến đường (${effFrom} -> ${effTo}), cân nặng thực tế (${effWeight} kg)${volumetricWeightKg > 0 ? `, công thức quy đổi IATA (${length}x${width}x${height})/6000 = ${volumetricWeightKg} kg và trọng lượng tính cước áp dụng (${chargeableWeightKg} kg)` : ''}, mức cước và ngày giao dự kiến thực tế tính từ hôm nay theo chính sách trung chuyển đường bộ. Kết thúc câu trọn vẹn, không bỏ lửng.\n`;
+      `- Lưu ý bắt buộc về cước tạm tính: Mức cước trên là cước tạm tính do hệ thống tra cứu từ biểu phí dựa trên thông tin tuyến đường, khối lượng và kích thước khách hàng cung cấp. Cước chính thức có thể chênh lệch nếu kết quả cân đo thực tế (khối lượng/kích thước quy đổi) tại thời điểm bưu tá nhận hàng hoặc tại bưu cục khác với thông tin khai báo; mọi điều chỉnh (nếu có) sẽ được thông báo và đối soát minh bạch theo số liệu cân đo thực tế tại bưu cục.\n` +
+      `- HƯỚNG DẪN AI TRẢ LỜI: Trình bày mạch lạc, ngắn gọn, tự nhiên, đúng chính tả tiếng Việt có dấu (ghi rõ tên tỉnh/thành đầy đủ như "${effFromLabel} → ${effToLabel}", tuyệt đối không viết hoa không dấu kiểu "HO CHI MINH" hay sai dấu kiểu "HO CHÍ MINH"). Nêu rõ tuyến đường (${effFromLabel} → ${effToLabel}), cân nặng thực tế (${effWeight} kg)${volumetricWeightKg > 0 ? `, công thức quy đổi IATA (${length}x${width}x${height})/6000 = ${volumetricWeightKg} kg và trọng lượng tính cước áp dụng (${chargeableWeightKg} kg)` : ''}, mức cước và ngày giao dự kiến thực tế tính từ hôm nay theo chính sách trung chuyển đường bộ. Luôn kết thúc bằng một câu lưu ý ngắn gọn rằng đây là cước tạm tính dựa trên thông tin anh/chị cung cấp, có thể chênh lệch theo kết quả cân đo thực tế khi nhận hàng/tại bưu cục và sẽ được đối soát minh bạch. Kết thúc câu trọn vẹn, không bỏ lửng.\n`;
 
     return {
       toolsUsed,
@@ -1477,8 +1480,18 @@ export class LogisticsOrchestratorService {
     params: Record<string, any>,
   ): Promise<OrchestrationResult> {
     const claimCode = (params.claimCode || extractClaimCode(dto.message || '') || '').toUpperCase();
-    const explicitTrackingCode = (dto.claimData?.shipmentCode || params.trackingCode || extractTrackingCode(dto.message || '') || '').toUpperCase();
-    const trackingCode = (explicitTrackingCode || dto.selectedShipmentCode || session.selectedCode || '').toUpperCase();
+    const explicitTrackingCode = (
+      dto.claimData?.shipmentCode ||
+      extractTrackingCode(dto.message || '') ||
+      params.trackingCode ||
+      ''
+    ).toUpperCase();
+    const trackingCode = (
+      explicitTrackingCode ||
+      session.selectedCode ||
+      dto.selectedShipmentCode ||
+      ''
+    ).toUpperCase();
     const uiAction = dto.action || params.action;
     const accountPhone =
       dto.userPhone ||
@@ -1771,11 +1784,17 @@ export class LogisticsOrchestratorService {
       claimFormRequested,
       claimFormData,
       actionChips: [
-        { label: 'Tạo phiếu khiếu nại', query: 'Mở form khiếu nại' },
+        {
+          label: 'Tạo phiếu khiếu nại',
+          query: code ? `Mở form khiếu nại đơn ${code}` : 'Mở form khiếu nại',
+        },
         { label: 'Khiếu nại của tôi', query: 'Kiểm tra phiếu khiếu nại của tôi' },
         { label: 'Chính sách bồi thường', query: 'Quy chuẩn bồi thường hàng dễ vỡ' },
       ],
-      sessionPatch: { pendingIntent: claimFormRequested ? 'CLAIM' : undefined, selectedCode: code },
+      sessionPatch: {
+        pendingIntent: claimFormRequested || code ? 'CLAIM' : undefined,
+        selectedCode: code || session.selectedCode,
+      },
     };
   }
 
@@ -2034,16 +2053,19 @@ export class LogisticsOrchestratorService {
         };
       }
 
-      const volumetricWeightKg = Number(((lengthCm * widthCm * heightCm) / 6000).toFixed(2));
-      const chargeableWeightKg = Math.max(weightKg, volumetricWeightKg);
       const senderCity = order.senderCity?.trim() || 'TP. Hồ Chí Minh';
       const receiverCity = order.receiverCity?.trim() || 'Hà Nội';
-      const isIntraCity = normalizeCityName(senderCity) === normalizeCityName(receiverCity);
-      let shippingFee = isIntraCity ? 21500 : 32000;
-      const baseWeight = isIntraCity ? 2.0 : 1.0;
-      if (chargeableWeightKg > baseWeight) {
-        shippingFee += Math.ceil((chargeableWeightKg - baseWeight) / 0.5) * (isIntraCity ? 3500 : 5000);
-      }
+      const codAmountValue = Math.max(0, Number(order.codAmount) || 0);
+      const pricingQuote = await this.toolsService.calculatePricing(
+        weightKg,
+        'STANDARD',
+        normalizeCityName(senderCity),
+        normalizeCityName(receiverCity),
+        'GUEST',
+        { length: lengthCm, width: widthCm, height: heightCm },
+        codAmountValue,
+      );
+      const shippingFee = pricingQuote.totalFee;
 
       const resolvedPayer: 'SENDER' | 'RECEIVER' = order.payer === 'SENDER' ? 'SENDER' : 'RECEIVER';
       const pendingOrderData: OrderDataDto = {

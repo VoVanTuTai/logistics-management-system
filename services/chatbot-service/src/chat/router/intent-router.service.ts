@@ -363,13 +363,18 @@ export class IntentRouterService {
     }
 
     if (dto.action === 'OPEN_CLAIM_FORM' || dto.action === 'SUBMIT_CLAIM_TICKET') {
+      const explicitCode = extractTrackingCode(dto.message || '');
       return {
         intent: 'TRACK_CLAIM',
         confidence: 1.0,
         params: {
           action: dto.action,
           claimData: dto.claimData,
-          trackingCode: dto.claimData?.shipmentCode || dto.selectedShipmentCode || session.selectedCode,
+          trackingCode:
+            dto.claimData?.shipmentCode ||
+            explicitCode ||
+            session.selectedCode ||
+            dto.selectedShipmentCode,
         },
         source: 'explicit-action',
       };
@@ -387,8 +392,8 @@ export class IntentRouterService {
           trackingCode:
             dto.redeliveryData?.trackingCode ||
             explicitCode ||
-            dto.selectedShipmentCode ||
-            session.selectedCode,
+            session.selectedCode ||
+            dto.selectedShipmentCode,
           selectedDate: dto.redeliveryData?.selectedDate || session.pendingData?.selectedDate,
           timeSlot: dto.redeliveryData?.timeSlot || session.pendingData?.timeSlot,
           preferredTime: dto.redeliveryData?.preferredTime || session.pendingData?.preferredTime,
@@ -586,7 +591,29 @@ export class IntentRouterService {
         params: {
           action: 'OPEN_CLAIM_FORM',
           isDamageReport: true,
-          trackingCode: extractedCode || dto.selectedShipmentCode || session.selectedCode,
+          trackingCode: extractedCode || session.selectedCode || dto.selectedShipmentCode,
+        },
+        source: 'deterministic-fallback',
+      };
+    }
+
+    if (
+      session.pendingIntent === 'CLAIM' &&
+      !extractedClaim &&
+      !isTicketListQuery &&
+      !isClaimPolicyOrTimeline &&
+      normalizedQ.length <= 60 &&
+      /^(?:co|vang|da|da vang|dong y|xac nhan|mo di|mo form|mo form di|mo bieu mau|mo bieu mau di|mo giup toi|mo giup em|mo giup minh|tao di|ok mo di|ok mo form|duoc mo di|co mo form)$/i.test(
+        normalizedQ.trim(),
+      )
+    ) {
+      return {
+        intent: 'TRACK_CLAIM',
+        confidence: 1.0,
+        params: {
+          action: 'OPEN_CLAIM_FORM',
+          isDamageReport: true,
+          trackingCode: extractedCode || session.selectedCode || dto.selectedShipmentCode,
         },
         source: 'deterministic-fallback',
       };
@@ -606,7 +633,7 @@ export class IntentRouterService {
       return { intent: 'TRACK_CLAIM', confidence: 1, params: { trackingCode: extractedCode, action: 'OPEN_CLAIM_FORM' }, source: 'deterministic-fallback' };
     }
 
-    const shipmentCode = extractedCode || dto.selectedShipmentCode || session.selectedCode;
+    const shipmentCode = extractedCode || session.selectedCode || dto.selectedShipmentCode;
     if (
       shipmentCode &&
       /\b(?:phi van chuyen|phi ship|cuoc van chuyen|cuoc phi|tien ship|shipping fee)\b/i.test(normalizedQ) &&
@@ -775,13 +802,14 @@ export class IntentRouterService {
 
     if (
       claimCode ||
+      (trackingCode && /\b(?:gap van de|gap su co|co su co|bi su co)\b/i.test(nq)) ||
       /\b(?:ho so boi thuong|tien do boi thuong|clm-|vo nat|be vo|mop meo|hu hong|thieu hang|mat hang|lap ho so boi thuong|bi vo|bi be|bi hong|bi mop|nut vo|den bu|boi thuong|khieu nai|khieu nai buu cuc|hang bi vo|don bi vo|toan bo bi vo|can den bu|muon den bu|yeu cau den bu)\b/i.test(
         nq,
       )
     ) {
       const isTimelineOrProcedure =
         /\b(?:bao gio|bao lau|khi nao|mat bao lau|thoi gian|quy trinh|thu tuc|nhu the nao|bao nhieu ngay|bao lau xong|sau khi|thi sao)\b/i.test(nq);
-      if (isTimelineOrProcedure && !nq.includes('mo form') && !nq.includes('lap phieu') && !nq.includes('tao phieu')) {
+      if (isTimelineOrProcedure && !trackingCode && !nq.includes('mo form') && !nq.includes('lap phieu') && !nq.includes('tao phieu')) {
         return wrap('KNOWLEDGE_RAG');
       }
 

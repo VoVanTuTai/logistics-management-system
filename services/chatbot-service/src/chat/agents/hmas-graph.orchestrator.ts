@@ -214,6 +214,11 @@ export class HmasGraphOrchestrator {
       answer = this.formatter.generateOfflineDemoAnswer(question, fullContext, finalState.citations);
     }
     answer = this.formatter.cleanBotFormatting(answer, question);
+    answer = this.formatter.ensurePricingEstimateDisclaimer(
+      answer,
+      finalState.toolsUsed,
+      finalState.operationContext,
+    );
 
     const pathSummary = (finalState.graphTrace || []).map((t) => t.node).join(' -> ');
     this.logger.log(

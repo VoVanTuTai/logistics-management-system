@@ -45,6 +45,7 @@ import {
   buildDeliverySuccessAuditNote,
   resolveCourierId,
 } from '../../utils/courier';
+import { resolveDeliveryFinancials } from '../../utils/codFinancials';
 import { appEnv } from '../../utils/env';
 
 type Props = NativeStackScreenProps<AppNavigatorParamList, 'DeliveryProof'>;
@@ -166,7 +167,6 @@ export function DeliveryProofScreen({ navigation, route }: Props): React.JSX.Ele
   const [isSubmitting, setIsSubmitting] = React.useState(false);
   const [paymentMethod, setPaymentMethod] = React.useState<'COD' | 'BANK_TRANSFER'>('COD');
 
-  const codAmount = shipmentQuery.data?.codAmount ?? 0;
   const shipmentMetadata = shipmentQuery.data?.metadata ?? null;
   const inspectionPolicyRaw = readMetadataString(shipmentMetadata, [
     'inspectionPolicy',
@@ -180,7 +180,20 @@ export function DeliveryProofScreen({ navigation, route }: Props): React.JSX.Ele
   const bankInfo = bankInfoQuery.data;
   const collectMutation = useCollectCodMutation(session?.tokens.accessToken ?? null);
 
-  const isPollingPayment = paymentMethod === 'BANK_TRANSFER' && !!photoUri && codAmount > 0 && !isSubmitting;
+  const shipmentFinancials = React.useMemo(
+    () =>
+      resolveDeliveryFinancials({
+        shipmentCodAmount: shipmentQuery.data?.codAmount ?? null,
+        metadata: shipmentMetadata,
+      }),
+    [shipmentMetadata, shipmentQuery.data?.codAmount],
+  );
+
+  const isPollingPayment =
+    paymentMethod === 'BANK_TRANSFER' &&
+    !!photoUri &&
+    shipmentFinancials.totalAmountDue > 0 &&
+    !isSubmitting;
   const codRecordQuery = useCodRecordByShipmentQuery({
     shipmentCode: resolvedShipmentCode,
     accessToken: session?.tokens.accessToken ?? null,
@@ -204,20 +217,20 @@ export function DeliveryProofScreen({ navigation, route }: Props): React.JSX.Ele
       'address',
     ]) ?? 'N/A';
 
-  // Financial calculations
-  const shippingFee = (() => {
-    const raw = readMetadataPath(shipmentMetadata, 'shippingFee');
-    if (typeof raw === 'number') return raw;
-    if (typeof raw === 'string') { const n = Number(raw); return Number.isNaN(n) ? 0 : n; }
-    return 0;
-  })();
-  const prepaidAmount = (() => {
-    const raw = readMetadataPath(shipmentMetadata, 'prepaidAmount');
-    if (typeof raw === 'number') return raw;
-    if (typeof raw === 'string') { const n = Number(raw); return Number.isNaN(n) ? 0 : n; }
-    return 0;
-  })();
-  const totalAmountDue = codAmount + shippingFee - prepaidAmount;
+  // Financial calculations aligned with payment-service CodRecord
+  const financials = React.useMemo(
+    () =>
+      resolveDeliveryFinancials({
+        shipmentCodAmount: shipmentQuery.data?.codAmount ?? null,
+        metadata: shipmentMetadata,
+        codRecordAmount: codRecord?.codAmount ?? null,
+      }),
+    [codRecord?.codAmount, shipmentMetadata, shipmentQuery.data?.codAmount],
+  );
+  const codAmount = financials.goodsCodAmount;
+  const shippingFee = financials.receiverShippingFee;
+  const prepaidAmount = financials.prepaidAmount;
+  const totalAmountDue = financials.totalAmountDue;
   const hasAmountToPay = totalAmountDue > 0;
   const transferMemo = resolvedShipmentCode ? `COD ${resolvedShipmentCode}` : 'COD';
 
@@ -325,7 +338,7 @@ export function DeliveryProofScreen({ navigation, route }: Props): React.JSX.Ele
       let codWarningMessage: string | null = null;
       const codCollectPayload: CollectCodPayload = {
         shipmentCode: resolvedShipmentCode,
-        collectedAmount: codAmount,
+        collectedAmount: totalAmountDue,
         courierId: courierId ?? '',
         paymentMethod: 'COD',
         idempotencyKey: createIdempotencyKey('cod-collect-' + resolvedShipmentCode),
@@ -336,13 +349,16 @@ export function DeliveryProofScreen({ navigation, route }: Props): React.JSX.Ele
           courierId,
           hubCode: session?.user.hubCodes?.[0] ?? null,
           shipmentCode: resolvedShipmentCode,
-          collectedAmount: codAmount,
+          collectedAmount: totalAmountDue,
           paymentMethod: 'COD',
-          note: 'Thu COD tiền mặt lúc ký nhận phát hàng',
+          note:
+            shippingFee > 0
+              ? 'Thu tiền mặt (COD + cước người nhận trả) lúc ký nhận phát hàng'
+              : 'Thu COD tiền mặt lúc ký nhận phát hàng',
         }),
       };
 
-      if (codAmount > 0 && paymentMethod === 'COD' && codRecord) {
+      if (hasAmountToPay && paymentMethod === 'COD') {
         try {
           await collectMutation.mutateAsync(codCollectPayload);
         } catch (codErr) {
@@ -382,12 +398,12 @@ export function DeliveryProofScreen({ navigation, route }: Props): React.JSX.Ele
             ? '✓ Ký nhận thành công. Task đã chuyển COMPLETED.'
             : '✓ Ký nhận thành công. Trạng thái đơn đã được cập nhật.';
       const paymentMessage =
-        codAmount > 0 && paymentMethod === 'BANK_TRANSFER'
-          ? `Khách chuyển khoản theo nội dung "${transferMemo}". COD sẽ chờ SePay/ngân hàng xác nhận tiền vào công ty.`
+        hasAmountToPay && paymentMethod === 'BANK_TRANSFER'
+          ? `Khách chuyển khoản theo nội dung "${transferMemo}". Hệ thống sẽ chờ SePay/ngân hàng xác nhận tiền vào công ty.`
           : null;
 
       setSubmitMessage(
-        [successMessage, paymentMessage].filter(Boolean).join(' '),
+        [successMessage, paymentMessage, codWarningMessage].filter(Boolean).join(' '),
       );
 
       await queryClient.invalidateQueries({ queryKey: ['tasks'] });
@@ -430,7 +446,6 @@ export function DeliveryProofScreen({ navigation, route }: Props): React.JSX.Ele
       setIsSubmitting(false);
     }
   }, [
-    codAmount,
     collectMutation,
     courierId,
     hasAmountToPay,
@@ -447,6 +462,8 @@ export function DeliveryProofScreen({ navigation, route }: Props): React.JSX.Ele
     session?.user.hubCodes,
     session?.user.username,
     setGlobalError,
+    shippingFee,
+    totalAmountDue,
     transferMemo,
   ]);
 
@@ -519,7 +536,7 @@ export function DeliveryProofScreen({ navigation, route }: Props): React.JSX.Ele
             ) : null}
           </Card>
 
-          {codAmount > 0 ? (
+          {hasAmountToPay ? (
             <Card style={styles.financialCard}>
               <Text style={styles.sectionTitle}>💰 Tổng tiền phải thu</Text>
               {!photoUri ? (
@@ -532,18 +549,24 @@ export function DeliveryProofScreen({ navigation, route }: Props): React.JSX.Ele
               ) : (
                 <>
                   <Text style={styles.sectionHint}>
-                    Đơn hàng có thu hộ. Vui lòng thu đủ tiền trước khi ký nhận.
+                    {codAmount > 0 && shippingFee > 0
+                      ? 'Đơn hàng có thu hộ COD và người nhận trả cước. Vui lòng thu đủ tiền trước khi ký nhận.'
+                      : codAmount > 0
+                        ? 'Đơn hàng có thu hộ. Vui lòng thu đủ tiền trước khi ký nhận.'
+                        : 'Người nhận thanh toán phí vận chuyển. Vui lòng thu đủ cước trước khi ký nhận.'}
                   </Text>
 
                   {/* Financial breakdown */}
                   <View style={styles.financialBreakdown}>
-                    <View style={styles.finRow}>
-                      <Text style={styles.finLabel}>Tiền thu hộ (COD)</Text>
-                      <Text style={styles.finValue}>{codAmount.toLocaleString('vi-VN')}đ</Text>
-                    </View>
+                    {codAmount > 0 ? (
+                      <View style={styles.finRow}>
+                        <Text style={styles.finLabel}>Tiền thu hộ (COD)</Text>
+                        <Text style={styles.finValue}>{codAmount.toLocaleString('vi-VN')}đ</Text>
+                      </View>
+                    ) : null}
                     {shippingFee > 0 ? (
                       <View style={styles.finRow}>
-                        <Text style={styles.finLabel}>Phí vận chuyển</Text>
+                        <Text style={styles.finLabel}>Phí vận chuyển (Người nhận trả)</Text>
                         <Text style={styles.finValue}>{shippingFee.toLocaleString('vi-VN')}đ</Text>
                       </View>
                     ) : null}
