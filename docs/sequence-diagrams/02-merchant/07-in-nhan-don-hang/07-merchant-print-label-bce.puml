@@ -12,18 +12,11 @@ box "Boundary Layer (Giao Diện & In Ấn)" #F8FAFC
 actor "Chủ shop / Người gửi\n(Merchant User)" as Merchant
 boundary "PrintShipmentView\n(apps/merchant-web)" as UI
 boundary "BrowserPrintPopup\n(window.open / print-dialog)" as PrintPopup
-boundary "Gateway BFF (:3000)\n(MerchantController)" as Gateway
 end box
 
 box "Control Layer (Điều Khiển In & Định Dạng)" #FFFFFF
 control "ShippingLabelPrinter\n(apps/merchant-web/printing)" as LabelPrinter
 control "QRCodeGenerator\n(client-side SVG engine)" as QRGenerator
-control "ShipmentController\n(:3002 shipment-service)" as ShipCtrl
-control "ShipmentsService\n(application service)" as ShipSvc
-end box
-
-box "Entity Layer (Dữ Liệu PostgreSQL shipment_db)" #F8FAFC
-entity "PostgreSQL (shipment_db)\n[shipments & metadata]" as ShipDB
 end box
 
 ' GIAI ĐOẠN 1: TẢI GIAO DIỆN & CẤU HÌNH IN
