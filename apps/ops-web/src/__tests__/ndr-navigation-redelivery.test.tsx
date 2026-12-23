@@ -5,15 +5,26 @@ import { MemoryRouter, Link, useNavigate } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { NdrHandlingPage } from '../pages/ndr/NdrHandlingPage';
 
-const { redeliver } = vi.hoisted(() => ({ redeliver: vi.fn().mockResolvedValue({ id: 'new-delivery-task' }) }));
-vi.mock('../store/authStore', () => ({ useAuthStore: (select: any) => select({ session: { tokens: { accessToken: 'ops-token' } } }) }));
+const { redeliver, useCourierOptionsQueryMock } = vi.hoisted(() => ({
+  redeliver: vi.fn().mockResolvedValue({ id: 'new-delivery-task' }),
+  useCourierOptionsQueryMock: vi.fn(() => ({ data: [{ courierId: '30002022', label: 'Bưu tá 30002022' }] })),
+}));
+vi.mock('../store/authStore', () => ({
+  useAuthStore: (select: any) =>
+    select({
+      session: {
+        tokens: { accessToken: 'ops-token' },
+        user: { hubCodes: ['07912W001', '003079B001'] },
+      },
+    }),
+}));
 vi.mock('../features/ndr/ndr.api', () => ({
   useNdrCasesQuery: () => ({ data: [{ id: 'ndr-1', shipmentCode: '333123456789', status: 'RESCHEDULED', rescheduleAt: '2026-01-01T00:00:00Z', updatedAt: '2026-01-01T00:00:00Z' }], refetch: vi.fn() }),
   useRescheduleMutation: () => ({ mutateAsync: vi.fn() }), useReturnDecisionMutation: () => ({ mutateAsync: vi.fn() }),
 }));
 vi.mock('../features/tasks/tasks.api', () => ({
   useTasksQuery: () => ({ data: [], refetch: vi.fn() }),
-  useCourierOptionsQuery: () => ({ data: [{ courierId: '30002022', label: 'Bưu tá 30002022' }] }),
+  useCourierOptionsQuery: useCourierOptionsQueryMock,
   tasksClient: { redeliver },
 }));
 vi.mock('../pages/function-groups/operations-platform/return-block/ReturnBlockManagementPage', () => ({ ReturnBlockManagementPage: () => <h1>Danh sách chuyển hoàn</h1> }));
@@ -33,9 +44,11 @@ describe('NDR route and redelivery', () => {
     fireEvent.click(screen.getByText('Quay lại'));
     expect(screen.getByText('Xử lý Giao thất bại (NDR - Non-Delivery Report)')).toBeInTheDocument();
   });
-  it('sends an explicit NDR/courier selection to Dispatch and shows confirmed success', async () => {
+  it('sends an explicit NDR/courier selection to Dispatch, scopes courier list to branch hub, and shows confirmed success', async () => {
     setup();
     fireEvent.click(screen.getByText('Điều phối giao lại thử nghiệm'));
+    expect(useCourierOptionsQueryMock).toHaveBeenCalledWith('ops-token', '07912W001');
+    expect(document.querySelector('.ndr-modal-dialog')).not.toBeNull();
     fireEvent.change(screen.getByLabelText('Bưu tá phụ trách giao lại'), { target: { value: '30002022' } });
     fireEvent.click(screen.getByText('Điều phối vào app courier'));
     await waitFor(() => expect(redeliver).toHaveBeenCalledWith('ops-token', { ndrCaseId: 'ndr-1', courierId: '30002022' }));

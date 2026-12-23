@@ -38,6 +38,7 @@ import { BankProfileModal } from './features/finance/BankProfileModal';
 import { SettlementBatchDetailModal } from './features/finance/SettlementBatchDetailModal';
 import { TopupVietQRModal } from './features/finance/TopupVietQRModal';
 import { exportBatchToExcel, exportAllLedgerToExcel } from './utils/excelExporter';
+import type { BulkImportRow } from './utils/excelShipmentImporter';
 import {
   asNumber,
   asRecord,
@@ -2273,6 +2274,176 @@ function MerchantApp(): React.JSX.Element {
     }
   }
 
+  async function submitBulkImportRow(
+    row: BulkImportRow,
+  ): Promise<{ code: string; actualFee: number }> {
+    if (!session) throw new Error('Phiên đăng nhập đã hết hạn.');
+    if (insights.isNegativeBalanceLocked) {
+      throw new Error('Tài khoản đang tạm khóa do vượt hạn mức dư nợ cước.');
+    }
+    const senderHub = lockedSenderHub;
+    if (!senderHub) {
+      throw new Error('Tài khoản merchant chưa được gán bưu cục gửi cố định.');
+    }
+    const receiverHub = row.matchedHub;
+    if (!receiverHub) {
+      throw new Error('Chưa chọn bưu cục nhận hợp lệ.');
+    }
+
+    const effectiveSenderAddressDetail =
+      profile.defaultPickupAddressDetail.trim() || createForm.senderAddressDetail.trim();
+    const effectiveSenderAddress =
+      profile.defaultPickupAddress.trim() || createForm.senderAddress.trim();
+    const senderName =
+      profile.shopName.trim() ||
+      session.user.displayName?.trim() ||
+      createForm.senderName.trim() ||
+      session.user.username;
+    const senderPhone =
+      profile.contactPhone.trim() ||
+      session.user.phone?.trim() ||
+      createForm.senderPhone.trim();
+    const normalizedSenderAddress =
+      effectiveSenderAddress ||
+      [effectiveSenderAddressDetail, senderHub.ward, senderHub.province]
+        .filter(Boolean)
+        .join(', ');
+
+    const normalizedForm: CreateShipmentForm = {
+      ...DEFAULT_CREATE_FORM,
+      senderName,
+      senderPhone,
+      senderAddressDetail: effectiveSenderAddressDetail || normalizedSenderAddress,
+      senderAddress: normalizedSenderAddress,
+      senderProvince: senderHub.province,
+      senderWard: senderHub.ward,
+      senderHubCode: senderHub.hubCode,
+      senderLatitude:
+        profile.latitude ??
+        merchantProfileConfig?.latitude ??
+        senderHub.latitude ??
+        undefined,
+      senderLongitude:
+        profile.longitude ??
+        merchantProfileConfig?.longitude ??
+        senderHub.longitude ??
+        undefined,
+      receiverName: row.receiverName.trim(),
+      receiverPhone: row.receiverPhone.trim(),
+      receiverAddressDetail: row.receiverAddressDetail.trim(),
+      receiverProvince: receiverHub.province,
+      receiverWard: receiverHub.ward,
+      receiverHubCode: receiverHub.hubCode,
+      receiverLatitude: receiverHub.latitude ?? undefined,
+      receiverLongitude: receiverHub.longitude ?? undefined,
+      receiverAddress: [
+        row.receiverAddressDetail.trim(),
+        receiverHub.ward,
+        receiverHub.province,
+      ]
+        .filter(Boolean)
+        .join(', '),
+      receiverRegion: receiverHub.province,
+      itemType: row.itemType.trim() || 'Hàng tiêu dùng',
+      weightKg: String(row.weightKg),
+      lengthCm: String(row.lengthCm),
+      widthCm: String(row.widthCm),
+      heightCm: String(row.heightCm),
+      codAmount: String(row.codAmount),
+      serviceType: row.serviceType,
+      inspectionPolicy: row.inspectionPolicy,
+      deliveryNote: row.deliveryNote.trim(),
+    };
+
+    const pricingQuoteForCreate = await quoteCreateShipmentFee(normalizedForm, {
+      updateUi: false,
+    });
+    const payload: Record<string, unknown> = {
+      pickupLatitude: normalizedForm.senderLatitude ?? undefined,
+      pickupLongitude: normalizedForm.senderLongitude ?? undefined,
+      deliveryLatitude: normalizedForm.receiverLatitude ?? undefined,
+      deliveryLongitude: normalizedForm.receiverLongitude ?? undefined,
+      metadata: buildShipmentMetadata(
+        normalizedForm,
+        pricingQuoteForCreate.totalFee,
+        {
+          username: session.user.username,
+          userId: session.user.id,
+        },
+        pricingQuoteForCreate,
+      ),
+    };
+
+    const created = await request<ShipmentResponse>(
+      '/merchant/shipment/shipments',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      },
+      session.accessToken,
+    );
+
+    const clientMetadataFallback = asRecord(payload.metadata) ?? {};
+    const createdForUi: ShipmentResponse = {
+      ...created,
+      metadata: {
+        ...clientMetadataFallback,
+        ...(asRecord(created.metadata) ?? {}),
+      },
+    };
+    upsertShipment(createdForUi);
+
+    return {
+      code: createdForUi.code,
+      actualFee: pricingQuoteForCreate.totalFee,
+    };
+  }
+
+  async function createBulkPickupForShipments(
+    shipmentCodes: string[],
+  ): Promise<string | null> {
+    if (!session || shipmentCodes.length === 0) return null;
+    const normalizedCodes = Array.from(
+      new Set(shipmentCodes.map((c) => normalizeCode(c)).filter(Boolean)),
+    );
+    if (normalizedCodes.length === 0) return null;
+
+    const pickup = await request<PickupRequest>(
+      '/merchant/pickup/pickups',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          pickupCode: generatePickupCode(),
+          requesterName:
+            pickupRequesterName.trim() ||
+            profile.shopName.trim() ||
+            session.user.displayName?.trim() ||
+            session.user.username,
+          contactPhone:
+            pickupContactPhone.trim() ||
+            profile.contactPhone.trim() ||
+            session.user.phone ||
+            null,
+          pickupAddress:
+            pickupAddress.trim() ||
+            senderComposedAddress ||
+            profile.defaultPickupAddress ||
+            null,
+          note: `Gom lấy hàng loạt từ Excel (${normalizedCodes.length} đơn) | desired=Tự động theo giờ tạo đơn`,
+          items: normalizedCodes.map((shipmentCode) => ({
+            shipmentCode,
+            quantity: 1,
+          })),
+        }),
+      },
+      session.accessToken,
+    );
+    setPickups((prev) => [pickup, ...prev]);
+    return pickup.pickupCode;
+  }
+
   async function fetchShipmentByCode(code: string): Promise<ShipmentResponse> {
     if (!session) throw new Error('Session is required');
     const shipment = await request<ShipmentResponse>(`/merchant/shipment/shipments/${encodeURIComponent(normalizeCode(code))}`, { method: 'GET' }, session.accessToken);
@@ -3077,7 +3248,7 @@ function MerchantApp(): React.JSX.Element {
           {dataError ? <p className="message error">{dataError}</p> : null}
 
           {insights.isNegativeBalanceLocked ? (
-            <div className="merchant-debt-warning-banner" style={{ marginBottom: '16px', padding: '16px 20px', borderRadius: '12px', background: '#FEF2F2', border: '1.5px solid #F87171', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '16px' }}>
+            <div className="merchant-debt-warning-banner" style={{ marginBottom: '16px', padding: '14px 18px', borderRadius: '6px', background: '#FEF2F2', border: '1px solid #F87171', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '16px' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
                 <span className="material-symbols-outlined" style={{ fontSize: '28px', color: '#DC2626' }}>warning</span>
                 <div>
@@ -3090,7 +3261,7 @@ function MerchantApp(): React.JSX.Element {
               <button
                 type="button"
                 className="btn btn-danger"
-                style={{ whiteSpace: 'nowrap', backgroundColor: '#DC2626', borderColor: '#DC2626', color: '#FFFFFF', padding: '10px 16px', fontWeight: 700, borderRadius: '8px' }}
+                style={{ whiteSpace: 'nowrap', backgroundColor: '#DC2626', borderColor: '#DC2626', color: '#FFFFFF', padding: '10px 16px', fontWeight: 700, borderRadius: '6px' }}
                 onClick={() => setShowTopupModal(true)}
               >
                 <span className="material-symbols-outlined" style={{ fontSize: '18px', marginRight: '6px' }}>qr_code_2</span>
@@ -3101,34 +3272,20 @@ function MerchantApp(): React.JSX.Element {
 
           {activeView === 'dashboard' ? (
             <>
-              {/* Dashboard Merchant Identity & Role Hero Banner */}
-              <div className="merchant-identity-banner" role="banner">
+              {/* Compact Merchant Top Bar */}
+              <div className="merchant-identity-banner merchant-identity-banner--compact" role="banner">
                 <div className="merchant-identity-banner__left">
-                  <div className="merchant-identity-banner__icon-wrap">
-                    <span className="material-symbols-outlined" style={{ fontSize: '24px' }}>storefront</span>
-                  </div>
-                  <div className="merchant-identity-banner__text">
-                    <div className="merchant-identity-banner__row">
-                      <strong className="merchant-identity-banner__shop-title">
-                        {session.user.displayName || session.user.username}
-                      </strong>
-                      <span className="merchant-identity-banner__role-pill">
-                        <span className="merchant-scope-pulse" aria-hidden="true" />
-                        <span>VAI TRÒ: CHỦ SHOP (MERCHANT)</span>
-                      </span>
-                      <span className="merchant-identity-banner__verified-pill">
-                        <span className="material-symbols-outlined" style={{ fontSize: '13px' }}>verified</span>
-                        <span>ĐỐI TÁC CHÍNH THỨC</span>
-                      </span>
-                    </div>
-                    <p className="merchant-identity-banner__desc">
-                      Đang thao tác tại Cổng Khách hàng NEXUS Logistics · Bưu cục chặng đầu tiếp nhận: <strong>{lockedSenderHub?.hubName || lockedSenderHub?.hubCode || 'HUB BƯU CỤC MẶC ĐỊNH'}</strong> · Hạn mức COD: <strong>Bảo hiểm 100%</strong>
-                    </p>
-                  </div>
+                  <strong className="merchant-identity-banner__shop-title">
+                    {session.user.displayName || session.user.username}
+                  </strong>
+                  <span className="merchant-compact-sep">·</span>
+                  <span className="merchant-compact-meta">
+                    Bưu cục: <strong>{lockedSenderHub?.hubName || lockedSenderHub?.hubCode || 'Mặc định'}</strong>
+                  </span>
                 </div>
                 <div className="merchant-identity-banner__right">
                   <div className="merchant-identity-banner__stat-box">
-                    <span className="stat-label">Ví COD Thực Nhận</span>
+                    <span className="stat-label">Số dư COD thực nhận:</span>
                     <strong className={`stat-val ${insights.netBalance >= 0 ? 'stat-val--pos' : 'stat-val--neg'}`}>
                       {formatCurrency(insights.netBalance)}
                     </strong>
@@ -3138,14 +3295,13 @@ function MerchantApp(): React.JSX.Element {
                     className="btn btn-primary merchant-identity-banner__btn"
                     onClick={() => setActiveView('create-shipment')}
                   >
-                    <span className="material-symbols-outlined" style={{ fontSize: '18px' }}>add_circle</span>
-                    <span>Tạo đơn nhanh</span>
+                    + Tạo đơn nhanh
                   </button>
                 </div>
               </div>
 
               {insights.issueRate > 20 && shipmentRows.length >= 5 ? (
-                <div className="merchant-risk-warning-banner" style={{ marginBottom: '16px', padding: '12px 16px', borderRadius: '10px', background: '#FFFBEB', border: '1px solid #FDE68A', display: 'flex', alignItems: 'center', gap: '12px', fontSize: '13px', color: '#92400E' }}>
+                <div className="merchant-risk-warning-banner" style={{ marginBottom: '16px', padding: '12px 16px', borderRadius: '6px', background: '#FFFBEB', border: '1px solid #FDE68A', display: 'flex', alignItems: 'center', gap: '12px', fontSize: '13px', color: '#92400E' }}>
                   <span className="material-symbols-outlined" style={{ fontSize: '22px', color: '#D97706' }}>shield_with_heart</span>
                   <div>
                     <strong>Cảnh báo rủi ro hoàn hàng ({insights.issueRate}%):</strong> Tỷ lệ giao không thành công hoặc chuyển hoàn của Shop đang cao hơn mức khuyến nghị (20%). Quý khách nên rà soát lại thông tin khách hàng, số điện thoại hoặc yêu cầu đặt cọc cước với các đơn hàng giá trị cao.
@@ -3210,6 +3366,13 @@ function MerchantApp(): React.JSX.Element {
               }}
               saveDraft={saveDraft}
               submitCreateShipment={submitCreateShipment}
+              onCreateBulkRow={submitBulkImportRow}
+              onCreateBulkPickup={createBulkPickupForShipments}
+              onPrintCreatedCodes={(codes) => {
+                setPrintBulkCodes(codes.join('\n'));
+                setActiveView('print');
+              }}
+              onOpenTopupModal={() => setShowTopupModal(true)}
               onNavigateView={setActiveView}
               findHubByCode={(locations, code) => (code ? findHubByCode(locations, code) : null)}
             />

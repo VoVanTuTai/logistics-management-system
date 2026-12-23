@@ -9,6 +9,7 @@ import type {
   CodSettlementPaymentEvent,
   CodSettlementPaymentEventQuery,
   CodSettlementQr,
+  SePayPaymentStatusResult,
   SePaySettlementWebhookPayload,
   SePaySettlementWebhookResult,
   CodSettlementBatch,
@@ -116,6 +117,18 @@ export class CodController {
     @Query() query: CodSettlementPaymentEventQuery,
   ): Promise<CodSettlementPaymentEvent[]> {
     return this.codService.listSePayWebhookEvents(query);
+  }
+
+  @Get('webhooks/sepay/payment-status/:paymentRef')
+  getSePayPaymentStatus(
+    @Param('paymentRef') paymentRef: string,
+    @Query('amount') amount?: string,
+  ): Promise<SePayPaymentStatusResult> {
+    const parsedAmount = amount !== undefined ? Number(amount) : undefined;
+    return this.codService.getSePayPaymentStatus(
+      paymentRef,
+      Number.isFinite(parsedAmount) ? parsedAmount : undefined,
+    );
   }
 
   @Post('webhooks/sepay/reconcile')

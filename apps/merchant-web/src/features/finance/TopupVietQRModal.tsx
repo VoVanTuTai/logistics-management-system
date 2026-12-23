@@ -76,7 +76,7 @@ export function TopupVietQRModal({
             style={{
               width: '240px',
               height: '240px',
-              borderRadius: '12px',
+              borderRadius: '6px',
               border: '1px solid #E2E8F0',
               margin: '0 auto',
               display: 'block',

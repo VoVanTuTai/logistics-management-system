@@ -166,6 +166,20 @@ export function DeliveryProofScreen({ navigation, route }: Props): React.JSX.Ele
   const [submitMessage, setSubmitMessage] = React.useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = React.useState(false);
   const [paymentMethod, setPaymentMethod] = React.useState<'COD' | 'BANK_TRANSFER'>('COD');
+  const [bankPaymentHandled, setBankPaymentHandled] = React.useState(false);
+  const [deliveryCompleted, setDeliveryCompleted] = React.useState(false);
+  const bankPaymentHandledShipmentRef = React.useRef<string | null>(null);
+  const submittingRef = React.useRef(false);
+  const navTimeoutRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  React.useEffect(() => {
+    return () => {
+      if (navTimeoutRef.current) {
+        clearTimeout(navTimeoutRef.current);
+        navTimeoutRef.current = null;
+      }
+    };
+  }, []);
 
   const shipmentMetadata = shipmentQuery.data?.metadata ?? null;
   const inspectionPolicyRaw = readMetadataString(shipmentMetadata, [
@@ -189,17 +203,25 @@ export function DeliveryProofScreen({ navigation, route }: Props): React.JSX.Ele
     [shipmentMetadata, shipmentQuery.data?.codAmount],
   );
 
+  const isBankPaymentHandledForCurrent =
+    bankPaymentHandled &&
+    Boolean(resolvedShipmentCode) &&
+    bankPaymentHandledShipmentRef.current === resolvedShipmentCode;
   const isPollingPayment =
     paymentMethod === 'BANK_TRANSFER' &&
     !!photoUri &&
     shipmentFinancials.totalAmountDue > 0 &&
-    !isSubmitting;
+    !isSubmitting &&
+    !deliveryCompleted &&
+    !isBankPaymentHandledForCurrent;
   const codRecordQuery = useCodRecordByShipmentQuery({
     shipmentCode: resolvedShipmentCode,
     accessToken: session?.tokens.accessToken ?? null,
     refetchInterval: isPollingPayment ? 2000 : false,
   });
   const codRecord = codRecordQuery.data;
+  const isBankTransferPaid =
+    codRecord?.status === 'COLLECTED' || codRecord?.status === 'REMITTED';
   const receiverPhone =
     readMetadataString(shipmentMetadata, [
       'receiverPhone',
@@ -292,6 +314,10 @@ export function DeliveryProofScreen({ navigation, route }: Props): React.JSX.Ele
   }, [applyInstantProofPhoto]);
 
   const handleSubmit = React.useCallback(async () => {
+    if (submittingRef.current || deliveryCompleted) {
+      return;
+    }
+
     if (!resolvedShipmentCode) {
       setSubmitMessage('Không có mã shipment cho nhiệm vụ này.');
       return;
@@ -330,6 +356,7 @@ export function DeliveryProofScreen({ navigation, route }: Props): React.JSX.Ele
       otpCode: null,
     };
 
+    submittingRef.current = true;
     setIsSubmitting(true);
     setSubmitMessage(null);
 
@@ -418,7 +445,11 @@ export function DeliveryProofScreen({ navigation, route }: Props): React.JSX.Ele
         });
       }
 
-      setTimeout(() => {
+      setDeliveryCompleted(true);
+      if (navTimeoutRef.current) {
+        clearTimeout(navTimeoutRef.current);
+      }
+      navTimeoutRef.current = setTimeout(() => {
         if (route.params.taskId) {
           navigation.navigate('MainTabs', { screen: 'Tasks' });
         } else {
@@ -428,8 +459,35 @@ export function DeliveryProofScreen({ navigation, route }: Props): React.JSX.Ele
     } catch (error) {
       if (shouldQueueOffline(error)) {
         await enqueueDeliverySuccessOffline(payload);
-        setSubmitMessage('Mất mạng: thao tác đã được lưu offline và sẽ tự động upload POD, gửi lại với cùng idempotencyKey.');
-        setTimeout(() => {
+        if (hasAmountToPay && paymentMethod === 'COD') {
+          await enqueueCodCollectOffline({
+            shipmentCode: resolvedShipmentCode,
+            collectedAmount: totalAmountDue,
+            courierId: courierId ?? '',
+            paymentMethod: 'COD',
+            idempotencyKey: createIdempotencyKey('cod-collect-' + resolvedShipmentCode),
+            occurredAt: new Date().toISOString(),
+            note: buildCodCollectAuditNote({
+              displayName: session?.user.displayName,
+              username: session?.user.username,
+              courierId,
+              hubCode: session?.user.hubCodes?.[0] ?? null,
+              shipmentCode: resolvedShipmentCode,
+              collectedAmount: totalAmountDue,
+              paymentMethod: 'COD',
+              note:
+                shippingFee > 0
+                  ? 'Thu tiền mặt (COD + cước người nhận trả) lúc ký nhận phát hàng (offline)'
+                  : 'Thu COD tiền mặt lúc ký nhận phát hàng (offline)',
+            }),
+          });
+        }
+        setDeliveryCompleted(true);
+        setSubmitMessage('Mất mạng: thao tác đã được lưu vào Hàng đợi ngoại tuyến và sẽ tự động upload POD, gửi lại khi có mạng.');
+        if (navTimeoutRef.current) {
+          clearTimeout(navTimeoutRef.current);
+        }
+        navTimeoutRef.current = setTimeout(() => {
           if (route.params.taskId) {
             navigation.navigate('MainTabs', { screen: 'Tasks' });
           } else {
@@ -443,11 +501,13 @@ export function DeliveryProofScreen({ navigation, route }: Props): React.JSX.Ele
         setGlobalError(message);
       }
     } finally {
+      submittingRef.current = false;
       setIsSubmitting(false);
     }
   }, [
     collectMutation,
     courierId,
+    deliveryCompleted,
     hasAmountToPay,
     mutation,
     navigation,
@@ -467,21 +527,41 @@ export function DeliveryProofScreen({ navigation, route }: Props): React.JSX.Ele
     transferMemo,
   ]);
 
+  const handleSubmitRef = React.useRef(handleSubmit);
+  handleSubmitRef.current = handleSubmit;
+
   React.useEffect(() => {
     if (
-      paymentMethod === 'BANK_TRANSFER' &&
-      photoUri &&
-      codRecord &&
-      (codRecord.status === 'COLLECTED' || codRecord.status === 'REMITTED') &&
-      !isSubmitting
+      paymentMethod !== 'BANK_TRANSFER' ||
+      !photoUri ||
+      !resolvedShipmentCode ||
+      !isBankTransferPaid ||
+      deliveryCompleted
     ) {
-      Alert.alert(
-        'Thanh toán thành công',
-        'Hệ thống đã nhận được tiền chuyển khoản từ khách hàng qua SePay. Đang tự động hoàn tất ký nhận giao hàng...',
-      );
-      void handleSubmit();
+      return;
     }
-  }, [codRecord, paymentMethod, photoUri, isSubmitting, handleSubmit]);
+
+    if (bankPaymentHandledShipmentRef.current === resolvedShipmentCode) {
+      return;
+    }
+
+    // Lock synchronously before Alert/submit so SePay confirmation fires strictly once
+    // and polling stops immediately.
+    bankPaymentHandledShipmentRef.current = resolvedShipmentCode;
+    setBankPaymentHandled(true);
+
+    Alert.alert(
+      'Thanh toán thành công',
+      'Hệ thống đã nhận được tiền chuyển khoản từ khách hàng qua SePay. Đang tự động hoàn tất ký nhận giao hàng...',
+    );
+    void handleSubmitRef.current();
+  }, [
+    deliveryCompleted,
+    isBankTransferPaid,
+    paymentMethod,
+    photoUri,
+    resolvedShipmentCode,
+  ]);
 
   return (
     <Screen scroll={false}>
@@ -771,7 +851,7 @@ export function DeliveryProofScreen({ navigation, route }: Props): React.JSX.Ele
 
         {canDeliverySign ? (
           <View style={styles.footer}>
-            {hasAmountToPay && paymentMethod === 'BANK_TRANSFER' ? (
+            {hasAmountToPay && paymentMethod === 'BANK_TRANSFER' && !isBankTransferPaid ? (
               <View style={[styles.submitButton, styles.submitButtonDisabled, { backgroundColor: '#F3F4F6', borderColor: '#E5E7EB', borderWidth: 1, flexDirection: 'row', gap: 8 }]}>
                 <ActivityIndicator size="small" color="#4B5563" />
                 <Text style={[styles.submitButtonText, { color: '#4B5563' }]}>
@@ -781,16 +861,18 @@ export function DeliveryProofScreen({ navigation, route }: Props): React.JSX.Ele
             ) : (
               <Pressable
                 onPress={() => void handleSubmit()}
-                disabled={isSubmitting}
-                style={[styles.submitButton, isSubmitting && styles.submitButtonDisabled]}
+                disabled={isSubmitting || deliveryCompleted}
+                style={[styles.submitButton, (isSubmitting || deliveryCompleted) && styles.submitButtonDisabled]}
               >
                 {isSubmitting ? (
                   <ActivityIndicator size="small" color="#FFFFFF" />
                 ) : (
                   <Text style={styles.submitButtonText}>
-                    {hasAmountToPay
-                      ? `Xác nhận ký nhận - Thu ${totalAmountDue.toLocaleString('vi-VN')}đ`
-                      : 'Xác nhận ký nhận giao hàng'}
+                    {hasAmountToPay && paymentMethod === 'BANK_TRANSFER' && isBankTransferPaid
+                      ? 'Hoàn tất ký nhận giao hàng'
+                      : hasAmountToPay
+                        ? `Xác nhận ký nhận - Thu ${totalAmountDue.toLocaleString('vi-VN')}đ`
+                        : 'Xác nhận ký nhận giao hàng'}
                   </Text>
                 )}
               </Pressable>

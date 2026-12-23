@@ -13,7 +13,8 @@ export class ResponseFormatterService {
   cleanBotFormatting(text: string, userQuestion?: string): string {
     let cleaned = text.trim();
 
-    // 1. Remove emojis / icon unicode blocks
+    // 1. Preserve right arrow symbol before stripping emoji / dingbat blocks
+    cleaned = cleaned.replace(/\u27A1\uFE0F?/g, '→');
     cleaned = cleaned.replace(
       /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE00}-\u{FE0F}\u{1F1E6}-\u{1F1FF}]/gu,
       '',
@@ -31,13 +32,13 @@ export class ResponseFormatterService {
     cleaned = cleaned.replace(/(?:^|[^\w(])(\d+(?:\.\d+)?)\s*x\s*(\d+(?:\.\d+)?)\s*x\s*(\d+(?:\.\d+)?)\s*\/\s*6000/g, ' ($1x$2x$3)/6000');
     cleaned = cleaned.replace(/\\([a-zA-Z]+)/g, '$1');
 
-    // 2. Remove backticks & excessive asterisks
+    // 2. Remove backticks; keep '***'/'****' PII masks intact while normalizing standalone '***' dividers
     cleaned = cleaned.replace(/`([^`]+)`/g, '$1').replace(/`/g, '');
-    cleaned = cleaned.replace(/\*{3,}/g, '**');
+    cleaned = cleaned.replace(/^\s*\*{3,}\s*$/gm, '---');
 
-    // Fix mismatched bold asterisks (*text** -> **text**, **text* -> **text**)
-    cleaned = cleaned.replace(/(^|[^\*])\*([^*\n]+)\*\*/g, '$1**$2**');
-    cleaned = cleaned.replace(/\*\*([^*\n]+)\*([^\*]|$)/g, '**$1**$2');
+    // Fix mismatched markdown bold asterisks without mangling PII masking tokens like 091****678 or L* M**h
+    cleaned = cleaned.replace(/(^|[^*\w])\*([^*\n]+)\*\*(?!\*)/g, '$1**$2**');
+    cleaned = cleaned.replace(/(?<!\*)\*\*([^*\n]+)\*([^\*\w]|$)/g, '**$1**$2');
 
     // 3. Fix orphan bullets & normalize list markers to '• '
     cleaned = cleaned.replace(/(^|\n)\s*([•\-\*])\s*\n+(\s*)/g, '$1• ');
@@ -61,8 +62,15 @@ export class ResponseFormatterService {
       .replace(/\bcho bạn biết\b/g, 'cho anh/chị biết')
       .replace(/\bcủa bạn\b/g, 'của mình')
       .replace(/\bTôi là Chuyên viên\b/g, 'Em là Chuyên viên')
-      .replace(/- CHỈ DẪN AI:[\s\S]*?\n/g, '')
-      .replace(/- HƯỚNG DẪN AI:[\s\S]*?\n/g, '');
+      // Strip internal multi-agent role names if an LLM ever leaks them in customer replies
+      .replace(/\s*\(\s*(?:Supervisor|Operation|Knowledge|Validation)\s+Agent[^)\n]*\)/gi, '')
+      .replace(/\b(?:Supervisor|Operation|Knowledge|Validation)\s+Agent(?:\s*\([^)\n]{0,80}\))?/gi, 'Trợ lý AI')
+      .replace(/Trợ lý AI(?:\s+Trợ lý AI)+/gi, 'Trợ lý AI')
+      .replace(/- CHỈ DẪN AI:[^\n]*(?:\n|$)/gi, '')
+      .replace(/- HƯỚNG DẪN AI[^\n]*(?:\n|$)/gi, '')
+      .replace(/- Ghi chú quan trọng cho AI:[^\n]*(?:\n|$)/gi, '')
+      .replace(/- HÃY BÁO GIÁ[^\n]*(?:\n|$)/gi, '')
+      .replace(/- NGHIÊM CẤM[^\n]*(?:\n|$)/gi, '');
 
     // 5. Anti-Spam: Loại bỏ trích dẫn điều luật khô khan (Điều 25 Nghị định 47...) nếu khách không hỏi luật
     const isLawQuery =
@@ -145,6 +153,12 @@ export class ResponseFormatterService {
         continue;
       }
 
+      // Never erase the entire message if only a single non-empty line remains
+      const remainingNonEmpty = lines.filter((l) => l.trim().length > 0).length;
+      if (remainingNonEmpty <= 1) {
+        break;
+      }
+
       // Check if the last line is a dangling incomplete fragment:
       // e.g. ends with '=', ':', '+', '-', 'theo', 'với', 'là', 'của', 'ở', 'và', 'hoặc', 'tại', 'thì'
       // or ends abruptly like "Với L = 180 cm, W = 20 cm, H ="
@@ -161,10 +175,38 @@ export class ResponseFormatterService {
 
     trimmed = lines.join('\n').trim();
 
-    // Balance any unclosed bold markers (odd count of **)
-    const boldCount = (trimmed.match(/\*\*/g) || []).length;
+    // Balance any unclosed markdown bold markers (ignoring masked tokens such as 091****678 or ***)
+    const stripMaskedAsterisks = (s: string) =>
+      s
+        .replace(/\b\d{1,4}\*+\d{1,4}\b/g, 'MASKED_PHONE')
+        .replace(/\*{3,}/g, 'MASKED_STARS');
+    const boldCount = (stripMaskedAsterisks(trimmed).match(/\*\*/g) || []).length;
     if (boldCount % 2 !== 0) {
-      trimmed += '**';
+      const lineArr = trimmed.split('\n');
+      for (let idx = lineArr.length - 1; idx >= 0; idx--) {
+        const line = lineArr[idx];
+        const maskedLine = stripMaskedAsterisks(line);
+        const count = (maskedLine.match(/\*\*/g) || []).length;
+        if (count % 2 !== 0) {
+          if (idx === lineArr.length - 1 && /(?<!\*)\*\*[^*\n]{2,}$/.test(maskedLine)) {
+            const punctMatch = line.match(/([.!?…]+)$/);
+            lineArr[idx] = punctMatch
+              ? `${line.slice(0, -punctMatch[1].length)}**${punctMatch[1]}`
+              : `${line}**`;
+          } else {
+            const lastPos = maskedLine.lastIndexOf('**');
+            // Re-find last markdown '**' (not inside digits/3+ stars) in the original line
+            const rawMatches = Array.from(line.matchAll(/(?<![*\d])\*\*(?![*\d])/g));
+            const targetMatch = rawMatches[rawMatches.length - 1];
+            const pos = targetMatch?.index ?? lastPos;
+            if (pos >= 0 && line.slice(pos, pos + 2) === '**') {
+              lineArr[idx] = `${line.slice(0, pos)}${line.slice(pos + 2)}`;
+            }
+          }
+          break;
+        }
+      }
+      trimmed = lineArr.join('\n').trim();
     }
 
     return trimmed;
@@ -215,11 +257,14 @@ export class ResponseFormatterService {
       if (handlerOutput) return handlerOutput;
 
       const cleanSection = realtimeSection
+        .replace(/\u27A1\uFE0F?/g, '→')
         .replace(/\[HƯỚNG DẪN[\s\S]*?(\n\n|$)/g, '')
-        .replace(/- Ghi chú quan trọng cho AI:[\s\S]*?\n/g, '')
-        .replace(/- HƯỚNG DẪN AI:[\s\S]*?\n/g, '')
-        .replace(/- CHỈ DẪN AI:[\s\S]*?\n/g, '')
-        .replace(/- HÃY BÁO GIÁ[\s\S]*?\n/g, '')
+        .replace(/- Ghi chú quan trọng cho AI:[^\n]*(?:\n|$)/gi, '')
+        .replace(/- HƯỚNG DẪN AI[^\n]*(?:\n|$)/gi, '')
+        .replace(/- CHỈ DẪN AI[^\n]*(?:\n|$)/gi, '')
+        .replace(/- HÃY BÁO GIÁ[^\n]*(?:\n|$)/gi, '')
+        .replace(/- NGHIÊM CẤM[^\n]*(?:\n|$)/gi, '')
+        .replace(/- Lưu ý bắt buộc về cước tạm tính:[^\n]*(?:\n|$)/gi, '')
         .replace(/ℹ️\s*Tài khoản undefined[^\n]*\n?/g, '')
         .replace(/\[THÔNG TIN TRA CỨU ĐƠN HÀNG THỰC TẾ CHO MÃ (.*?)\]:/g, '**Chi tiết hành trình vận đơn $1**:')
         .replace(/\[BẢNG BÁO GIÁ CƯỚC THỜI GIAN THỰC TỪ MICROSERVICE PRICING-SERVICE\]:/g, '**Dự toán cước phí vận chuyển**:')
@@ -436,6 +481,46 @@ export class ResponseFormatterService {
         return `Dạ tiền thu hộ COD của đơn hàng **${code}** là **${cod || '0 VNĐ'}** ạ. Trạng thái: ${status}.`;
       }
       return `Dạ thông tin đơn hàng **${code}**: Trạng thái **${status}**, vị trí **${loc}**${weight ? `, khối lượng **${weight}**` : ''}${cod ? `, COD **${cod}**` : ''}${eta ? `, dự kiến giao: ${eta}` : ''} ạ.`;
+    }
+
+    if (section.includes('[BẢNG BÁO GIÁ CƯỚC THỜI GIAN THỰC TỪ MICROSERVICE PRICING-SERVICE]')) {
+      const route = this.extractLineValue(section, '- Tuyến đường chính xác định giá');
+      const actualWeight = this.extractLineValue(section, '- Khối lượng thực tế');
+      const volLine = this.extractLineValue(section, '- Kích thước');
+      const chargeable = this.extractLineValue(section, '- Trọng lượng tính cước (Chargeable Weight)');
+      const stdLine = this.extractLineValue(section, '* Gói Tiêu chuẩn đường bộ (STANDARD)');
+      const expLine = this.extractLineValue(section, '* Gói Hỏa tốc 24h Nội thành (EXPRESS — gắn cờ ưu tiên đỏ cam trên App Bưu tá)');
+      const linehaulNote = this.extractLineValue(section, '* Lưu ý Hỏa tốc 24h');
+      const bullets: string[] = [];
+      if (route) bullets.push(`• **Tuyến đường:** ${route}`);
+      if (actualWeight) bullets.push(`• **Khối lượng thực tế:** ${actualWeight}`);
+      if (volLine) bullets.push(`• **Quy đổi kích thước:** ${volLine}`);
+      if (chargeable) bullets.push(`• **Trọng lượng tính cước:** ${chargeable}`);
+      if (stdLine) bullets.push(`• **Gói Tiêu chuẩn đường bộ:** ${stdLine}`);
+      if (expLine) bullets.push(`• **Gói Hỏa tốc 24h Nội thành:** ${expLine}`);
+      if (linehaulNote) bullets.push(`• **Lưu ý dịch vụ:** ${linehaulNote}`);
+      return (
+        `Dạ em chào anh/chị ạ. Dưới đây là **dự toán cước phí vận chuyển** từ hệ thống Nexus Logistics:\n\n` +
+        `${bullets.join('\n')}\n\n` +
+        `**Lưu ý:** Mức cước trên là **cước tạm tính** dựa trên thông tin anh/chị cung cấp. Cước chính thức có thể chênh lệch theo kết quả cân đo thực tế khi bưu tá nhận hàng hoặc tại bưu cục và sẽ được đối soát minh bạch ạ.`
+      );
+    }
+
+    if (section.includes('[KHỞI TẠO BIỂU MẪU TẠO ĐƠN HÀNG KẾT HỢP (HYBRID INTERACTIVE ORDER FORM)]')) {
+      const detailLines = section
+        .split('\n')
+        .map((l) => l.trim())
+        .filter((l) => l.startsWith('+ '))
+        .map((l) => `• ${l.slice(2)}`);
+      return (
+        `Dạ em đã mở sẵn **Biểu mẫu tạo đơn hàng** ngay bên dưới và tự động điền các thông tin anh/chị vừa cung cấp:\n\n` +
+        (detailLines.length > 0 ? `${detailLines.join('\n')}\n\n` : '') +
+        `Anh/chị vui lòng kiểm tra, bổ sung địa chỉ chi tiết nếu cần rồi bấm nút **"Xác nhận gửi thông tin"** ngay bên dưới để hoàn tất nhé ạ.`
+      );
+    }
+
+    if (section.includes('[MỞ BIỂU MẪU TẠO ĐƠN HÀNG TƯƠNG TÁC]')) {
+      return `Dạ em đã mở sẵn **Biểu mẫu tạo đơn hàng** với thông tin tài khoản của anh/chị ở ngay bên dưới ạ. Anh/chị vui lòng điền thông tin người nhận, địa chỉ và hàng hóa rồi bấm nút **"Xác nhận gửi thông tin"** để tạo đơn nhé ạ.`;
     }
 
     if (section.includes('[DANH SÁCH CÁC ĐƠN HÀNG GẦN ĐÂY CỦA TÀI KHOẢN')) {

@@ -13,6 +13,15 @@
  */
 
 export type PiiCategory = 'phone' | 'name' | 'address' | 'email' | 'id_number';
+export type PiiMaskMode = 'display' | 'tokenized';
+
+export interface PiiMaskOptions {
+  /**
+   * - 'display' (default): human-readable masking (090****456, N****n V*n A, ***) for prose synthesis.
+   * - 'tokenized': collision-free indexed placeholders ([PHONE_1], [PERSON_1], [ADDR_1]) for structured Tool Calling & exact local rehydration.
+   */
+  mode?: PiiMaskMode;
+}
 
 export interface PiiMaskResult {
   maskedText: string;
@@ -21,6 +30,14 @@ export interface PiiMaskResult {
   /** Request-scoped local map (maskedValue -> originalValue) for in-memory tool-arg rehydration only */
   vault: Map<string, string>;
 }
+
+const TOKEN_PREFIX: Record<PiiCategory, string> = {
+  phone: 'PHONE',
+  name: 'PERSON',
+  address: 'ADDR',
+  email: 'EMAIL',
+  id_number: 'ID',
+};
 
 const GENERIC_NON_PERSON_LABELS = new Set([
   'khach hang',
@@ -113,8 +130,10 @@ function maskIdNumberValue(digits: string): string {
 export function maskPiiForExternalLlm(
   text: string,
   sharedVault?: Map<string, string>,
+  options?: PiiMaskOptions,
 ): PiiMaskResult {
   const vault = sharedVault ?? new Map<string, string>();
+  const mode: PiiMaskMode = options?.mode ?? 'display';
   if (!text || typeof text !== 'string') {
     return { maskedText: text || '', redacted: false, categories: [], vault };
   }
@@ -122,14 +141,78 @@ export function maskPiiForExternalLlm(
   const foundCategories = new Set<PiiCategory>();
   let out = text;
 
-  const record = (category: PiiCategory, original: string, masked: string): string => {
-    if (masked && masked !== original) {
-      foundCategories.add(category);
-      if (!vault.has(masked)) {
-        vault.set(masked, original);
+  const findExistingToken = (category: PiiCategory, original: string): string | null => {
+    const prefix = `[${TOKEN_PREFIX[category]}_`;
+    const normOrig = original.trim();
+    for (const [token, stored] of vault.entries()) {
+      if (token.startsWith(prefix) && stored.trim() === normOrig) {
+        return token;
       }
     }
-    return masked;
+    return null;
+  };
+
+  const nextToken = (category: PiiCategory): string => {
+    const prefix = `[${TOKEN_PREFIX[category]}_`;
+    let maxIdx = 0;
+    for (const token of vault.keys()) {
+      if (token.startsWith(prefix) && token.endsWith(']')) {
+        const idx = parseInt(token.slice(prefix.length, -1), 10);
+        if (Number.isFinite(idx) && idx > maxIdx) maxIdx = idx;
+      }
+    }
+    return `${prefix}${maxIdx + 1}]`;
+  };
+
+  const record = (category: PiiCategory, original: string, displayMasked: string): string => {
+    const cleanOrig = original.trim();
+    if (!cleanOrig) return original;
+    // Do not re-mask an already tokenized placeholder
+    if (/^\[(?:PHONE|PERSON|ADDR|EMAIL|ID)_\d+\]$/.test(cleanOrig)) {
+      return original;
+    }
+
+    if (mode === 'tokenized') {
+      if (category === 'name' && GENERIC_NON_PERSON_LABELS.has(normalizeKey(cleanOrig))) {
+        return original;
+      }
+      const existing = findExistingToken(category, cleanOrig);
+      const token = existing ?? nextToken(category);
+      foundCategories.add(category);
+      if (!vault.has(token)) {
+        vault.set(token, cleanOrig);
+      }
+      return token;
+    }
+
+    if (displayMasked && displayMasked !== original) {
+      foundCategories.add(category);
+      if (!vault.has(displayMasked)) {
+        vault.set(displayMasked, original);
+      }
+    }
+    return displayMasked;
+  };
+
+  const maskAddressPreservingAdmin = (addrRaw: string): string => {
+    const trimmed = addrRaw.trim();
+    if (!trimmed || trimmed.startsWith('***') || /^\[ADDR_\d+\]/.test(trimmed)) {
+      return addrRaw;
+    }
+    const parts = trimmed.split(/,\s*/);
+    if (parts.length > 1) {
+      const adminIdx = parts.findIndex((seg) =>
+        /^(?:phường|phuong|p\.|xã|xa|thị\s*trấn|thi\s*tran|quận|quan|q\.|huyện|huyen|tp\.?|thành\s*phố|thanh\s*pho|tỉnh|tinh)\b/i.test(
+          seg.trim(),
+        ),
+      );
+      const cutIdx = adminIdx > 0 ? adminIdx : 1;
+      const streetPart = parts.slice(0, cutIdx).join(', ').trim();
+      const adminPart = parts.slice(cutIdx).join(', ').trim();
+      const streetToken = record('address', streetPart, '***');
+      return `${streetToken}, ${adminPart}`;
+    }
+    return record('address', trimmed, '***');
   };
 
   // 1. Mask Email addresses
@@ -144,7 +227,17 @@ export function maskPiiForExternalLlm(
     (_m, prefix: string, digits: string) => `${prefix}${record('id_number', digits, maskIdNumberValue(digits))}`,
   );
 
-  // 3. Mask Vietnamese Phone Numbers (03/05/07/08/09 + 8 digits, or +84/84 + [35789] + 8 digits)
+  // 3a. Mask explicitly labeled Phone Numbers (including test/landline numbers like "SĐT 0123456789")
+  out = out.replace(
+    /(\b(?:sđt|sdt|số\s*điện\s*thoại|so\s*dien\s*thoai|điện\s*thoại|đt|tel|phone)(?:\s*(?:người\s*(?:gửi|nhận)|liên\s*hệ))?\s*[:\-]?\s*)((?:\+?84|0)(?:[\s.\-]?\d){8,10})(?!\d)/gi,
+    (_m, prefix: string, phoneRaw: string) => {
+      const digits = phoneRaw.replace(/\D/g, '');
+      if (digits.length < 9 || digits.length > 11) return `${prefix}${phoneRaw}`;
+      return `${prefix}${record('phone', phoneRaw.trim(), maskPhoneValue(phoneRaw))}`;
+    },
+  );
+
+  // 3b. Mask unlabeled Vietnamese Phone Numbers (03/05/07/08/09 + 8 digits, or +84/84 + [35789] + 8 digits)
   // Carefully avoids 12-digit shipment tracking codes like 333732877053 or 101...
   out = out.replace(
     /(?<!\d)(?:\+?84|0)[35789](?:[\s.\-]?\d){8}(?!\d)/g,
@@ -163,11 +256,10 @@ export function maskPiiForExternalLlm(
     /((?:địa\s*chỉ\s*(?:nhận\s*hàng|giao\s*hàng|lấy\s*hàng|người\s*nhận|người\s*gửi|chi\s*tiết|mới)?(?:\s*\([^)]*\))?|nơi\s*giao\s*đến)\s*:\s*)([^\n]+)/gi,
     (_m, prefix: string, addrRaw: string) => {
       const trimmed = addrRaw.trim();
-      if (!trimmed || /^(?:chưa\s*cập\s*nhật|không\s*rõ|\*\*\*)/i.test(trimmed)) {
+      if (!trimmed || /^(?:chưa\s*cập\s*nhật|không\s*rõ|\*\*\*|\[ADDR_\d+\])/i.test(trimmed)) {
         return `${prefix}${addrRaw}`;
       }
-      const masked = record('address', trimmed, maskAddressValue(trimmed));
-      return `${prefix}${masked}`;
+      return `${prefix}${maskAddressPreservingAdmin(trimmed)}`;
     },
   );
 
@@ -182,7 +274,7 @@ export function maskPiiForExternalLlm(
       const prefixMatch = match.match(/^(địa\s*chỉ\s*(?:là\s*)?)/i);
       const lead = prefixMatch ? prefixMatch[1] : '';
       const rawStreet = match.slice(lead.length).trim();
-      if (!rawStreet || rawStreet.startsWith('***')) return match;
+      if (!rawStreet || rawStreet.startsWith('***') || /^\[ADDR_\d+\]/.test(rawStreet)) return match;
       return `${lead}${record('address', rawStreet, '***')}`;
     },
   );
@@ -208,13 +300,14 @@ export function maskPiiForExternalLlm(
         normInner === 'merchant' ||
         normInner === 'customer' ||
         normInner.startsWith('sdt:') ||
-        parenInner.includes('****')
+        parenInner.includes('****') ||
+        parenInner.includes('[PHONE_')
       ) {
         return `${prefix}${maskedName}${parenFull}`;
       }
 
       // Otherwise treat parenthetical after Người gửi as an address and mask it too
-      const maskedAddr = record('address', parenInner.trim(), maskAddressValue(parenInner.trim()));
+      const maskedAddr = maskAddressPreservingAdmin(parenInner.trim());
       return `${prefix}${maskedName} (${maskedAddr})`;
     },
   );
@@ -231,12 +324,17 @@ export function maskPiiForExternalLlm(
       `${lead}${record('name', rawName.trim(), maskVietnameseNameValue(rawName.trim()))}${tail}`,
   );
 
-  // 6c. Natural self-introduction / recipient name in user message:
-  // e.g. "Tôi là Nguyễn Văn An", "Mình tên là Trần Thị Bích", "gửi cho anh Lê Minh Quân"
+  // 6c. Inline party labels & natural self-introduction / recipient name in user message:
+  // e.g. "Người gửi Nguyễn Văn A", "Người nhận Trần Thị B", "Tôi là Nguyễn Văn An", "gửi cho anh Lê Minh Quân"
   out = out.replace(
-    /((?:^|[\s,.;:])(?:[Tt]ôi\s+(?:tên\s+)?là|[Mm]ình\s+(?:tên\s+)?là|[Ee]m\s+(?:tên\s+)?là|[Tt]ên\s+(?:tôi|mình|em)\s+là|[Hh]ọ\s+(?:và\s+)?tên\s+(?:là\s+)?|[Nn]gười\s+nhận\s+là|[Gg]ửi\s+cho\s+(?:anh|chị|bạn|ông|bà))\s+)([A-ZÀÁẠẢÃÂẦẤẬẨẪĂẰẮẶẲẴÈÉẸẺẼÊỀẾỆỂỄÌÍỊỈĨÒÓỌỎÕÔỒỐỘỔỖƠỜỚỢỞỠÙÚỤỦŨƯỪỨỰỬỮỲÝỴỶỸĐ][a-zàáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ]+(?:\s+[A-ZÀÁẠẢÃÂẦẤẬẨẪĂẰẮẶẲẴÈÉẸẺẼÊỀẾỆỂỄÌÍỊỈĨÒÓỌỎÕÔỒỐỘỔỖƠỜỚỢỞỠÙÚỤỦŨƯỪỨỰỬỮỲÝỴỶỸĐ][a-zàáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ]+){1,4})/g,
-    (_m, prefix: string, rawName: string) =>
-      `${prefix}${record('name', rawName.trim(), maskVietnameseNameValue(rawName.trim()))}`,
+    /((?:^|[\s,.;:])(?:[Nn]gười\s+(?:gửi|nhận)(?:\s+là|\s*[:\-])?|[Bb]ên\s+(?:gửi|nhận)(?:\s+là|\s*[:\-])?|[Tt]ôi\s+(?:tên\s+)?là|[Mm]ình\s+(?:tên\s+)?là|[Ee]m\s+(?:tên\s+)?là|[Tt]ên\s+(?:tôi|mình|em)\s+là|[Hh]ọ\s+(?:và\s+)?tên\s+(?:là\s+)?|[Gg]ửi\s+cho\s+(?:anh|chị|bạn|ông|bà))\s+)([A-ZÀÁẠẢÃÂẦẤẬẨẪĂẰẮẶẲẴÈÉẸẺẼÊỀẾỆỂỄÌÍỊỈĨÒÓỌỎÕÔỒỐỘỔỖƠỜỚỢỞỠÙÚỤỦŨƯỪỨỰỬỮỲÝỴỶỸĐ][a-zàáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđA-Z]*(?:\s+[A-ZÀÁẠẢÃÂẦẤẬẨẪĂẰẮẶẲẴÈÉẸẺẼÊỀẾỆỂỄÌÍỊỈĨÒÓỌỎÕÔỒỐỘỔỖƠỜỚỢỞỠÙÚỤỦŨƯỪỨỰỬỮỲÝỴỶỸĐ][a-zàáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđA-Z]*){1,4})/g,
+    (_m, prefix: string, rawName: string) => {
+      const trimmedName = rawName.trim();
+      if (/^(?:trả|thanh\s*toán|chịu|bao\s*ship)/i.test(trimmedName)) {
+        return `${prefix}${rawName}`;
+      }
+      return `${prefix}${record('name', trimmedName, maskVietnameseNameValue(trimmedName))}`;
+    },
   );
 
   return {
@@ -260,10 +358,14 @@ export function rehydrateToolArgsFromVault(
     return args;
   }
 
+  const sortedEntries = Array.from(vault.entries()).sort(
+    (a, b) => b[0].length - a[0].length,
+  );
+
   const rehydrateValue = (val: any): any => {
     if (typeof val === 'string') {
       let restored = val;
-      for (const [masked, original] of vault.entries()) {
+      for (const [masked, original] of sortedEntries) {
         if (restored.includes(masked)) {
           restored = restored.split(masked).join(original);
         }

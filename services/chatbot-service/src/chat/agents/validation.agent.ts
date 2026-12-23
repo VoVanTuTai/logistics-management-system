@@ -94,23 +94,41 @@ export class ValidationAgent {
     // TẦNG 2: CONDITIONAL GEMINI JUDGE (Chỉ gọi khi cần)
     // =========================================================================
 
-    // Điều kiện bỏ qua Tầng 2 để tiết kiệm 100% quota và triệt tiêu độ trễ:
+    // Điều kiện bỏ qua Tầng 2 để tiết kiệm 100% quota (đặc biệt Groq 2000 TPM) và triệt tiêu độ trễ:
     // - Câu xã giao (GREETING, OUT_OF_DOMAIN, USER_IDENTITY)
+    // - Thao tác biểu mẫu / danh sách đơn đã xác thực / template kết quả giao dịch (không chứa rủi ro PII/trần vật lý)
     // - Không có dữ liệu thật (combinedContext quá ngắn) và không có rủi ro PII / trần vật lý / HITL
     const intent = state.routedIntent?.intent;
     const isSocialOrOutOfDomain = intent === 'GREETING' || intent === 'OUT_OF_DOMAIN' || intent === 'USER_IDENTITY';
+    const isDeterministicTemplateTurn =
+      !isBlockedPii &&
+      !isPhysicalCeilingViolated &&
+      (intent === 'LIST_USER_SHIPMENTS' ||
+        (intent === 'CREATE_ORDER' &&
+          (Boolean(state.orderFormRequested) ||
+            combinedContext.includes('[KẾT QUẢ TẠO ĐƠN') ||
+            combinedContext.includes('[YÊU CẦU THANH TOÁN') ||
+            combinedContext.includes('[KHỞI TẠO BIỂU MẪU'))) ||
+        (intent === 'SCHEDULE_REDELIVERY' && combinedContext.includes('[MỞ FORM CHỌN LỊCH')));
     const hasBusinessData = combinedContext.length > 25;
     const isHighRisk = isBlockedPii || isPhysicalCeilingViolated || (state as any).requiresHitl === true;
 
-    const shouldInvokeJudge = !isSocialOrOutOfDomain && (hasBusinessData || isHighRisk);
+    const shouldInvokeJudge =
+      !isSocialOrOutOfDomain &&
+      !isDeterministicTemplateTurn &&
+      (hasBusinessData || isHighRisk);
 
     let finalModelUsed = 'Fast-Deterministic-Pass';
 
     if (shouldInvokeJudge && this.llmClient.hasAnyLlmKey()) {
       try {
+        const judgeFacts =
+          !state.isGuest && state.userDisplayName
+            ? `- Khách đang chat đã đăng nhập: ${state.userDisplayName}\n${combinedContext}`
+            : combinedContext;
         const judgeResult = await this.llmClient.evaluateValidationJudge({
           draftAnswer: draft,
-          factsContext: combinedContext,
+          factsContext: judgeFacts,
           isBlockedPii,
           physicalCeilingViolated: isPhysicalCeilingViolated,
         });

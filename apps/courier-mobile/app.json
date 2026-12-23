@@ -2,7 +2,7 @@
   "expo": {
     "name": "courier-mobile",
     "slug": "courier-mobile",
-    "version": "1.0.8",
+    "version": "1.0.11",
     "icon": "./assets/icon.png",
     "orientation": "portrait",
     "assetBundlePatterns": [
@@ -13,7 +13,7 @@
     },
     "android": {
       "package": "com.nexuslogistics.couriermobile",
-      "versionCode": 15,
+      "versionCode": 18,
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
         "backgroundColor": "#185FA5"
