@@ -65,7 +65,13 @@ export function TrackingScreen({ route, navigation }: Props): React.JSX.Element 
       if (!shipment && (!trackingRes.timeline || trackingRes.timeline.length === 0) && !trackingRes.current) {
         setFoundOrder(null);
       } else {
-        setFoundOrder(mapTrackingToCustomerOrderModel(trackingRes, shipment));
+        const mapped = mapTrackingToCustomerOrderModel(trackingRes, shipment);
+        setFoundOrder(mapped);
+        try {
+          if (typeof window !== 'undefined' && window.sessionStorage && mapped.code) {
+            window.sessionStorage.setItem('nexus_last_tracked_code', mapped.code);
+          }
+        } catch {}
       }
     } catch {
       setFoundOrder(null);

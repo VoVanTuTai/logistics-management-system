@@ -35,6 +35,13 @@ async function bootstrap(): Promise<void> {
     'http://127.0.0.1:8081',
     'http://localhost:8082',
     'http://127.0.0.1:8082',
+    'https://ops.nexus-ex.site',
+    'https://merchant.nexus-ex.site',
+    'https://admin.nexus-ex.site',
+    'https://customer.nexus-ex.site',
+    'https://courier.nexus-ex.site',
+    'https://tracking.nexus-ex.site',
+    'https://guest.nexus-ex.site',
   ];
   const envCorsOrigins = (process.env.CORS_ORIGINS ?? '')
     .split(',')

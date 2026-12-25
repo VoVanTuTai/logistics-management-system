@@ -15,12 +15,17 @@ import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 
 import { Screen } from '../../components/ui/Screen';
 import { Card } from '../../components/ui/Card';
+import { shipmentApi } from '../../features/shipment/shipment.api';
 import { useAssignedTasksQuery } from '../../features/tasks/tasks.queries';
 import type { TaskDto } from '../../features/tasks/tasks.types';
 import type { AppNavigatorParamList } from '../../navigation/types';
 import { useAppStore } from '../../store/appStore';
 import { appEnv } from '../../utils/env';
 import { resolveCourierId } from '../../utils/courier';
+import {
+  openGoogleMapsDirections,
+  resolveShipmentNavigationDestination,
+} from '../../utils/directions';
 import {
   computePickupSla,
   countSlaSummary,
@@ -80,13 +85,37 @@ export function OverdueAlertScreen({ route }: Props): React.JSX.Element {
     }
   };
 
-  const handleNavigate = (task: TaskDto) => {
-    // Open Google Maps with task note as query if available
-    const addressQuery = encodeURIComponent(task.note ?? task.shipmentCode ?? '');
-    const url = `https://www.google.com/maps/search/?api=1&query=${addressQuery}`;
-    Linking.openURL(url).catch(() => {
-      Alert.alert('Lỗi', 'Không thể mở bản đồ.');
-    });
+  const handleNavigate = async (task: TaskDto) => {
+    const accessToken = session?.tokens.accessToken ?? null;
+    if (accessToken && task.shipmentCode) {
+      try {
+        const shipment = await shipmentApi.getShipmentDetail(
+          accessToken,
+          task.shipmentCode,
+        );
+        const destination = resolveShipmentNavigationDestination({
+          taskType: task.taskType,
+          metadata: shipment.metadata ?? null,
+        });
+        if (destination) {
+          await openGoogleMapsDirections(destination);
+          return;
+        }
+      } catch {
+        // Fallback xuống ghi chú nếu không tải được chi tiết đơn
+      }
+    }
+
+    if (task.note?.trim()) {
+      await openGoogleMapsDirections({
+        address: task.note.trim(),
+        latitude: null,
+        longitude: null,
+      });
+      return;
+    }
+
+    Alert.alert('Chưa có điểm đến', 'Đơn hàng chưa có địa chỉ để mở chỉ đường.');
   };
 
   const handlePickupScan = (task: TaskDto) => {

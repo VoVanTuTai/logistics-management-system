@@ -2,7 +2,7 @@ import { create } from 'zustand';
 
 import { useAppStore } from '../../store/appStore';
 import { queryClient } from '../../store/queryClient';
-import { ApiClientError } from '../../services/api/client';
+import { ApiClientError, shouldQueueOffline } from '../../services/api/client';
 import { appEnv } from '../../utils/env';
 import { authApi } from './auth.api';
 import {
@@ -306,15 +306,20 @@ export const useAuthStore = create<AuthStoreState>((set, get) => ({
             buildId: appEnv.buildId,
           };
         } catch (refreshErr) {
-          console.warn('[auth] Token refresh failed on restore:', refreshErr);
-          await clearAuthSession();
-          useAppStore.getState().setGuest();
-          set({
-            status: 'guest',
-            session: null,
-            errorMessage: 'Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.',
-          });
-          return;
+          if (shouldQueueOffline(refreshErr)) {
+            console.warn('[auth] Offline during restoreSession refresh; keeping stored session for offline queue.');
+            activeSession = storedSession;
+          } else {
+            console.warn('[auth] Token refresh failed on restore:', refreshErr);
+            await clearAuthSession();
+            useAppStore.getState().setGuest();
+            set({
+              status: 'guest',
+              session: null,
+              errorMessage: 'Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.',
+            });
+            return;
+          }
         }
       }
 
@@ -405,6 +410,11 @@ export const useAuthStore = create<AuthStoreState>((set, get) => ({
 
       return refreshedSession.tokens.accessToken;
     } catch (error) {
+      if (shouldQueueOffline(error)) {
+        // Keep session intact while offline so queued actions can be recorded and synced later.
+        return currentSession.tokens.accessToken;
+      }
+
       await clearAuthSession();
       queryClient.clear();
       useAppStore.getState().clearSession();

@@ -25,6 +25,22 @@ export class ChatController {
   }
 
   /**
+   * Endpoint kiểm tra trạng thái thanh toán VietQR trước khi tạo đơn (SePay webhook auto-confirm)
+   */
+  @Get('payment-status')
+  @HttpCode(HttpStatus.OK)
+  async getOrderPaymentStatus(
+    @Query('paymentRef') paymentRef?: string,
+    @Query('amount') amount?: string,
+  ) {
+    const parsedAmount = amount !== undefined ? Number(amount) : undefined;
+    return this.chatService.checkOrderPaymentStatus(
+      paymentRef || '',
+      Number.isFinite(parsedAmount) ? parsedAmount : undefined,
+    );
+  }
+
+  /**
    * Endpoint kiểm tra trạng thái sức khỏe của 4 AI Agents (Big Four Multi-Agent Matrix)
    */
   @Get('multi-agent-health')

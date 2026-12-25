@@ -421,6 +421,30 @@ export function PickupScanScreen({ route, navigation }: Props): React.JSX.Elemen
         playScanSuccessSound();
         setInfoMessage(`Đã xác nhận và thêm ${shipmentCode} vào danh sách nhận hàng.`);
       } catch (error) {
+        if (shouldQueueOffline(error)) {
+          setPickedShipments((currentItems) => {
+            if (
+              currentItems.some(
+                (item) => normalizeCode(item.code) === shipmentCode,
+              )
+            ) {
+              return currentItems;
+            }
+
+            return [
+              {
+                code: shipmentCode,
+                verifiedAt: new Date().toISOString(),
+              },
+              ...currentItems,
+            ];
+          });
+          playScanSuccessSound();
+          setInfoMessage(
+            `Đang ngoại tuyến: đã thêm ${shipmentCode} vào danh sách nhận hàng tạm (sẽ lưu Hàng đợi ngoại tuyến khi xác nhận).`,
+          );
+          return;
+        }
         playScanWarningSound();
         setErrorMessage(
           `Không tìm thấy hoặc không xác minh được mã ${shipmentCode}: ${toErrorMessage(error)}`,
@@ -587,9 +611,10 @@ export function PickupScanScreen({ route, navigation }: Props): React.JSX.Elemen
       if (isTaskReceiveMode && proofPhotoUri) {
         try {
           if (
-            proofPhotoUri.startsWith('data:') ||
-            proofPhotoUri.startsWith('file:') ||
-            proofPhotoUri.startsWith('content:')
+            !useAppStore.getState().isOffline &&
+            (proofPhotoUri.startsWith('data:') ||
+              proofPhotoUri.startsWith('file:') ||
+              proofPhotoUri.startsWith('content:'))
           ) {
             const uploadedUrl = await uploadCourierImage({
               accessToken: currentAccessToken,
@@ -598,11 +623,13 @@ export function PickupScanScreen({ route, navigation }: Props): React.JSX.Elemen
             });
             resolvedProofText = uploadedUrl;
           } else {
+            // Preserve local URI so offline queue worker uploads the real photo upon reconnect
             resolvedProofText = proofPhotoUri;
           }
-        } catch {
-          // If MinIO upload is unavailable, fallback to clean indicator text
-          resolvedProofText = '[Đã chụp ảnh minh chứng nhận hàng]';
+        } catch (uploadError) {
+          resolvedProofText = shouldQueueOffline(uploadError)
+            ? proofPhotoUri
+            : '[Đã chụp ảnh minh chứng nhận hàng]';
         }
       }
 

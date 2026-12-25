@@ -22,6 +22,19 @@ import './HqNetworkGeofenceMapPage.css';
 
 export type OpsCoverageLayerType = 'ALL_PROVINCES' | 'REGIONS' | 'NATIONAL' | 'WARD_HUBS' | 'ALL_LAYERS';
 
+const HQ_DEMO_FOCUSES: Array<{
+  id: string;
+  label: string;
+  center: [number, number];
+  zoom: number;
+  layer: OpsCoverageLayerType;
+}> = [
+  { id: 'VN', label: 'Toàn quốc', center: [16.0471, 108.2068], zoom: 6, layer: 'ALL_PROVINCES' },
+  { id: 'HCM', label: 'TP.HCM', center: [10.7769, 106.7009], zoom: 12, layer: 'WARD_HUBS' },
+  { id: 'HN', label: 'Hà Nội', center: [21.0285, 105.8542], zoom: 12, layer: 'WARD_HUBS' },
+  { id: 'DN', label: 'Đà Nẵng', center: [16.0544, 108.2022], zoom: 12, layer: 'WARD_HUBS' },
+];
+
 export function HqNetworkGeofenceMapPage(): React.JSX.Element {
   const session = useAuthStore((state) => state.session);
   const accessToken = session?.tokens.accessToken ?? null;
@@ -42,9 +55,14 @@ export function HqNetworkGeofenceMapPage(): React.JSX.Element {
 
   // States
   const [leafletLoaded, setLeafletLoaded] = useState(false);
+  const [mapZoom, setMapZoom] = useState(6);
   const [coverageLayer, setCoverageLayer] = useState<OpsCoverageLayerType>('ALL_PROVINCES');
   const [selectedRegion, setSelectedRegion] = useState<'ALL' | 'NORTH' | 'CENTRAL' | 'SOUTH'>('ALL');
   const [searchQuery, setSearchQuery] = useState('');
+  const [showLeftPanel, setShowLeftPanel] = useState(true);
+  const [showRightPanel, setShowRightPanel] = useState(true);
+  const [showSimulator, setShowSimulator] = useState(false);
+  const [activeFocusId, setActiveFocusId] = useState<string>('VN');
 
   // Selected Hub or Boundary Item
   const [selectedHub, setSelectedHub] = useState<BoundaryItem | LocalWardHubItem | HubDto | null>(
@@ -60,6 +78,14 @@ export function HqNetworkGeofenceMapPage(): React.JSX.Element {
     level: number;
     reason: string;
   } | null>(null);
+
+  useEffect(() => {
+    if (!mapRef.current) return;
+    const timer = setTimeout(() => {
+      mapRef.current?.invalidateSize?.();
+    }, 220);
+    return () => clearTimeout(timer);
+  }, [showLeftPanel, showRightPanel]);
 
   // 1. Inject Leaflet CSS and JS
   useEffect(() => {
@@ -122,19 +148,28 @@ export function HqNetworkGeofenceMapPage(): React.JSX.Element {
     return list;
   }, [remoteHubs]);
 
-  // 3. Filtered Items by Region & Search
+  // 3. Filtered Items synchronized with Active Layer, Region & Search
   const filteredHubs = useMemo(() => {
+    const hasSearch = searchQuery.trim().length > 0;
     return allMasterItems.filter((hub) => {
+      const level = (hub as any).level ?? 2;
+      if (!hasSearch) {
+        if (coverageLayer === 'NATIONAL' && level !== 0) return false;
+        if (coverageLayer === 'REGIONS' && level !== 1) return false;
+        if (coverageLayer === 'ALL_PROVINCES' && level !== 2) return false;
+        if (coverageLayer === 'WARD_HUBS' && level !== 3) return false;
+      }
+
       const hubZone = (hub as any).zoneCode || (hub as any).region || '';
       if (selectedRegion === 'NORTH') {
-        if (hubZone !== '001' && hubZone !== 'NORTH' && (hub as any).level !== 0) return false;
+        if (hubZone !== '001' && hubZone !== 'NORTH' && level !== 0) return false;
       } else if (selectedRegion === 'CENTRAL') {
         if (hubZone !== '002' && hubZone !== 'CENTRAL') return false;
       } else if (selectedRegion === 'SOUTH') {
         if (hubZone !== '003' && hubZone !== 'SOUTH') return false;
       }
 
-      if (searchQuery.trim()) {
+      if (hasSearch) {
         const q = searchQuery.toLowerCase().trim();
         const matchesName = (hub.name || '').toLowerCase().includes(q);
         const matchesCode = (hub.code || '').toLowerCase().includes(q);
@@ -143,7 +178,7 @@ export function HqNetworkGeofenceMapPage(): React.JSX.Element {
       }
       return true;
     });
-  }, [allMasterItems, selectedRegion, searchQuery]);
+  }, [allMasterItems, coverageLayer, selectedRegion, searchQuery]);
 
   // 4. 100% Precision Spatial Point-In-Polygon Click Handler
   const handleMapClick = (lat: number, lng: number) => {
@@ -271,8 +306,8 @@ export function HqNetworkGeofenceMapPage(): React.JSX.Element {
       maxZoom: 19,
     });
 
-    L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png', {
-      attribution: '&copy; CARTO &copy; OpenStreetMap',
+    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      attribution: '&copy; OpenStreetMap contributors',
       maxZoom: 19,
     }).addTo(map);
 
@@ -283,7 +318,12 @@ export function HqNetworkGeofenceMapPage(): React.JSX.Element {
     activeSelectionLayerRef.current = L.layerGroup().addTo(map);
     mapRef.current = map;
 
+    map.on('zoomend', () => {
+      setMapZoom(map.getZoom());
+    });
+
     map.on('click', (e: any) => {
+      setShowSimulator(true);
       handleMapClick(e.latlng.lat, e.latlng.lng);
     });
   }, [leafletLoaded]);
@@ -423,29 +463,36 @@ export function HqNetworkGeofenceMapPage(): React.JSX.Element {
 
         provinceLayerRef.current.addLayer(provPoly);
 
-        // Marker for Province Centroid
-        const provMarker = L.divIcon({
-          className: 'hq-prov-pin',
-          html: `
-            <div style="
-              background: ${provColor}; color: #ffffff; padding: 2px 8px; border-radius: 9999px;
-              font-size: 11px; font-weight: 700; border: 1.5px solid #ffffff; white-space: nowrap;
-              box-shadow: 0 2px 8px rgba(0,0,0,0.5); cursor: pointer;
-            ">
-              ${prov.name.replace(/^(Thành phố|Tỉnh)\s+/i, '')}
-            </div>
-          `,
-          iconSize: [60, 20],
-          iconAnchor: [30, 10],
-        });
+        // Render clean province centroid pill only when zoomed in (>= 7) or actively selected
+        if (mapZoom >= 7 || isSelected) {
+          const provMarker = L.divIcon({
+            className: 'hq-prov-pin',
+            html: `
+              <div style="
+                background: ${isSelected ? '#0052cc' : 'rgba(255,255,255,0.92)'};
+                color: ${isSelected ? '#ffffff' : '#102548'};
+                padding: 2px 8px; border-radius: 9999px;
+                font-size: 11px; font-weight: 700;
+                border: 1.5px solid ${isSelected ? '#ffffff' : provColor};
+                white-space: nowrap;
+                box-shadow: 0 2px 6px rgba(15,23,42,0.18); cursor: pointer;
+              ">
+                ${prov.name.replace(/^(Thành phố|Tỉnh)\s+/i, '')}
+              </div>
+            `,
+            iconSize: [60, 20],
+            iconAnchor: [30, 10],
+          });
 
-        const centerPoint = prov.center || calculatePolygonCentroid(prov.polygon);
-        const marker = L.marker(centerPoint, { icon: provMarker });
-        marker.on('click', () => {
-          setSelectedHub(prov);
-          mapRef.current.fitBounds(provPoly.getBounds(), { padding: [40, 40] });
-        });
-        provinceLayerRef.current.addLayer(marker);
+          const centerPoint = prov.center || calculatePolygonCentroid(prov.polygon);
+          const marker = L.marker(centerPoint, { icon: provMarker });
+          marker.on('click', () => {
+            setSelectedHub(prov);
+            setShowRightPanel(true);
+            mapRef.current.fitBounds(provPoly.getBounds(), { padding: [40, 40] });
+          });
+          provinceLayerRef.current.addLayer(marker);
+        }
       });
     }
 
@@ -524,12 +571,31 @@ export function HqNetworkGeofenceMapPage(): React.JSX.Element {
       });
       activeSelectionLayerRef.current.addLayer(activePoly);
     }
-  }, [coverageLayer, selectedHub, leafletLoaded]);
+  }, [coverageLayer, selectedHub, leafletLoaded, mapZoom]);
 
   // Fly to target
   const handleFlyTo = (lat: number, lng: number, zoom = 14) => {
     if (mapRef.current) {
-      mapRef.current.flyTo([lat, lng], zoom, { duration: 1.2 });
+      mapRef.current.flyTo([lat, lng], zoom, { duration: 1.0 });
+    }
+  };
+
+  const handleQuickFocus = (focus: (typeof HQ_DEMO_FOCUSES)[number]) => {
+    setActiveFocusId(focus.id);
+    setCoverageLayer(focus.layer);
+    if (mapRef.current) {
+      mapRef.current.flyTo(focus.center, focus.zoom, { duration: 0.8 });
+    }
+  };
+
+  const isExpandedMap = !showLeftPanel && !showRightPanel;
+  const handleToggleExpandMap = () => {
+    if (isExpandedMap) {
+      setShowLeftPanel(true);
+      setShowRightPanel(true);
+    } else {
+      setShowLeftPanel(false);
+      setShowRightPanel(false);
     }
   };
 
@@ -551,7 +617,7 @@ export function HqNetworkGeofenceMapPage(): React.JSX.Element {
 
   return (
     <div className="hq-map-page">
-      {/* Top Header */}
+      {/* Compact Single-Row Header */}
       <header className="hq-map-header">
         <div className="hq-map-title-row">
           <div className="hq-map-title-icon">
@@ -562,9 +628,9 @@ export function HqNetworkGeofenceMapPage(): React.JSX.Element {
             </svg>
           </div>
           <div>
-            <h1 className="hq-map-title">Bản Đồ Mạng Lưới & Phân Vùng Logistics HQ Toàn Quốc</h1>
+            <h1 className="hq-map-title">Bản đồ Mạng lưới & Geofence HQ</h1>
             <p className="hq-map-subtitle">
-              Bao phủ 100% Bản đồ Việt Nam • Ranh giới Đa giác Chuẩn Google Maps (Đỏ nét đứt #EA4335) • Tự Động Định Vị GPS
+              1 HQ · 3 Miền · 34/63 Tỉnh Thành · 483 Phường · Tự động định vị GPS Point-in-Polygon
             </p>
           </div>
         </div>
@@ -577,7 +643,7 @@ export function HqNetworkGeofenceMapPage(): React.JSX.Element {
             onClick={() => setCoverageLayer('ALL_PROVINCES')}
           >
             <Building size={14} />
-            <span>100% Tỉnh Thành</span>
+            <span>Tỉnh Thành</span>
           </button>
           <button
             type="button"
@@ -609,180 +675,248 @@ export function HqNetworkGeofenceMapPage(): React.JSX.Element {
             onClick={() => setCoverageLayer('ALL_LAYERS')}
           >
             <Globe2 size={14} />
-            <span>Tất Cả Lớp</span>
+            <span>Tất Cả</span>
           </button>
         </div>
 
         <div className="hq-map-stats-bar">
-          <div className="hq-map-stat-pill">
-            <span className="hq-map-stat-dot hq" />
-            <span>1 HQ Toàn quốc</span>
-          </div>
-          <div className="hq-map-stat-pill">
-            <span className="hq-map-stat-dot north" />
-            <span>3 Zone Miền</span>
-          </div>
-          <div className="hq-map-stat-pill">
-            <span className="hq-map-stat-dot central" />
-            <span>35 Tỉnh/TP (100%)</span>
-          </div>
-          <div className="hq-map-stat-pill">
-            <span className="hq-map-stat-dot south" />
-            <span>0% Điểm mù</span>
-          </div>
+          <button
+            type="button"
+            className={`hq-map-expand-btn ${isExpandedMap ? 'active' : ''}`}
+            onClick={handleToggleExpandMap}
+            title="Thu gọn/mở rộng 2 cột bên để xem bản đồ toàn khung"
+          >
+            {isExpandedMap ? 'Hiện 2 cột' : 'Mở rộng bản đồ'}
+          </button>
         </div>
       </header>
 
       {/* Main Workspace */}
       <div className="hq-map-workspace">
         {/* Left Sidebar: Filter & List */}
-        <aside className="hq-map-sidebar-left">
-          <div className="hq-map-sidebar-search">
-            <div className="hq-map-search-input-wrap">
-              <svg viewBox="0 0 24 24">
-                <circle cx="11" cy="11" r="8" />
-                <line x1="21" y1="21" x2="16.65" y2="16.65" />
-              </svg>
-              <input
-                type="text"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Tìm Hub, Tỉnh thành, Vùng miền..."
-              />
+        {showLeftPanel && (
+          <aside className="hq-map-sidebar-left">
+            <div className="hq-map-sidebar-head">
+              <span>Danh mục mạng lưới ({filteredHubs.length})</span>
+              <button
+                type="button"
+                className="hq-map-panel-close"
+                onClick={() => setShowLeftPanel(false)}
+                title="Thu gọn danh sách"
+              >
+                ⟨
+              </button>
             </div>
-          </div>
+            <div className="hq-map-sidebar-search">
+              <div className="hq-map-search-input-wrap">
+                <svg viewBox="0 0 24 24">
+                  <circle cx="11" cy="11" r="8" />
+                  <line x1="21" y1="21" x2="16.65" y2="16.65" />
+                </svg>
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Tìm nhanh Tỉnh, Phường, Mã Hub..."
+                />
+              </div>
+            </div>
 
-          <div className="hq-map-region-tabs">
-            <button
-              type="button"
-              className={`hq-map-region-tab ${selectedRegion === 'ALL' ? 'active' : ''}`}
-              onClick={() => setSelectedRegion('ALL')}
-            >
-              Tất cả ({allMasterItems.length})
-            </button>
-            <button
-              type="button"
-              className={`hq-map-region-tab ${selectedRegion === 'NORTH' ? 'active' : ''}`}
-              onClick={() => setSelectedRegion('NORTH')}
-            >
-              Miền Bắc
-            </button>
-            <button
-              type="button"
-              className={`hq-map-region-tab ${selectedRegion === 'CENTRAL' ? 'active' : ''}`}
-              onClick={() => setSelectedRegion('CENTRAL')}
-            >
-              Miền Trung
-            </button>
-            <button
-              type="button"
-              className={`hq-map-region-tab ${selectedRegion === 'SOUTH' ? 'active' : ''}`}
-              onClick={() => setSelectedRegion('SOUTH')}
-            >
-              Miền Nam
-            </button>
-          </div>
+            <div className="hq-map-region-tabs">
+              <button
+                type="button"
+                className={`hq-map-region-tab ${selectedRegion === 'ALL' ? 'active' : ''}`}
+                onClick={() => setSelectedRegion('ALL')}
+              >
+                Tất cả
+              </button>
+              <button
+                type="button"
+                className={`hq-map-region-tab ${selectedRegion === 'NORTH' ? 'active' : ''}`}
+                onClick={() => setSelectedRegion('NORTH')}
+              >
+                Bắc
+              </button>
+              <button
+                type="button"
+                className={`hq-map-region-tab ${selectedRegion === 'CENTRAL' ? 'active' : ''}`}
+                onClick={() => setSelectedRegion('CENTRAL')}
+              >
+                Trung
+              </button>
+              <button
+                type="button"
+                className={`hq-map-region-tab ${selectedRegion === 'SOUTH' ? 'active' : ''}`}
+                onClick={() => setSelectedRegion('SOUTH')}
+              >
+                Nam
+              </button>
+            </div>
 
-          <div className="hq-map-hub-list">
-            {isLoadingHubs ? (
-              <div style={{ padding: '20px', textAlign: 'center', color: '#64748b' }}>Đang tải dữ liệu mạng lưới...</div>
-            ) : (
-              filteredHubs.map((hub) => {
-                const isSelected = selectedHub?.code === hub.code;
-                const level = (hub as any).level ?? 2;
-                const poly = (hub as any).polygon || (hub as any).boundaryPolygon || [];
-                const vertices = poly.length;
+            <div className="hq-map-hub-list">
+              {isLoadingHubs ? (
+                <div style={{ padding: '20px', textAlign: 'center', color: '#64748b' }}>Đang tải dữ liệu mạng lưới...</div>
+              ) : (
+                filteredHubs.map((hub) => {
+                  const isSelected = selectedHub?.code === hub.code;
+                  const level = (hub as any).level ?? 2;
+                  const poly = (hub as any).polygon || (hub as any).boundaryPolygon || [];
+                  const vertices = poly.length;
 
-                return (
-                  <div
-                    key={hub.code}
-                    className={`hq-map-hub-item ${isSelected ? 'selected' : ''}`}
-                    onClick={() => {
-                      setSelectedHub(hub);
-                      if (poly.length >= 3 && mapRef.current) {
-                        const L = (window as any).L;
-                        if (L) {
-                          const bounds = L.polygon(poly).getBounds();
-                          mapRef.current.fitBounds(bounds, { padding: [40, 40] });
+                  return (
+                    <div
+                      key={hub.code}
+                      className={`hq-map-hub-item ${isSelected ? 'selected' : ''}`}
+                      onClick={() => {
+                        setSelectedHub(hub);
+                        setShowRightPanel(true);
+                        if (poly.length >= 3 && mapRef.current) {
+                          const L = (window as any).L;
+                          if (L) {
+                            const bounds = L.polygon(poly).getBounds();
+                            mapRef.current.fitBounds(bounds, { padding: [40, 40] });
+                          }
+                        } else if ((hub as any).latitude && (hub as any).longitude) {
+                          handleFlyTo((hub as any).latitude!, (hub as any).longitude!, level === 3 ? 15 : 11);
                         }
-                      } else if ((hub as any).latitude && (hub as any).longitude) {
-                        handleFlyTo((hub as any).latitude!, (hub as any).longitude!, level === 3 ? 15 : 11);
-                      }
-                    }}
-                  >
-                    <div className="hq-map-hub-item-left">
-                      <span className="hq-map-hub-item-name">{hub.name}</span>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                        <span className="hq-map-hub-item-code">{hub.code}</span>
-                        {vertices > 0 && (
-                          <span style={{ fontSize: '0.65rem', color: '#0284c7', background: '#e0f2fe', padding: '1px 5px', borderRadius: '4px', fontWeight: 600 }}>
-                            {vertices} đỉnh
-                          </span>
-                        )}
+                      }}
+                    >
+                      <div className="hq-map-hub-item-left">
+                        <span className="hq-map-hub-item-name">{hub.name}</span>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                          <span className="hq-map-hub-item-code">{hub.code}</span>
+                          {vertices > 0 && (
+                            <span style={{ fontSize: '0.65rem', color: '#0284c7', background: '#e0f2fe', padding: '1px 5px', borderRadius: '4px', fontWeight: 600 }}>
+                              {vertices} đỉnh
+                            </span>
+                          )}
+                        </div>
                       </div>
+                      <span className={`hq-map-hub-item-badge level-${level}`}>
+                        {level === 0 ? 'Quốc gia' : level === 1 ? 'Vùng' : level === 2 ? 'Tỉnh/TP' : 'Phường'}
+                      </span>
                     </div>
-                    <span className={`hq-map-hub-item-badge level-${level}`}>
-                      {level === 0 ? 'Quốc gia' : level === 1 ? 'Vùng' : level === 2 ? 'Tỉnh/TP' : 'Phường'}
-                    </span>
-                  </div>
-                );
-              })
-            )}
-          </div>
-        </aside>
+                  );
+                })
+              )}
+            </div>
+          </aside>
+        )}
 
         {/* Center: Leaflet Canvas */}
         <main className="hq-map-canvas-container">
           <div ref={mapContainerRef} className="hq-map-leaflet-mount" />
 
-          {/* Floating Order Simulation Widget */}
-          <div className="hq-map-simulator-panel">
-            <div className="hq-map-simulator-title">
-              <Crosshair size={16} style={{ color: '#0052cc' }} />
-              <span>Công Cụ Thử Nghiệm Bắt Đơn GPS (100% Bao Phủ)</span>
-            </div>
-            <p className="hq-map-simulator-desc">
-              Nhấp bất kỳ điểm nào trên lãnh thổ Việt Nam để kiểm tra thuật toán Ray Casting đa giác tự động phân bổ về Hub phụ trách.
-            </p>
-
-            {simResult ? (
-              <div className="hq-map-simulator-result">
-                <span className={`hq-map-sim-tag ${simResult.level === 3 ? 'matched-ward' : 'matched-province'}`}>
-                  {simResult.level === 3 ? 'ĐÃ KHỚP ĐA GIÁC PHƯỜNG (CẤP 3)' : 'ĐÃ KHỚP ĐA GIÁC TỈNH/THÀNH (CẤP 2)'}
-                </span>
-                <div className="hq-map-sim-hub-name">{simResult.matchedHubName}</div>
-                <div className="hq-map-sim-hub-code">Mã phụ trách: {simResult.matchedHubCode} (Cấp {simResult.level})</div>
-                <div className="hq-map-sim-coords">
-                  Tọa độ click: [{simResult.lat.toFixed(4)}, {simResult.lng.toFixed(4)}]
-                </div>
-                <div style={{ marginTop: '6px', fontSize: '0.74rem', color: simResult.level === 3 ? '#15803d' : '#0369a1', fontWeight: 600 }}>
-                  {simResult.reason}
-                </div>
-              </div>
-            ) : (
-              <div style={{ padding: '8px', textAlign: 'center', color: '#64748b', fontSize: '0.75rem' }}>
-                Chưa có điểm click. Hãy click vào bất kỳ đâu trên bản đồ Việt Nam!
-              </div>
+          {/* Floating Demo Quick-Focus Bar (Top-Center) */}
+          <div className="hq-map-quick-bar">
+            {!showLeftPanel && (
+              <button
+                type="button"
+                className="hq-map-quick-pill panel-toggle"
+                onClick={() => setShowLeftPanel(true)}
+              >
+                ☰ Danh mục
+              </button>
+            )}
+            {HQ_DEMO_FOCUSES.map((focus) => (
+              <button
+                key={focus.id}
+                type="button"
+                className={`hq-map-quick-pill ${activeFocusId === focus.id ? 'active' : ''}`}
+                onClick={() => handleQuickFocus(focus)}
+              >
+                {focus.label}
+              </button>
+            ))}
+            <button
+              type="button"
+              className={`hq-map-quick-pill ${showSimulator ? 'active' : ''}`}
+              onClick={() => setShowSimulator((prev) => !prev)}
+            >
+              <Crosshair size={13} />
+              Thử GPS
+            </button>
+            {!showRightPanel && (
+              <button
+                type="button"
+                className="hq-map-quick-pill panel-toggle"
+                onClick={() => setShowRightPanel(true)}
+              >
+                Chi tiết ⟩
+              </button>
             )}
           </div>
+
+          {/* Collapsible Floating Order Simulation Widget */}
+          {showSimulator && (
+            <div className="hq-map-simulator-panel">
+              <div className="hq-map-simulator-title">
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                  <Crosshair size={15} style={{ color: '#0052cc' }} />
+                  <span>Thử Nghiệm Bắt Đơn GPS (Ray Casting)</span>
+                </div>
+                <button
+                  type="button"
+                  className="hq-map-panel-close"
+                  onClick={() => setShowSimulator(false)}
+                >
+                  ✕
+                </button>
+              </div>
+              <p className="hq-map-simulator-desc">
+                Click bất kỳ điểm nào trên bản đồ để kiểm tra tự động phân bổ về Hub phụ trách.
+              </p>
+
+              {simResult ? (
+                <div className="hq-map-simulator-result">
+                  <span className={`hq-map-sim-tag ${simResult.level === 3 ? 'matched-ward' : 'matched-province'}`}>
+                    {simResult.level === 3 ? 'KHỚP ĐA GIÁC PHƯỜNG (CẤP 3)' : 'KHỚP ĐA GIÁC TỈNH/THÀNH (CẤP 2)'}
+                  </span>
+                  <div className="hq-map-sim-hub-name">{simResult.matchedHubName}</div>
+                  <div className="hq-map-sim-hub-code">Mã phụ trách: {simResult.matchedHubCode} (Cấp {simResult.level})</div>
+                  <div className="hq-map-sim-coords">
+                    Tọa độ: [{simResult.lat.toFixed(4)}, {simResult.lng.toFixed(4)}]
+                  </div>
+                  <div style={{ marginTop: '4px', fontSize: '0.73rem', color: simResult.level === 3 ? '#15803d' : '#0369a1', fontWeight: 600 }}>
+                    {simResult.reason}
+                  </div>
+                </div>
+              ) : (
+                <div style={{ padding: '6px', textAlign: 'center', color: '#64748b', fontSize: '0.74rem' }}>
+                  Nhấp chuột lên bản đồ để chấm điểm GPS thử nghiệm.
+                </div>
+              )}
+            </div>
+          )}
         </main>
 
         {/* Right Sidebar: Hub Inspector */}
-        <aside className="hq-map-sidebar-right">
-          <div className="hq-map-inspector-header">
-            <h2 className="hq-map-inspector-title">Thông Tin Chi Tiết Vùng / Hub</h2>
-            {selectedHub && (
-              <span className={`hq-map-hub-item-badge level-${(selectedHub as any).level ?? 2}`}>
-                {(selectedHub as any).level === 0
-                  ? 'Quốc gia'
-                  : (selectedHub as any).level === 1
-                  ? 'Vùng miền'
-                  : (selectedHub as any).level === 2
-                  ? 'Tỉnh/TP'
-                  : 'Bưu cục Phường'}
-              </span>
-            )}
-          </div>
+        {showRightPanel && (
+          <aside className="hq-map-sidebar-right">
+            <div className="hq-map-inspector-header">
+              <h2 className="hq-map-inspector-title">Chi Tiết Vùng / Hub</h2>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                {selectedHub && (
+                  <span className={`hq-map-hub-item-badge level-${(selectedHub as any).level ?? 2}`}>
+                    {(selectedHub as any).level === 0
+                      ? 'Quốc gia'
+                      : (selectedHub as any).level === 1
+                      ? 'Vùng'
+                      : (selectedHub as any).level === 2
+                      ? 'Tỉnh/TP'
+                      : 'Phường'}
+                  </span>
+                )}
+                <button
+                  type="button"
+                  className="hq-map-panel-close"
+                  onClick={() => setShowRightPanel(false)}
+                  title="Thu gọn bảng chi tiết"
+                >
+                  ⟩
+                </button>
+              </div>
+            </div>
 
           {selectedHub ? (
             <>
@@ -867,6 +1001,7 @@ export function HqNetworkGeofenceMapPage(): React.JSX.Element {
             </div>
           )}
         </aside>
+        )}
       </div>
     </div>
   );

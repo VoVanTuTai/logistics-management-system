@@ -2,9 +2,20 @@ import { MutationCache, QueryCache, QueryClient } from '@tanstack/react-query';
 
 import { useAppStore } from './appStore';
 
+function isNetworkErrorLike(error: unknown): boolean {
+  if (!error || typeof error !== 'object') {
+    return false;
+  }
+  const record = error as { isNetworkError?: unknown; status?: unknown; name?: unknown };
+  return record.isNetworkError === true || (record.name === 'ApiClientError' && record.status === null);
+}
+
 export const queryClient = new QueryClient({
   queryCache: new QueryCache({
     onError: (error) => {
+      if (isNetworkErrorLike(error) || useAppStore.getState().isOffline) {
+        return;
+      }
       useAppStore
         .getState()
         .setGlobalError(
@@ -20,6 +31,9 @@ export const queryClient = new QueryClient({
       useAppStore.getState().clearGlobalLoading();
     },
     onError: (error) => {
+      if (isNetworkErrorLike(error) || useAppStore.getState().isOffline) {
+        return;
+      }
       useAppStore
         .getState()
         .setGlobalError(
@@ -33,7 +47,7 @@ export const queryClient = new QueryClient({
       staleTime: 60_000,
       gcTime: 5 * 60_000,
       refetchOnWindowFocus: false,
-      refetchOnReconnect: false,
+      refetchOnReconnect: true,
     },
     mutations: {
       retry: 0,

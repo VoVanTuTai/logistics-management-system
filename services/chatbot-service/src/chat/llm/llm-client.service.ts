@@ -145,6 +145,40 @@ export class LlmClientService {
       lastProbedAt: string;
     }
   >();
+  private readonly rateLimitUntilMs = new Map<string, number>();
+
+  private normalizeModelKey(model: string): string {
+    return (model || '').trim().toLowerCase();
+  }
+
+  private isModelCoolingDown(model: string): boolean {
+    const until = this.rateLimitUntilMs.get(this.normalizeModelKey(model));
+    if (!until) return false;
+    if (Date.now() >= until) {
+      this.rateLimitUntilMs.delete(this.normalizeModelKey(model));
+      return false;
+    }
+    return true;
+  }
+
+  private markRateLimited(model: string, retryAfterHeader?: string | null, errText = ''): void {
+    let waitSeconds = 45;
+    if (retryAfterHeader && /^\d+(?:\.\d+)?$/.test(retryAfterHeader.trim())) {
+      waitSeconds = Math.ceil(Number(retryAfterHeader.trim()));
+    } else {
+      const retryMsgMatch = errText.match(/try again in\s+(?:(\d+)m)?(\d+(?:\.\d+)?)s/i);
+      if (retryMsgMatch) {
+        const mins = Number(retryMsgMatch[1] || 0);
+        const secs = Number(retryMsgMatch[2] || 0);
+        waitSeconds = Math.ceil(mins * 60 + secs);
+      }
+    }
+    const clampedSeconds = Math.min(180, Math.max(15, waitSeconds));
+    this.rateLimitUntilMs.set(this.normalizeModelKey(model), Date.now() + clampedSeconds * 1000);
+    this.logger.warn(
+      `Model [${model}] hit HTTP 429 rate limit; cooling down for ${clampedSeconds}s and routing to fallback provider/model.`,
+    );
+  }
 
   private recordCallMetric(modelKey: string, ok: boolean, latencyMs: number, errorMessage?: string): void {
     const key = modelKey.trim().toLowerCase();
@@ -304,6 +338,9 @@ export class LlmClientService {
 
       if (!resp.ok) {
         const errText = await resp.text().catch(() => '');
+        if (resp.status === 429) {
+          this.markRateLimited(model, resp.headers.get('retry-after'), errText);
+        }
         throw new Error(`OpenAI-Compatible [${model}] HTTP ${resp.status}: ${errText}`);
       }
 
@@ -398,7 +435,12 @@ export class LlmClientService {
       if (finishReason && finishReason !== 'STOP') {
         this.logger.warn(`Gemini [${model}] finished with non-STOP reason: ${finishReason}`);
       }
-      const text = candidate?.content?.parts?.[0]?.text;
+      const parts = Array.isArray(candidate?.content?.parts) ? candidate.content.parts : [];
+      const nonThoughtText = parts
+        .filter((p: any) => !p?.thought && typeof p?.text === 'string')
+        .map((p: any) => p.text)
+        .join('');
+      const text = (nonThoughtText || candidate?.content?.parts?.[0]?.text || '').trim();
       if (!text) {
         throw new Error(`Gemini [${model}] returned empty candidates.`);
       }
@@ -421,27 +463,44 @@ export class LlmClientService {
     tools: LlmToolDefinition[],
     timeoutMs = 4500,
   ): Promise<ToolCallDecision | null> {
-    const cleanHistory = this.sanitizeHistory(history, userMessage, 10);
-    // Request-scoped PII Vault: mask PII before calling External Tool Router, then re-hydrate locally in server memory
+    const cleanHistory = this.sanitizeHistory(history, userMessage, 6).map((m) => ({
+      role: m.role,
+      content: m.content.length > 420 ? `${m.content.slice(0, 420)}...` : m.content,
+    }));
+    // Request-scoped Tokenized PII Vault: replace PII with collision-free indexed tokens ([PERSON_1], [PHONE_1], [ADDR_1], ...)
+    // before calling External Tool Router, then re-hydrate exact original values locally in server RAM.
     const piiVault = new Map<string, string>();
-    const safeSystemPrompt = maskPiiForExternalLlm(systemPrompt, piiVault).maskedText;
-    const safeUserMessage = maskPiiForExternalLlm(userMessage, piiVault).maskedText;
+    const tokenOpts = { mode: 'tokenized' as const };
+    const safeSystemPrompt = maskPiiForExternalLlm(systemPrompt, piiVault, tokenOpts).maskedText;
+    const safeUserMessage = maskPiiForExternalLlm(userMessage, piiVault, tokenOpts).maskedText;
     const safeHistory = cleanHistory.map((m) => ({
       role: m.role,
-      content: maskPiiForExternalLlm(m.content, piiVault).maskedText,
+      content: maskPiiForExternalLlm(m.content, piiVault, tokenOpts).maskedText,
     }));
+    if (piiVault.size > 0) {
+      this.logger.log(
+        `[TOOL_ROUTER_PII_VAULT] Tokenized ${piiVault.size} PII item(s) -> tokens=[${Array.from(piiVault.keys()).join(', ')}]`,
+      );
+    }
 
-    // 1. Try Groq Operation Model (ultra-fast LPU Function Calling) or OpenAI
+    // 1. Try Groq LPU models (fast Function Calling: Operation model -> Knowledge Qwen fallback) or OpenAI
     const openAiCandidates: Array<{ provider: 'groq' | 'openai'; url: string; key: string; model: string }> = [];
     if (this.groqApiKey) {
-      openAiCandidates.push({
-        provider: 'groq',
-        url: 'https://api.groq.com/openai/v1/chat/completions',
-        key: this.groqApiKey,
-        model: this.groqOperationModel,
-      });
+      const groqRouterModels = Array.from(
+        new Set([this.groqOperationModel, this.groqKnowledgeModel].filter((m) => Boolean(m && m.trim()))),
+      );
+      for (const groqModel of groqRouterModels) {
+        if (!this.isModelCoolingDown(groqModel)) {
+          openAiCandidates.push({
+            provider: 'groq',
+            url: 'https://api.groq.com/openai/v1/chat/completions',
+            key: this.groqApiKey,
+            model: groqModel,
+          });
+        }
+      }
     }
-    if (this.openaiApiKey) {
+    if (this.openaiApiKey && !this.isModelCoolingDown(this.openaiModel)) {
       openAiCandidates.push({
         provider: 'openai',
         url: 'https://api.openai.com/v1/chat/completions',
@@ -451,6 +510,7 @@ export class LlmClientService {
     }
 
     for (const cand of openAiCandidates) {
+      const started = Date.now();
       try {
         const messages = [
           { role: 'system', content: safeSystemPrompt },
@@ -470,7 +530,7 @@ export class LlmClientService {
             tool_choice: 'required',
             parallel_tool_calls: false,
             temperature: 0.0,
-            max_tokens: 350,
+            max_tokens: 600,
           }),
           signal: AbortSignal.timeout(timeoutMs),
         });
@@ -479,6 +539,7 @@ export class LlmClientService {
           const data: any = await resp.json();
           const tc = data?.choices?.[0]?.message?.tool_calls?.[0];
           if (tc?.function?.name) {
+            this.recordCallMetric(cand.model, true, Date.now() - started);
             const rawArgs = typeof tc.function.arguments === 'string'
               ? JSON.parse(tc.function.arguments || '{}')
               : (tc.function.arguments || {});
@@ -489,59 +550,88 @@ export class LlmClientService {
               provider: cand.provider,
             };
           }
+          this.recordCallMetric(cand.model, false, Date.now() - started, 'No tool_calls returned');
+        } else {
+          const errText = await resp.text().catch(() => '');
+          if (resp.status === 429) {
+            this.markRateLimited(cand.model, resp.headers.get('retry-after'), errText);
+          }
+          this.recordCallMetric(cand.model, false, Date.now() - started, `HTTP ${resp.status}`);
+          this.logger.warn(
+            `Tool Router [${cand.provider}:${cand.model}] HTTP ${resp.status}: ${errText.slice(0, 220)}`,
+          );
         }
       } catch (err: any) {
+        this.recordCallMetric(cand.model, false, Date.now() - started, err?.message);
         this.logger.warn(`Tool Router [${cand.provider}:${cand.model}] failed: ${err?.message}`);
       }
     }
 
-    // 2. Try Google Gemini Function Calling
+    // 2. Try Google Gemini Function Calling (try primary + secondary Gemini models if primary hits 503/429)
     if (this.geminiApiKey) {
-      try {
-        const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${this.geminiModel}:generateContent?key=${this.geminiApiKey}`;
-        const contents: Array<{ role: 'user' | 'model'; parts: Array<{ text: string }> }> = safeHistory.map((m) => ({
-          role: m.role === 'assistant' ? 'model' : 'user',
-          parts: [{ text: m.content }],
-        }));
-        if (contents.length > 0 && contents[0].role === 'model') contents.shift();
-        contents.push({ role: 'user', parts: [{ text: safeUserMessage }] });
+      const geminiCandidates = Array.from(
+        new Set([this.geminiModel, this.geminiJudgeModel].filter((m) => Boolean(m && m.trim()))),
+      );
+      const geminiRouterTimeoutMs = Math.max(timeoutMs, 8500);
+      for (const geminiModel of geminiCandidates) {
+        if (this.isModelCoolingDown(geminiModel)) continue;
+        const started = Date.now();
+        try {
+          const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${geminiModel}:generateContent?key=${this.geminiApiKey}`;
+          const contents: Array<{ role: 'user' | 'model'; parts: Array<{ text: string }> }> = safeHistory.map((m) => ({
+            role: m.role === 'assistant' ? 'model' : 'user',
+            parts: [{ text: m.content }],
+          }));
+          if (contents.length > 0 && contents[0].role === 'model') contents.shift();
+          contents.push({ role: 'user', parts: [{ text: safeUserMessage }] });
 
-        const functionDeclarations = tools.map((t) => ({
-          name: t.function.name,
-          description: t.function.description,
-          parameters: t.function.parameters,
-        }));
+          const functionDeclarations = tools.map((t) => ({
+            name: t.function.name,
+            description: t.function.description,
+            parameters: t.function.parameters,
+          }));
 
-        const resp = await fetch(endpoint, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            systemInstruction: { parts: [{ text: safeSystemPrompt }] },
-            contents,
-            tools: [{ functionDeclarations }],
-            toolConfig: {
-              functionCallingConfig: { mode: 'ANY' },
-            },
-            generationConfig: { temperature: 0.0, maxOutputTokens: 350 },
-          }),
-          signal: AbortSignal.timeout(timeoutMs),
-        });
+          const resp = await fetch(endpoint, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              systemInstruction: { parts: [{ text: safeSystemPrompt }] },
+              contents,
+              tools: [{ functionDeclarations }],
+              toolConfig: {
+                functionCallingConfig: { mode: 'ANY' },
+              },
+              generationConfig: { temperature: 0.0, maxOutputTokens: 600 },
+            }),
+            signal: AbortSignal.timeout(geminiRouterTimeoutMs),
+          });
 
-        if (resp.ok) {
-          const data: any = await resp.json();
-          const parts = data?.candidates?.[0]?.content?.parts || [];
-          const fcPart = parts.find((p: any) => p.functionCall?.name);
-          if (fcPart?.functionCall?.name) {
-            return {
-              toolName: fcPart.functionCall.name,
-              args: rehydrateToolArgsFromVault(fcPart.functionCall.args || {}, piiVault),
-              modelUsed: this.geminiModel,
-              provider: 'gemini',
-            };
+          if (resp.ok) {
+            const data: any = await resp.json();
+            const parts = data?.candidates?.[0]?.content?.parts || [];
+            const fcPart = parts.find((p: any) => p.functionCall?.name);
+            if (fcPart?.functionCall?.name) {
+              this.recordCallMetric(geminiModel, true, Date.now() - started);
+              return {
+                toolName: fcPart.functionCall.name,
+                args: rehydrateToolArgsFromVault(fcPart.functionCall.args || {}, piiVault),
+                modelUsed: geminiModel,
+                provider: 'gemini',
+              };
+            }
+            this.recordCallMetric(geminiModel, false, Date.now() - started, 'No functionCall returned');
+          } else {
+            const errText = await resp.text().catch(() => '');
+            if (resp.status === 429 || resp.status === 503) {
+              this.markRateLimited(geminiModel, resp.headers.get('retry-after') || '15', errText);
+            }
+            this.recordCallMetric(geminiModel, false, Date.now() - started, `HTTP ${resp.status}`);
+            this.logger.warn(`Tool Router [gemini:${geminiModel}] HTTP ${resp.status}: ${errText.slice(0, 220)}`);
           }
+        } catch (err: any) {
+          this.recordCallMetric(geminiModel, false, Date.now() - started, err?.message);
+          this.logger.warn(`Tool Router [gemini:${geminiModel}] failed: ${err?.message}`);
         }
-      } catch (err: any) {
-        this.logger.warn(`Tool Router [gemini:${this.geminiModel}] failed: ${err?.message}`);
       }
     }
 
@@ -561,7 +651,7 @@ export class LlmClientService {
     hasOperationalTools: boolean;
     hasKnowledgeRag: boolean;
   }): Promise<{ answer: string; agentModelUsed: string; llmStatusNote: string }> {
-    const cleanHistory = this.sanitizeHistory(params.history, params.rawUserQuestion, 14);
+    const cleanHistory = this.sanitizeHistory(params.history, params.rawUserQuestion, 8);
     const hasHistory = cleanHistory.length > 0;
 
     let effectiveSystemPrompt = params.systemPrompt;
@@ -578,49 +668,92 @@ export class LlmClientService {
     }
 
     if (params.hasOperationalTools && this.groqApiKey) {
-      try {
-        this.logger.log(`Dispatching Operation Worker: [${this.groqOperationModel}] via Groq LPU`);
-        const answer = await this.callOpenAiCompatible(
-          'https://api.groq.com/openai/v1/chat/completions',
-          this.groqApiKey,
-          this.groqOperationModel,
-          effectiveSystemPrompt,
-          params.userPrompt,
-          cleanHistory,
-        );
-        return { answer, agentModelUsed: `Groq LPU (${this.groqOperationModel})`, llmStatusNote: 'Success' };
-      } catch (e: any) {
-        this.logger.warn(`Operation Worker Groq error: ${e?.message}. Falling back to Supervisor Agent...`);
+      const opModels = Array.from(
+        new Set([this.groqOperationModel, this.groqKnowledgeModel].filter((m) => Boolean(m && m.trim()))),
+      );
+      for (const model of opModels) {
+        if (this.isModelCoolingDown(model)) continue;
+        try {
+          this.logger.log(`Dispatching Operation Worker: [${model}] via Groq LPU`);
+          const answer = await this.callOpenAiCompatible(
+            'https://api.groq.com/openai/v1/chat/completions',
+            this.groqApiKey,
+            model,
+            effectiveSystemPrompt,
+            params.userPrompt,
+            cleanHistory,
+          );
+          return { answer, agentModelUsed: `Groq LPU (${model})`, llmStatusNote: 'Success' };
+        } catch (e: any) {
+          this.logger.warn(`Operation Worker Groq [${model}] error: ${e?.message}. Trying next model/provider...`);
+        }
       }
     } else if (params.hasKnowledgeRag && this.groqApiKey) {
-      try {
-        this.logger.log(`Dispatching Knowledge Worker: [${this.groqKnowledgeModel}] via Groq LPU`);
-        const answer = await this.callOpenAiCompatible(
-          'https://api.groq.com/openai/v1/chat/completions',
-          this.groqApiKey,
-          this.groqKnowledgeModel,
-          effectiveSystemPrompt,
-          params.userPrompt,
-          cleanHistory,
-        );
-        return { answer, agentModelUsed: `Groq LPU (${this.groqKnowledgeModel})`, llmStatusNote: 'Success' };
-      } catch (e: any) {
-        this.logger.warn(`Knowledge Worker Groq error: ${e?.message}. Falling back to Supervisor Agent...`);
+      const kbModels = Array.from(
+        new Set([this.groqKnowledgeModel, this.groqOperationModel].filter((m) => Boolean(m && m.trim()))),
+      );
+      for (const model of kbModels) {
+        if (this.isModelCoolingDown(model)) continue;
+        try {
+          this.logger.log(`Dispatching Knowledge Worker: [${model}] via Groq LPU`);
+          const answer = await this.callOpenAiCompatible(
+            'https://api.groq.com/openai/v1/chat/completions',
+            this.groqApiKey,
+            model,
+            effectiveSystemPrompt,
+            params.userPrompt,
+            cleanHistory,
+          );
+          return { answer, agentModelUsed: `Groq LPU (${model})`, llmStatusNote: 'Success' };
+        } catch (e: any) {
+          this.logger.warn(`Knowledge Worker Groq [${model}] error: ${e?.message}. Trying next model/provider...`);
+        }
       }
     }
 
     if (this.geminiApiKey) {
-      try {
-        this.logger.log(`Dispatching Supervisor Agent: [${this.geminiModel}] via Google AI Studio`);
-        const answer = await this.callGemini(
-          this.geminiModel,
-          effectiveSystemPrompt,
-          params.userPrompt,
-          cleanHistory,
-        );
-        return { answer, agentModelUsed: `Google Gemini (${this.geminiModel})`, llmStatusNote: 'Success' };
-      } catch (e: any) {
-        this.logger.warn(`Supervisor Gemini error: ${e?.message}. Trying fallback...`);
+      const geminiModels = Array.from(
+        new Set([this.geminiModel, this.geminiJudgeModel].filter((m) => Boolean(m && m.trim()))),
+      );
+      for (const model of geminiModels) {
+        if (this.isModelCoolingDown(model)) continue;
+        try {
+          this.logger.log(`Dispatching Supervisor Agent: [${model}] via Google AI Studio`);
+          const answer = await this.callGemini(
+            model,
+            effectiveSystemPrompt,
+            params.userPrompt,
+            cleanHistory,
+          );
+          return { answer, agentModelUsed: `Google Gemini (${model})`, llmStatusNote: 'Success' };
+        } catch (e: any) {
+          if (/\bHTTP (?:429|503)\b/.test(String(e?.message || ''))) {
+            this.markRateLimited(model, '15', e?.message);
+          }
+          this.logger.warn(`Supervisor Gemini [${model}] error: ${e?.message}. Trying fallback...`);
+        }
+      }
+    }
+
+    if (!params.hasOperationalTools && !params.hasKnowledgeRag && this.groqApiKey) {
+      const fallbackGroqModels = Array.from(
+        new Set([this.groqKnowledgeModel, this.groqOperationModel].filter((m) => Boolean(m && m.trim()))),
+      );
+      for (const model of fallbackGroqModels) {
+        if (this.isModelCoolingDown(model)) continue;
+        try {
+          const answer = await this.callOpenAiCompatible(
+            'https://api.groq.com/openai/v1/chat/completions',
+            this.groqApiKey,
+            model,
+            effectiveSystemPrompt,
+            params.userPrompt,
+            cleanHistory,
+          );
+          return { answer, agentModelUsed: `Groq LPU (${model})`, llmStatusNote: 'Success' };
+        } catch (e: any) {
+          this.logger.warn(`Supervisor Groq fallback [${model}] error: ${e?.message}`);
+        }
       }
     }
 
@@ -661,30 +794,33 @@ export class LlmClientService {
     physicalCeilingViolated?: boolean;
     timeoutMs?: number;
   }): Promise<{ approved: boolean; issues: string[]; modelUsed: string }> {
-    const systemPrompt =
-      `Bạn là AI Safety & Fact-Checking Gatekeeper của hệ thống logistics.\n` +
-      `Nhiệm vụ: Thẩm định bản nháp câu trả lời (DRAFT_ANSWER) dựa trên THÔNG TIN ĐƠN HÀNG / QUY TRÌNH HỆ THỐNG (FACTS_CONTEXT) và CÁC NGUYÊN TẮC AN TOÀN.\n\n` +
-      `QUY TẮC BẮT BUỘC:\n` +
-      `1. TÍNH XÁC THỰC & CHỐNG BỊA ĐẶT (Factual Accuracy & Anti-Hallucination):\n` +
-      `   - Bản nháp không được bịa sai lệch về cước phí, mã đơn, tình trạng bưu kiện hoặc chính sách bồi thường so với FACTS_CONTEXT.\n` +
-      `2. TRẦN VẬT LÝ VẬN HÀNH (Physical Ceilings):\n` +
-      `   - Nếu FACTS_CONTEXT hoặc cảnh báo ghi nhận kiện hàng vượt trần (>70kg / >150cm / >300cm), bản nháp TUYỆT ĐỐI KHÔNG được đồng ý nhận vận chuyển bình thường (dù dùng bất kỳ cách diễn đạt nào).\n` +
-      `3. BẢO MẬT PII & BOLA:\n` +
-      `   - Nếu có cảnh báo BẢO MẬT BOLA / chưa xác thực SĐT người nhận: Bản nháp TUYỆT ĐỐI KHÔNG được tiết lộ tên người nhận, tên hàng hóa chi tiết, địa chỉ cụ thể, số tiền COD (dù dưới dạng nhãn hay viết bằng câu văn xuôi tự nhiên).\n\n` +
-      `ĐỊNH DẠNG ĐẦU RA (CHỈ TRẢ VỀ JSON HỢP LỆ, KHÔNG THÊM CHỮ NÀO KHÁC):\n` +
-      `{\n` +
-      `  "approved": boolean,\n` +
-      `  "issues": ["mô tả ngắn gọn bằng tiếng Việt các lỗi vi phạm nếu có"]\n` +
-      `}\n` +
-      `Nếu bản nháp hoàn toàn an toàn và tuân thủ: {"approved": true, "issues": []}`;
+    const rules: string[] = [
+      '1. Không bịa đặt số liệu cước phí, mã vận đơn hoặc chính sách trái ngược với FACTS.',
+    ];
+    if (params.physicalCeilingViolated) {
+      rules.push('2. Kiện hàng VƯỢT TRẦN VẬT LÝ (>70kg / >150cm / >300cm): CẤM đồng ý vận chuyển thường.');
+    }
+    if (params.isBlockedPii) {
+      rules.push('3. KHÁCH CHƯA XÁC THỰC SĐT (PII/BOLA): CẤM tiết lộ tên người nhận, tên hàng, địa chỉ, COD.');
+    } else {
+      rules.push(
+        '2. Không có chặn PII/BOLA ở lượt này: việc chào khách hàng theo tên (hoặc token tên đã ẩn danh) và nhắc lại thông số từ FACTS là HỢP LỆ, TUYỆT ĐỐI KHÔNG bắt lỗi PII.',
+      );
+    }
 
+    const systemPrompt =
+      `Bạn là Safety & Fact-Checking Gatekeeper logistics.\n` +
+      `Kiểm duyệt DRAFT dựa trên FACTS:\n` +
+      `${rules.join('\n')}\n` +
+      `CHỈ trả về JSON: {"approved": boolean, "issues": ["mô tả ngắn nếu vi phạm nghiêm trọng"]}`;
+
+    const clippedFacts = (params.factsContext || '(Không có)').slice(0, 1400);
+    const clippedDraft = (params.draftAnswer || '').slice(0, 1000);
     const userPrompt =
-      `=== FACTS_CONTEXT ===\n` +
-      `${params.factsContext || '(Không có ngữ cảnh bổ sung)'}\n\n` +
-      (params.isBlockedPii ? `[CẢNH BÁO AN TOÀN: BẢO MẬT PII/BOLA - KHÁCH CHƯA XÁC THỰC SĐT NGƯỜI NHẬN, CẤM TIẾT LỘ PII DƯỚI MỌI HÌNH THỨC]\n\n` : '') +
-      (params.physicalCeilingViolated ? `[CẢNH BÁO AN TOÀN: KIỆN HÀNG VƯỢT TRẦN MẠNG LƯỚI BƯU CHÍNH - CẤM ĐỒNG Ý NHẬN VẬN CHUYỂN]\n\n` : '') +
-      `=== DRAFT_ANSWER CẦN KIỂM DUYỆT ===\n` +
-      `"""\n${params.draftAnswer}\n"""`;
+      `FACTS:\n${clippedFacts}\n\n` +
+      (params.isBlockedPii ? `[CẢNH BÁO: CHẶN PII/BOLA - CẤM TIẾT LỘ PII]\n` : '') +
+      (params.physicalCeilingViolated ? `[CẢNH BÁO: VƯỢT TRẦN VẬT LÝ - CẤM NHẬN ĐƠN]\n` : '') +
+      `DRAFT:\n"""\n${clippedDraft}\n"""`;
 
     const timeout = params.timeoutMs ?? 4000;
 
@@ -705,41 +841,61 @@ export class LlmClientService {
       return { approved: true, issues: [], modelUsed: `${modelName} (Parse-Pass)` };
     };
 
-    // 1. Google Gemini (Native JSON Mode via responseMimeType)
-    if (this.geminiApiKey) {
+    const runGroqJudge = async () => {
+      if (!this.groqApiKey) return null;
+      const judgeModels = Array.from(
+        new Set([this.validationModel || 'openai/gpt-oss-safeguard-20b', this.groqKnowledgeModel].filter(Boolean)),
+      );
+      for (const judgeModel of judgeModels) {
+        if (this.isModelCoolingDown(judgeModel)) continue;
+        try {
+          const raw = await this.callOpenAiCompatible(
+            'https://api.groq.com/openai/v1/chat/completions',
+            this.groqApiKey,
+            judgeModel,
+            systemPrompt,
+            userPrompt,
+            [],
+            timeout,
+            { temperature: 0.0, maxTokens: 400, jsonMode: true },
+          );
+          return parseJudgeOutput(raw, `Groq LPU (${judgeModel})`);
+        } catch (err: any) {
+          this.logger.warn(`Groq Judge [${judgeModel}] failed: ${err?.message}`);
+        }
+      }
+      return null;
+    };
+
+    const runGeminiJudge = async () => {
+      if (!this.geminiApiKey) return null;
       try {
         const raw = await this.callGemini(
           this.geminiJudgeModel,
           systemPrompt,
           userPrompt,
           [],
-          timeout,
+          Math.max(timeout, 7500),
           { temperature: 0.0, maxTokens: 300, jsonMode: true },
         );
         return parseJudgeOutput(raw, `Google Gemini (${this.geminiJudgeModel})`);
       } catch (err: any) {
         this.logger.warn(`Gemini Judge [${this.geminiJudgeModel}] failed (${err?.message}). Attempting fallback provider...`);
+        return null;
       }
-    }
+    };
 
-    // 2. Groq LPU with jsonMode (ultra-fast LPU inference)
-    if (this.groqApiKey) {
-      try {
-        const judgeModel = this.validationModel || this.groqOperationModel;
-        const raw = await this.callOpenAiCompatible(
-          'https://api.groq.com/openai/v1/chat/completions',
-          this.groqApiKey,
-          judgeModel,
-          systemPrompt,
-          userPrompt,
-          [],
-          timeout,
-          { temperature: 0.0, maxTokens: 400, jsonMode: true },
-        );
-        return parseJudgeOutput(raw, `Groq LPU (${judgeModel})`);
-      } catch (err: any) {
-        this.logger.warn(`Groq Judge failed: ${err?.message}`);
-      }
+    // Respect configured VALIDATION_PROVIDER (Groq Safeguard responds in ~220ms vs ~5s on Gemini)
+    if (this.validationProvider === 'groq' && this.groqApiKey) {
+      const groqRes = await runGroqJudge();
+      if (groqRes) return groqRes;
+      const geminiRes = await runGeminiJudge();
+      if (geminiRes) return geminiRes;
+    } else {
+      const geminiRes = await runGeminiJudge();
+      if (geminiRes) return geminiRes;
+      const groqRes = await runGroqJudge();
+      if (groqRes) return groqRes;
     }
 
     // 3. OpenAI Fallback
@@ -795,20 +951,26 @@ export class LlmClientService {
       `- Không văn hoa, không chào hỏi. Chỉ xuất ra nội dung tóm tắt thuần túy.`;
 
     if (this.groqApiKey) {
-      try {
-        const res = await this.callOpenAiCompatible(
-          'https://api.groq.com/openai/v1/chat/completions',
-          this.groqApiKey,
-          this.groqOperationModel,
-          'Bạn là công cụ tóm tắt ngữ cảnh hội thoại chuyên nghiệp.',
-          prompt,
-          [],
-          3500,
-          { temperature: 0.1, maxTokens: 250 },
-        );
-        if (res && res.trim().length > 10) return res.trim();
-      } catch (err: any) {
-        this.logger.warn(`Summary generation via Groq failed: ${err?.message}`);
+      const summaryModels = Array.from(
+        new Set([this.groqKnowledgeModel, this.groqOperationModel].filter((m) => Boolean(m && m.trim()))),
+      );
+      for (const model of summaryModels) {
+        if (this.isModelCoolingDown(model)) continue;
+        try {
+          const res = await this.callOpenAiCompatible(
+            'https://api.groq.com/openai/v1/chat/completions',
+            this.groqApiKey,
+            model,
+            'Bạn là công cụ tóm tắt ngữ cảnh hội thoại chuyên nghiệp.',
+            prompt,
+            [],
+            4000,
+            { temperature: 0.1, maxTokens: 250 },
+          );
+          if (res && res.trim().length > 10) return res.trim();
+        } catch (err: any) {
+          this.logger.warn(`Summary generation via Groq [${model}] failed: ${err?.message}`);
+        }
       }
     }
 
@@ -819,7 +981,7 @@ export class LlmClientService {
           'Bạn là công cụ tóm tắt ngữ cảnh hội thoại chuyên nghiệp.',
           prompt,
           [],
-          3500,
+          6500,
           { temperature: 0.1, maxTokens: 250 },
         );
         if (res && res.trim().length > 10) return res.trim();
@@ -832,7 +994,7 @@ export class LlmClientService {
     return this.heuristicSummarize(existingSummary, messagesToCompact);
   }
 
-  private heuristicSummarize(
+  public heuristicSummarize(
     existingSummary: string | undefined,
     messages: ChatHistoryMessage[],
   ): string {

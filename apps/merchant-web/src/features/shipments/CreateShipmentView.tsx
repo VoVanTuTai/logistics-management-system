@@ -11,6 +11,11 @@ import type {
 } from '../../types';
 import { formatCurrency, formatDate } from '../../api';
 import { normalizeCreateForm } from '../../utils/shipment.utils';
+import type { BulkImportRow } from '../../utils/excelShipmentImporter';
+import {
+  BulkExcelImportPanel,
+  type BulkCreateSingleResult,
+} from './BulkExcelImportPanel';
 
 export interface CreateShipmentViewProps {
   hubLocations: HubLocationOption[];
@@ -45,6 +50,10 @@ export interface CreateShipmentViewProps {
   quoteCreateShipmentFee: () => void | Promise<void>;
   saveDraft: () => void;
   submitCreateShipment: (requestPickupNow: boolean) => void | Promise<void>;
+  onCreateBulkRow: (row: BulkImportRow) => Promise<BulkCreateSingleResult>;
+  onCreateBulkPickup: (shipmentCodes: string[]) => Promise<string | null>;
+  onPrintCreatedCodes: (shipmentCodes: string[]) => void;
+  onOpenTopupModal: () => void;
   onNavigateView: (view: ViewId) => void;
   findHubByCode: (locations: HubLocationOption[], code?: string | null) => HubLocationOption | null;
 }
@@ -79,12 +88,76 @@ export function CreateShipmentView({
   quoteCreateShipmentFee,
   saveDraft,
   submitCreateShipment,
+  onCreateBulkRow,
+  onCreateBulkPickup,
+  onPrintCreatedCodes,
+  onOpenTopupModal,
   onNavigateView,
   findHubByCode,
 }: CreateShipmentViewProps): React.JSX.Element {
   const [showPickupContractDetails, setShowPickupContractDetails] = React.useState(false);
+  const [createMode, setCreateMode] = React.useState<'single' | 'bulk'>('single');
 
   return (
+    <div className="create-shipment-wrapper">
+      {/* MODE SWITCHER: TẠO ĐƠN LẺ / NHẬP EXCEL HÀNG LOẠT */}
+      <div className="create-mode-bar">
+        <div className="create-mode-switcher" role="tablist" aria-label="Chế độ tạo vận đơn">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={createMode === 'single'}
+            className={`create-mode-tab ${createMode === 'single' ? 'create-mode-tab--active' : ''}`}
+            onClick={() => setCreateMode('single')}
+          >
+            <span className="material-symbols-outlined" style={{ fontSize: '18px' }}>
+              edit_document
+            </span>
+            <span>Tạo đơn lẻ</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={createMode === 'bulk'}
+            className={`create-mode-tab ${createMode === 'bulk' ? 'create-mode-tab--active' : ''}`}
+            onClick={() => setCreateMode('bulk')}
+          >
+            <span className="material-symbols-outlined" style={{ fontSize: '18px' }}>
+              upload_file
+            </span>
+            <span>Nhập Excel hàng loạt</span>
+            <span className="create-mode-badge">Excel / CSV</span>
+          </button>
+        </div>
+
+        <div className="create-mode-bar__meta">
+          <span className="material-symbols-outlined" style={{ fontSize: '16px', color: '#0052cc' }}>
+            warehouse
+          </span>
+          <span>
+            Kho gửi cố định:{' '}
+            <strong>
+              {lockedSenderHub
+                ? `${lockedSenderHub.hubName} (${lockedSenderHub.hubCode})`
+                : 'Chưa gán bưu cục'}
+            </strong>
+          </span>
+        </div>
+      </div>
+
+      {createMode === 'bulk' ? (
+        <BulkExcelImportPanel
+          hubLocations={hubLocations}
+          lockedSenderHub={lockedSenderHub}
+          isNegativeBalanceLocked={insights.isNegativeBalanceLocked}
+          netBalance={insights.netBalance}
+          onCreateSingleRow={onCreateBulkRow}
+          onCreateBulkPickup={onCreateBulkPickup}
+          onPrintCreatedCodes={onPrintCreatedCodes}
+          onNavigateShipments={() => onNavigateView('shipments')}
+          onOpenTopupModal={onOpenTopupModal}
+        />
+      ) : (
     <section className="create-shipment-bento">
       <div className="bento-left-stack">
         {hubLocations.length === 0 ? (
@@ -726,8 +799,7 @@ export function CreateShipmentView({
               type="button"
               className="btn btn-primary btn-primary-action"
               style={{
-                background: 'linear-gradient(135deg, #0052cc 0%, #0c56d0 100%)',
-                boxShadow: '0 4px 14px rgba(0, 82, 204, 0.3)',
+                background: '#0052cc',
               }}
               disabled={
                 createLoading ||
@@ -801,7 +873,7 @@ export function CreateShipmentView({
                   style={{
                     background: 'var(--stitch-surface-container-low)',
                     border: '1px solid var(--stitch-surface-container-high)',
-                    borderRadius: '10px',
+                    borderRadius: '6px',
                     padding: '12px',
                     display: 'flex',
                     flexDirection: 'column',
@@ -893,5 +965,7 @@ export function CreateShipmentView({
         </section>
       </div>
     </section>
+      )}
+    </div>
   );
 }

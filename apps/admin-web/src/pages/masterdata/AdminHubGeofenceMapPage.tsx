@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { useAdminUsersQuery } from '../../features/auth/auth.api';
 import {
   useCourierAreaAssignmentsQuery,
   useCreateCourierAreaAssignmentMutation,
@@ -33,7 +34,20 @@ const DEMO_COURIERS = [
   { courierId: '30000005', fullName: 'Hoàng Văn Em', defaultZone: 'Tuyến Khu Công Nghiệp & Cụm Đường Lớn' },
 ];
 
-const PRESET_COLORS = ['#ea4335', '#38bdf8', '#f97316', '#10b981', '#ec4899', '#8b5cf6', '#eab308'];
+const PRESET_COLORS = ['#ea4335', '#2563eb', '#f97316', '#10b981', '#ec4899', '#8b5cf6', '#eab308'];
+
+const DEMO_QUICK_FOCUSES: Array<{
+  id: string;
+  label: string;
+  center: [number, number];
+  zoom: number;
+  layer: CoverageLayerType;
+}> = [
+  { id: 'VN', label: 'Toàn quốc', center: [16.0471, 108.2068], zoom: 6, layer: 'ALL_PROVINCES' },
+  { id: 'HCM', label: 'TP.HCM', center: [10.7769, 106.7009], zoom: 12, layer: 'WARD_HUBS' },
+  { id: 'HN', label: 'Hà Nội', center: [21.0285, 105.8542], zoom: 12, layer: 'WARD_HUBS' },
+  { id: 'DN', label: 'Đà Nẵng', center: [16.0544, 108.2022], zoom: 12, layer: 'WARD_HUBS' },
+];
 
 export type CoverageLayerType = 'ALL_PROVINCES' | 'NATIONAL' | 'REGIONS' | 'WARD_HUBS' | 'ALL_LAYERS';
 
@@ -42,11 +56,23 @@ export function AdminHubGeofenceMapPage(): React.JSX.Element {
   const accessToken = session?.tokens.accessToken ?? null;
 
   // Remote data
-  const { data: remoteHubs = [], isLoading: isLoadingHubs } = useHubsQuery(accessToken, {});
+  const { data: remoteHubs = [] } = useHubsQuery(accessToken, {});
   const { data: courierAssignments = [] } = useCourierAreaAssignmentsQuery(accessToken, {});
+  const { data: shipperUsers = [] } = useAdminUsersQuery(accessToken, { roleGroup: 'SHIPPER' });
   const updateHubMutation = useUpdateHubMutation(accessToken);
   const createCourierAssignmentMutation = useCreateCourierAreaAssignmentMutation(accessToken);
   const deleteCourierAssignmentMutation = useDeleteCourierAreaAssignmentMutation(accessToken);
+
+  const availableCouriers = useMemo(() => {
+    if (shipperUsers.length > 0) {
+      return shipperUsers.map((u) => ({
+        courierId: u.username,
+        fullName: u.displayName || u.username,
+        defaultZone: '',
+      }));
+    }
+    return DEMO_COURIERS;
+  }, [shipperUsers]);
 
   // Map & Layer References
   const mapContainerRef = useRef<HTMLDivElement>(null);
@@ -62,9 +88,14 @@ export function AdminHubGeofenceMapPage(): React.JSX.Element {
 
   // States
   const [leafletLoaded, setLeafletLoaded] = useState(false);
+  const [mapZoom, setMapZoom] = useState(6);
   const [coverageLayer, setCoverageLayer] = useState<CoverageLayerType>('ALL_PROVINCES');
   const [selectedRegionFilter, setSelectedRegionFilter] = useState<'ALL' | 'NORTH' | 'CENTRAL' | 'SOUTH'>('ALL');
   const [searchQuery, setSearchQuery] = useState('');
+  const [showLeftPanel, setShowLeftPanel] = useState(true);
+  const [showRightPanel, setShowRightPanel] = useState(true);
+  const [showOsmSearch, setShowOsmSearch] = useState(false);
+  const [activeFocusId, setActiveFocusId] = useState<string>('VN');
 
   // Selected Area / Hub
   const [selectedItem, setSelectedItem] = useState<BoundaryItem | LocalWardHubItem | HubDto | null>(
@@ -87,6 +118,20 @@ export function AdminHubGeofenceMapPage(): React.JSX.Element {
   const [newZoneName, setNewZoneName] = useState('Tuyến 1 - Khu Phố Trung Tâm');
   const [selectedCourierId, setSelectedCourierId] = useState(DEMO_COURIERS[0].courierId);
   const [selectedColor, setSelectedColor] = useState(PRESET_COLORS[0]);
+
+  useEffect(() => {
+    if (availableCouriers.length > 0 && !availableCouriers.some((c) => c.courierId === selectedCourierId)) {
+      setSelectedCourierId(availableCouriers[0].courierId);
+    }
+  }, [availableCouriers, selectedCourierId]);
+
+  useEffect(() => {
+    if (!mapRef.current) return;
+    const timer = setTimeout(() => {
+      mapRef.current?.invalidateSize?.();
+    }, 220);
+    return () => clearTimeout(timer);
+  }, [showLeftPanel, showRightPanel]);
 
   // 1. Load Leaflet CSS and JS
   useEffect(() => {
@@ -151,9 +196,18 @@ export function AdminHubGeofenceMapPage(): React.JSX.Element {
     return list;
   }, [remoteHubs]);
 
-  // 3. Filtered Items based on Region Tab & Search Box
+  // 3. Filtered Items synchronized with active Coverage Layer, Region Tab & Search Box
   const filteredItems = useMemo(() => {
+    const hasSearch = searchQuery.trim().length > 0;
     return allMasterItems.filter((item) => {
+      const level = (item as any).level ?? 2;
+      if (!hasSearch) {
+        if (coverageLayer === 'NATIONAL' && level !== 0) return false;
+        if (coverageLayer === 'REGIONS' && level !== 1) return false;
+        if (coverageLayer === 'ALL_PROVINCES' && level !== 2) return false;
+        if (coverageLayer === 'WARD_HUBS' && level !== 3) return false;
+      }
+
       const region = (item as any).region || (item as any).zoneCode;
       if (selectedRegionFilter === 'NORTH') {
         if (region !== 'NORTH' && region !== '001') return false;
@@ -163,17 +217,18 @@ export function AdminHubGeofenceMapPage(): React.JSX.Element {
         if (region !== 'SOUTH' && region !== '003') return false;
       }
 
-      if (searchQuery.trim()) {
+      if (hasSearch) {
         const q = searchQuery.toLowerCase().trim();
         const name = (item.name || '').toLowerCase();
         const code = (item.code || '').toLowerCase();
         const desc = ((item as any).description || '').toLowerCase();
-        return name.includes(q) || code.includes(q) || desc.includes(q);
+        const addr = ((item as any).address || '').toLowerCase();
+        return name.includes(q) || code.includes(q) || desc.includes(q) || addr.includes(q);
       }
 
       return true;
     });
-  }, [allMasterItems, selectedRegionFilter, searchQuery]);
+  }, [allMasterItems, coverageLayer, selectedRegionFilter, searchQuery]);
 
   // Current Hub Courier Assignments
   const currentItemCourierZones = useMemo(() => {
@@ -197,9 +252,9 @@ export function AdminHubGeofenceMapPage(): React.JSX.Element {
       maxZoom: 19,
     });
 
-    // High clarity logistics basemap
-    L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png', {
-      attribution: '&copy; CARTO &copy; OpenStreetMap',
+    // OpenStreetMap standard basemap (free, no API key required)
+    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      attribution: '&copy; OpenStreetMap contributors',
       maxZoom: 19,
     }).addTo(map);
 
@@ -212,6 +267,10 @@ export function AdminHubGeofenceMapPage(): React.JSX.Element {
     drawingLayerRef.current = L.layerGroup().addTo(map);
     mapRef.current = map;
 
+    map.on('zoomend', () => {
+      setMapZoom(map.getZoom());
+    });
+
     // Handle clicks when drawing
     map.on('click', (e: any) => {
       if ((window as any).__isDrawingMode) {
@@ -222,10 +281,12 @@ export function AdminHubGeofenceMapPage(): React.JSX.Element {
         const clickedWard = findWardForCoordinate(e.latlng.lat, e.latlng.lng);
         if (clickedWard) {
           setSelectedItem(clickedWard);
+          setShowRightPanel(true);
         } else {
           const clickedProvince = findProvinceForCoordinate(e.latlng.lat, e.latlng.lng);
           if (clickedProvince) {
             setSelectedItem(clickedProvince);
+            setShowRightPanel(true);
           }
         }
       }
@@ -420,29 +481,36 @@ export function AdminHubGeofenceMapPage(): React.JSX.Element {
 
         provinceLayerRef.current.addLayer(provPoly);
 
-        // Marker for Province Centroid
-        const provMarker = L.divIcon({
-          className: 'admin-prov-pin',
-          html: `
-            <div style="
-              background: ${provColor}; color: #ffffff; padding: 2px 8px; border-radius: 9999px;
-              font-size: 11px; font-weight: 700; border: 1.5px solid #ffffff; white-space: nowrap;
-              box-shadow: 0 2px 8px rgba(0,0,0,0.5); cursor: pointer;
-            ">
-              ${prov.name.replace(/^(Thành phố|Tỉnh)\s+/i, '')}
-            </div>
-          `,
-          iconSize: [60, 20],
-          iconAnchor: [30, 10],
-        });
+        // Render clean province centroid badge only when zoomed in (>= 7) or actively selected to avoid visual clutter
+        if (mapZoom >= 7 || isSelected) {
+          const provMarker = L.divIcon({
+            className: 'admin-prov-pin',
+            html: `
+              <div style="
+                background: ${isSelected ? '#0052cc' : 'rgba(255,255,255,0.92)'};
+                color: ${isSelected ? '#ffffff' : '#0f172a'};
+                padding: 2px 8px; border-radius: 9999px;
+                font-size: 11px; font-weight: 700;
+                border: 1.5px solid ${isSelected ? '#ffffff' : provColor};
+                white-space: nowrap;
+                box-shadow: 0 2px 6px rgba(15,23,42,0.18); cursor: pointer;
+              ">
+                ${prov.name.replace(/^(Thành phố|Tỉnh)\s+/i, '')}
+              </div>
+            `,
+            iconSize: [60, 20],
+            iconAnchor: [30, 10],
+          });
 
-        const centerPoint = prov.center || calculatePolygonCentroid(prov.polygon);
-        const marker = L.marker(centerPoint, { icon: provMarker });
-        marker.on('click', () => {
-          setSelectedItem(prov);
-          mapRef.current.fitBounds(provPoly.getBounds(), { padding: [40, 40] });
-        });
-        provinceLayerRef.current.addLayer(marker);
+          const centerPoint = prov.center || calculatePolygonCentroid(prov.polygon);
+          const marker = L.marker(centerPoint, { icon: provMarker });
+          marker.on('click', () => {
+            setSelectedItem(prov);
+            setShowRightPanel(true);
+            mapRef.current.fitBounds(provPoly.getBounds(), { padding: [40, 40] });
+          });
+          provinceLayerRef.current.addLayer(marker);
+        }
       });
     }
 
@@ -506,7 +574,7 @@ export function AdminHubGeofenceMapPage(): React.JSX.Element {
     courierAssignments.forEach((assignment: CourierAreaAssignmentDto) => {
       if (assignment.boundaryPolygon && assignment.boundaryPolygon.length >= 3) {
         const zoneColor = assignment.colorHex || '#0284c7';
-        const courierObj = DEMO_COURIERS.find((c) => c.courierId === assignment.courierId);
+        const courierObj = availableCouriers.find((c) => c.courierId === assignment.courierId);
 
         const subZone = L.polygon(assignment.boundaryPolygon, {
           color: zoneColor,
@@ -548,7 +616,7 @@ export function AdminHubGeofenceMapPage(): React.JSX.Element {
       });
       activeSelectionLayerRef.current.addLayer(activePoly);
     }
-  }, [coverageLayer, selectedItem, courierAssignments, leafletLoaded]);
+  }, [coverageLayer, selectedItem, courierAssignments, leafletLoaded, mapZoom, availableCouriers]);
 
   // 6. Handle Search Boundary: Built-in + OpenStreetMap OSM
   const handleFetchHdBoundary = async (e: React.FormEvent) => {
@@ -683,7 +751,35 @@ export function AdminHubGeofenceMapPage(): React.JSX.Element {
       return;
     }
     setIsDrawingCourierZone(true);
+    setShowOsmSearch(false);
     setDrawnPoints([]);
+  };
+
+  const handleUndoDrawnPoint = () => {
+    setDrawnPoints((prev) => prev.slice(0, -1));
+  };
+
+  const handleClearDrawnPoints = () => {
+    setDrawnPoints([]);
+  };
+
+  const handleQuickFocus = (focus: (typeof DEMO_QUICK_FOCUSES)[number]) => {
+    setActiveFocusId(focus.id);
+    setCoverageLayer(focus.layer);
+    if (mapRef.current) {
+      mapRef.current.flyTo(focus.center, focus.zoom, { duration: 0.8 });
+    }
+  };
+
+  const isExpandedMap = !showLeftPanel && !showRightPanel;
+  const handleToggleExpandMap = () => {
+    if (isExpandedMap) {
+      setShowLeftPanel(true);
+      setShowRightPanel(true);
+    } else {
+      setShowLeftPanel(false);
+      setShowRightPanel(false);
+    }
   };
 
   const handleCancelDrawing = () => {
@@ -701,7 +797,7 @@ export function AdminHubGeofenceMapPage(): React.JSX.Element {
     }
 
     try {
-      const selectedCourier = DEMO_COURIERS.find((c) => c.courierId === selectedCourierId);
+      const selectedCourier = availableCouriers.find((c) => c.courierId === selectedCourierId);
       const hubWard = (selectedItem as any).ward || selectedItem.name;
       const hubDistrict = (selectedItem as any).district || 'Quận Trung Tâm';
       const hubProvince = (selectedItem as any).province || selectedItem.name;
@@ -753,7 +849,7 @@ export function AdminHubGeofenceMapPage(): React.JSX.Element {
 
   return (
     <div className="admin-geofence-page">
-      {/* Top Header */}
+      {/* Compact Single-Row Header */}
       <header className="admin-geofence-header">
         <div className="admin-geofence-title-row">
           <div className="admin-geofence-title-icon">
@@ -764,11 +860,9 @@ export function AdminHubGeofenceMapPage(): React.JSX.Element {
             </svg>
           </div>
           <div>
-            <h1 className="admin-geofence-title">
-              Quản Lý Phân Vùng Tọa Độ Đa Giác Toàn Quốc (100% Bao Phủ Bản Đồ Việt Nam)
-            </h1>
+            <h1 className="admin-geofence-title">Bản đồ Mạng lưới & Geofence</h1>
             <p className="admin-geofence-subtitle">
-              Ranh giới chuẩn Google Maps (Đường viền nét đứt đỏ #EA4335) • Cấp Quốc gia, 3 Vùng Miền & Toàn Bộ 34/63 Tỉnh Thành
+              Quản trị ranh giới Quốc gia · 3 Miền · Tỉnh/TP · 483 Phường & Tuyến Shipper
             </p>
           </div>
         </div>
@@ -780,15 +874,13 @@ export function AdminHubGeofenceMapPage(): React.JSX.Element {
             className={`admin-geofence-layer-tab ${coverageLayer === 'ALL_PROVINCES' ? 'active' : ''}`}
             onClick={() => setCoverageLayer('ALL_PROVINCES')}
           >
-            <span>🏙️</span>
-            <span>100% Tỉnh Thành</span>
+            <span>Tỉnh Thành</span>
           </button>
           <button
             type="button"
             className={`admin-geofence-layer-tab ${coverageLayer === 'REGIONS' ? 'active' : ''}`}
             onClick={() => setCoverageLayer('REGIONS')}
           >
-            <span>🗺️</span>
             <span>3 Vùng Miền</span>
           </button>
           <button
@@ -796,7 +888,6 @@ export function AdminHubGeofenceMapPage(): React.JSX.Element {
             className={`admin-geofence-layer-tab ${coverageLayer === 'NATIONAL' ? 'active' : ''}`}
             onClick={() => setCoverageLayer('NATIONAL')}
           >
-            <span>🇻🇳</span>
             <span>Toàn Quốc</span>
           </button>
           <button
@@ -804,7 +895,6 @@ export function AdminHubGeofenceMapPage(): React.JSX.Element {
             className={`admin-geofence-layer-tab ${coverageLayer === 'WARD_HUBS' ? 'active' : ''}`}
             onClick={() => setCoverageLayer('WARD_HUBS')}
           >
-            <span>🏬</span>
             <span>Bưu Cục Phường</span>
           </button>
           <button
@@ -812,20 +902,26 @@ export function AdminHubGeofenceMapPage(): React.JSX.Element {
             className={`admin-geofence-layer-tab ${coverageLayer === 'ALL_LAYERS' ? 'active' : ''}`}
             onClick={() => setCoverageLayer('ALL_LAYERS')}
           >
-            <span>🌐</span>
-            <span>Tất Cả Lớp</span>
+            <span>Tất Cả</span>
           </button>
         </div>
 
         <div className="admin-geofence-header-actions">
+          <button
+            type="button"
+            className={`admin-geofence-btn-action subtle ${isExpandedMap ? 'active' : ''}`}
+            onClick={handleToggleExpandMap}
+            title="Thu gọn/mở rộng 2 cột bên để trình chiếu bản đồ rộng hơn"
+          >
+            <span>{isExpandedMap ? 'Hiện 2 cột' : 'Mở rộng bản đồ'}</span>
+          </button>
           {!isDrawingCourierZone ? (
             <button
               type="button"
               className="admin-geofence-btn-action primary"
               onClick={handleStartDrawing}
             >
-              <span>➕</span>
-              <span>Vẽ Tuyến Cho Shipper</span>
+              <span>+ Vẽ Tuyến Shipper</span>
             </button>
           ) : (
             <button
@@ -833,8 +929,7 @@ export function AdminHubGeofenceMapPage(): React.JSX.Element {
               className="admin-geofence-btn-action drawing"
               onClick={handleCancelDrawing}
             >
-              <span>✕</span>
-              <span>Hủy Chế Độ Vẽ</span>
+              <span>✕ Hủy Vẽ</span>
             </button>
           )}
         </div>
@@ -842,165 +937,247 @@ export function AdminHubGeofenceMapPage(): React.JSX.Element {
 
       {/* Main Workspace */}
       <div className="admin-geofence-workspace">
-        {/* Left Sidebar: Master List of 100% Vietnam Areas & Hubs */}
-        <aside className="admin-geofence-sidebar-left">
-          <div className="admin-geofence-search-box">
-            <div className="admin-geofence-input-wrap">
-              <svg viewBox="0 0 24 24">
-                <circle cx="11" cy="11" r="8" />
-                <line x1="21" y1="21" x2="16.65" y2="16.65" />
-              </svg>
-              <input
-                type="text"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Tìm Tỉnh/Thành, Hub, Quận..."
-              />
+        {/* Left Sidebar: Layer-Synced List */}
+        {showLeftPanel && (
+          <aside className="admin-geofence-sidebar-left">
+            <div className="admin-geofence-sidebar-head">
+              <span>Danh mục khu vực ({filteredItems.length})</span>
+              <button
+                type="button"
+                className="admin-geofence-panel-close"
+                onClick={() => setShowLeftPanel(false)}
+                title="Thu gọn danh sách"
+              >
+                ⟨
+              </button>
             </div>
-          </div>
+            <div className="admin-geofence-search-box">
+              <div className="admin-geofence-input-wrap">
+                <svg viewBox="0 0 24 24">
+                  <circle cx="11" cy="11" r="8" />
+                  <line x1="21" y1="21" x2="16.65" y2="16.65" />
+                </svg>
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Tìm nhanh Tỉnh, Phường, Mã Hub..."
+                />
+              </div>
+            </div>
 
-          <div className="admin-geofence-region-tabs">
-            <button
-              type="button"
-              className={`admin-geofence-region-tab ${selectedRegionFilter === 'ALL' ? 'active' : ''}`}
-              onClick={() => setSelectedRegionFilter('ALL')}
-            >
-              Tất cả ({allMasterItems.length})
-            </button>
-            <button
-              type="button"
-              className={`admin-geofence-region-tab ${selectedRegionFilter === 'NORTH' ? 'active' : ''}`}
-              onClick={() => setSelectedRegionFilter('NORTH')}
-            >
-              Bắc
-            </button>
-            <button
-              type="button"
-              className={`admin-geofence-region-tab ${selectedRegionFilter === 'CENTRAL' ? 'active' : ''}`}
-              onClick={() => setSelectedRegionFilter('CENTRAL')}
-            >
-              Trung
-            </button>
-            <button
-              type="button"
-              className={`admin-geofence-region-tab ${selectedRegionFilter === 'SOUTH' ? 'active' : ''}`}
-              onClick={() => setSelectedRegionFilter('SOUTH')}
-            >
-              Nam
-            </button>
-          </div>
+            <div className="admin-geofence-region-tabs">
+              <button
+                type="button"
+                className={`admin-geofence-region-tab ${selectedRegionFilter === 'ALL' ? 'active' : ''}`}
+                onClick={() => setSelectedRegionFilter('ALL')}
+              >
+                Tất cả
+              </button>
+              <button
+                type="button"
+                className={`admin-geofence-region-tab ${selectedRegionFilter === 'NORTH' ? 'active' : ''}`}
+                onClick={() => setSelectedRegionFilter('NORTH')}
+              >
+                Bắc
+              </button>
+              <button
+                type="button"
+                className={`admin-geofence-region-tab ${selectedRegionFilter === 'CENTRAL' ? 'active' : ''}`}
+                onClick={() => setSelectedRegionFilter('CENTRAL')}
+              >
+                Trung
+              </button>
+              <button
+                type="button"
+                className={`admin-geofence-region-tab ${selectedRegionFilter === 'SOUTH' ? 'active' : ''}`}
+                onClick={() => setSelectedRegionFilter('SOUTH')}
+              >
+                Nam
+              </button>
+            </div>
 
-          {/* List of Hubs / Provinces */}
-          <div className="admin-geofence-hub-list">
-            {filteredItems.map((item) => {
-              const isSelected = selectedItem?.code === item.code;
-              const level = (item as any).level ?? 2;
-              const poly = (item as any).polygon || (item as any).boundaryPolygon || [];
-              const vertices = poly.length;
+            {/* List of Hubs / Provinces */}
+            <div className="admin-geofence-hub-list">
+              {filteredItems.map((item) => {
+                const isSelected = selectedItem?.code === item.code;
+                const level = (item as any).level ?? 2;
+                const poly = (item as any).polygon || (item as any).boundaryPolygon || [];
+                const vertices = poly.length;
 
-              return (
-                <div
-                  key={item.code}
-                  className={`admin-geofence-hub-item ${isSelected ? 'selected' : ''}`}
-                  onClick={() => {
-                    setSelectedItem(item);
-                    if (mapRef.current && poly.length >= 3) {
-                      const L = (window as any).L;
-                      if (L) {
-                        const bounds = L.polygon(poly).getBounds();
-                        mapRef.current.fitBounds(bounds, { padding: [40, 40] });
+                return (
+                  <div
+                    key={item.code}
+                    className={`admin-geofence-hub-item ${isSelected ? 'selected' : ''}`}
+                    onClick={() => {
+                      setSelectedItem(item);
+                      setShowRightPanel(true);
+                      if (mapRef.current && poly.length >= 3) {
+                        const L = (window as any).L;
+                        if (L) {
+                          const bounds = L.polygon(poly).getBounds();
+                          mapRef.current.fitBounds(bounds, { padding: [40, 40] });
+                        }
+                      } else if (mapRef.current && (item as any).latitude && (item as any).longitude) {
+                        mapRef.current.flyTo([(item as any).latitude, (item as any).longitude], 14, { duration: 1 });
                       }
-                    } else if (mapRef.current && (item as any).latitude && (item as any).longitude) {
-                      mapRef.current.flyTo([(item as any).latitude, (item as any).longitude], 14, { duration: 1 });
-                    }
-                  }}
-                >
-                  <div style={{ flex: 1, minWidth: 0 }}>
-                    <div className="admin-geofence-hub-item-name">{item.name}</div>
-                    <div className="admin-geofence-hub-item-meta">
-                      <span className="admin-geofence-hub-item-code">{item.code}</span>
-                      {vertices > 0 && (
-                        <span className="admin-geofence-vertices-pill">
-                          🔴 {vertices} đỉnh
-                        </span>
-                      )}
+                    }}
+                  >
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <div className="admin-geofence-hub-item-name">{item.name}</div>
+                      <div className="admin-geofence-hub-item-meta">
+                        <span className="admin-geofence-hub-item-code">{item.code}</span>
+                        {vertices > 0 && (
+                          <span className="admin-geofence-vertices-pill">
+                            {vertices} đỉnh
+                          </span>
+                        )}
+                      </div>
                     </div>
+                    <span className={`admin-geofence-hub-badge level-${level}`}>
+                      {level === 0 ? 'Quốc gia' : level === 1 ? 'Vùng' : level === 2 ? 'Tỉnh/TP' : 'Phường'}
+                    </span>
                   </div>
-                  <span className={`admin-geofence-hub-badge level-${level}`}>
-                    {level === 0 ? 'Quốc gia' : level === 1 ? 'Vùng' : level === 2 ? 'Tỉnh/TP' : 'Phường'}
-                  </span>
-                </div>
-              );
-            })}
-          </div>
-        </aside>
+                );
+              })}
+            </div>
+          </aside>
+        )}
 
         {/* Center: Map Canvas */}
         <main className="admin-geofence-map-container">
           <div ref={mapContainerRef} className="admin-geofence-leaflet-mount" />
 
-          {/* Floating High-Definition Map Boundary Search Widget */}
-          <div className="admin-geofence-api-search-panel">
-            <div className="admin-geofence-api-title">
-              <span>🛰️</span>
-              <span>Tra Cứu & Nạp Ranh Giới Chuẩn (Google Maps Style)</span>
-            </div>
-            <p style={{ margin: '0', fontSize: '0.72rem', color: '#94a3b8' }}>
-              Tự động khớp dữ liệu 100% Việt Nam hoặc truy vấn GeoJSON vệ tinh thời gian thực.
-            </p>
-
-            <form onSubmit={handleFetchHdBoundary} className="admin-geofence-api-form">
-              <input
-                type="text"
-                value={apiSearchQuery}
-                onChange={(e) => setApiSearchQuery(e.target.value)}
-                placeholder="VD: Hà Nội, Dĩ An, Cần Thơ, Hải Phòng..."
-              />
-              <button type="submit" disabled={isSearchingApi}>
-                {isSearchingApi ? 'Đang tra...' : 'Tìm & Vẽ Vùng'}
+          {/* Floating Demo Quick-Focus Bar (Top-Center, clear of Leaflet zoom controls) */}
+          <div className="admin-geofence-quick-bar">
+            {!showLeftPanel && (
+              <button
+                type="button"
+                className="admin-geofence-quick-pill panel-toggle"
+                onClick={() => setShowLeftPanel(true)}
+                title="Mở danh mục khu vực"
+              >
+                ☰ Danh mục
               </button>
-            </form>
-
-            {fetchedBoundary && (
-              <div className="admin-geofence-api-result">
-                <div className="admin-geofence-api-result-title">
-                  ✓ Nạp thành công {fetchedBoundary.polygon.length} đỉnh tọa độ uốn lượn
-                </div>
-                <div className="admin-geofence-api-result-details">
-                  <strong>Vị trí:</strong> {fetchedBoundary.displayName}
-                </div>
-                {selectedItem ? (
-                  <button
-                    type="button"
-                    className="admin-geofence-btn-apply"
-                    onClick={handleSaveBoundaryToHub}
-                    disabled={updateHubMutation.isPending}
-                  >
-                    {updateHubMutation.isPending
-                      ? 'Đang lưu...'
-                      : `💾 Áp Dụng Ranh Giới Vào Hub [${selectedItem.code}]`}
-                  </button>
-                ) : (
-                  <div style={{ marginTop: '4px', fontSize: '0.7rem', color: '#facc15' }}>
-                    👉 Hãy chọn 1 Hub ở cột trái để lưu vào hệ thống.
-                  </div>
-                )}
-              </div>
+            )}
+            {DEMO_QUICK_FOCUSES.map((focus) => (
+              <button
+                key={focus.id}
+                type="button"
+                className={`admin-geofence-quick-pill ${activeFocusId === focus.id ? 'active' : ''}`}
+                onClick={() => handleQuickFocus(focus)}
+              >
+                {focus.label}
+              </button>
+            ))}
+            <button
+              type="button"
+              className={`admin-geofence-quick-pill ${showOsmSearch ? 'active' : ''}`}
+              onClick={() => setShowOsmSearch((prev) => !prev)}
+            >
+              Tra ranh giới OSM
+            </button>
+            {!showRightPanel && (
+              <button
+                type="button"
+                className="admin-geofence-quick-pill panel-toggle"
+                onClick={() => setShowRightPanel(true)}
+                title="Mở bảng chi tiết"
+              >
+                Chi tiết ⟩
+              </button>
             )}
           </div>
+
+          {/* Collapsible High-Definition Map Boundary Search Popover (Top-Right) */}
+          {showOsmSearch && !isDrawingCourierZone && (
+            <div className="admin-geofence-api-search-panel">
+              <div className="admin-geofence-api-title">
+                <span>Tra Cứu & Nạp Ranh Giới Chuẩn OSM</span>
+                <button
+                  type="button"
+                  className="admin-geofence-panel-close"
+                  onClick={() => setShowOsmSearch(false)}
+                >
+                  ✕
+                </button>
+              </div>
+              <p style={{ margin: '0', fontSize: '0.72rem', color: '#64748b' }}>
+                Khớp bộ tọa độ Việt Nam có sẵn hoặc truy vấn GeoJSON trực tiếp từ OpenStreetMap.
+              </p>
+
+              <form onSubmit={handleFetchHdBoundary} className="admin-geofence-api-form">
+                <input
+                  type="text"
+                  value={apiSearchQuery}
+                  onChange={(e) => setApiSearchQuery(e.target.value)}
+                  placeholder="VD: Hà Nội, Dĩ An, Cần Thơ, Hải Phòng..."
+                />
+                <button type="submit" disabled={isSearchingApi}>
+                  {isSearchingApi ? 'Đang tra...' : 'Tìm & Vẽ'}
+                </button>
+              </form>
+
+              {fetchedBoundary && (
+                <div className="admin-geofence-api-result">
+                  <div className="admin-geofence-api-result-title">
+                    ✓ Nạp thành công {fetchedBoundary.polygon.length} đỉnh tọa độ
+                  </div>
+                  <div className="admin-geofence-api-result-details">
+                    <strong>Vị trí:</strong> {fetchedBoundary.displayName}
+                  </div>
+                  {selectedItem ? (
+                    <button
+                      type="button"
+                      className="admin-geofence-btn-apply"
+                      onClick={handleSaveBoundaryToHub}
+                      disabled={updateHubMutation.isPending}
+                    >
+                      {updateHubMutation.isPending
+                        ? 'Đang lưu...'
+                        : `Áp Dụng Ranh Giới Vào Hub [${selectedItem.code}]`}
+                    </button>
+                  ) : (
+                    <div style={{ marginTop: '4px', fontSize: '0.7rem', color: '#b45309' }}>
+                      Hãy chọn 1 Hub ở cột trái để lưu vào hệ thống.
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
 
           {/* Floating Drawing Toolbar for Courier Zone */}
           {isDrawingCourierZone && (
             <div className="admin-geofence-drawing-bar">
               <div className="admin-geofence-drawing-title">
-                <span>✏️ Vẽ Phân Khu Cho Shipper</span>
-                <span style={{ fontSize: '0.75rem', color: '#38bdf8', fontWeight: 'bold' }}>
-                  {drawnPoints.length} điểm đã chọn
+                <span>Vẽ Phân Khu Cho Shipper</span>
+                <span style={{ fontSize: '0.75rem', color: '#0052cc', fontWeight: 700 }}>
+                  {drawnPoints.length} điểm
                 </span>
               </div>
 
               <div className="admin-geofence-drawing-instruct">
-                💡 <strong>Hướng dẫn:</strong> Nhấp chuột lên bản đồ để khoanh vùng phân chia khu vực giao nhận cho Shipper này.
+                Nhấp trực tiếp các góc đường trên bản đồ (tối thiểu 3 điểm) để tạo đa giác khép kín.
+              </div>
+
+              <div className="admin-geofence-drawing-tools">
+                <button
+                  type="button"
+                  className="admin-geofence-tool-btn"
+                  disabled={drawnPoints.length === 0}
+                  onClick={handleUndoDrawnPoint}
+                >
+                  ↶ Hoàn tác 1 điểm
+                </button>
+                <button
+                  type="button"
+                  className="admin-geofence-tool-btn"
+                  disabled={drawnPoints.length === 0}
+                  onClick={handleClearDrawnPoints}
+                >
+                  Xóa hết điểm
+                </button>
               </div>
 
               <div className="admin-geofence-drawing-form-group">
@@ -1019,7 +1196,7 @@ export function AdminHubGeofenceMapPage(): React.JSX.Element {
                   value={selectedCourierId}
                   onChange={(e) => setSelectedCourierId(e.target.value)}
                 >
-                  {DEMO_COURIERS.map((c) => (
+                  {availableCouriers.map((c) => (
                     <option key={c.courierId} value={c.courierId}>
                       {c.fullName} ({c.courierId})
                     </option>
@@ -1044,7 +1221,7 @@ export function AdminHubGeofenceMapPage(): React.JSX.Element {
               <div className="admin-geofence-drawing-actions">
                 <button
                   type="button"
-                  style={{ background: '#334155', color: '#ffffff' }}
+                  style={{ background: '#f1f5f9', color: '#334155', border: '1px solid #cbd5e1' }}
                   onClick={handleCancelDrawing}
                 >
                   Hủy
@@ -1052,7 +1229,7 @@ export function AdminHubGeofenceMapPage(): React.JSX.Element {
                 <button
                   type="button"
                   style={{
-                    background: drawnPoints.length >= 3 ? '#059669' : '#64748b',
+                    background: drawnPoints.length >= 3 ? '#059669' : '#94a3b8',
                     color: '#ffffff',
                   }}
                   disabled={drawnPoints.length < 3 || createCourierAssignmentMutation.isPending}
@@ -1060,7 +1237,7 @@ export function AdminHubGeofenceMapPage(): React.JSX.Element {
                 >
                   {createCourierAssignmentMutation.isPending
                     ? 'Đang lưu...'
-                    : `💾 Lưu Tuyến (${drawnPoints.length} điểm)`}
+                    : `Lưu Tuyến (${drawnPoints.length} điểm)`}
                 </button>
               </div>
             </div>
@@ -1068,8 +1245,19 @@ export function AdminHubGeofenceMapPage(): React.JSX.Element {
         </main>
 
         {/* Right Sidebar: Detailed Boundary & Courier Zones Inspector */}
-        <aside className="admin-geofence-sidebar-right">
-          <h2 className="admin-geofence-inspector-title">Thông Tin Vùng & Tọa Độ Địa Giới</h2>
+        {showRightPanel && (
+          <aside className="admin-geofence-sidebar-right">
+            <div className="admin-geofence-inspector-head">
+              <h2 className="admin-geofence-inspector-title">Chi Tiết Vùng & Tuyến</h2>
+              <button
+                type="button"
+                className="admin-geofence-panel-close"
+                onClick={() => setShowRightPanel(false)}
+                title="Thu gọn bảng chi tiết"
+              >
+                ⟩
+              </button>
+            </div>
 
           {selectedItem ? (
             <>
@@ -1143,11 +1331,11 @@ export function AdminHubGeofenceMapPage(): React.JSX.Element {
               <div style={{ flex: 1, overflowY: 'auto' }}>
                 {currentItemCourierZones.length === 0 ? (
                   <div style={{ padding: '16px', textAlign: 'center', color: '#64748b', fontSize: '0.78rem' }}>
-                    Chưa có tuyến Shipper nào được gán trong khu vực này. Bấm "➕ Thêm Tuyến" để phân vùng cho Shipper.
+                    Chưa có tuyến Shipper nào được gán trong khu vực này. Bấm "+ Thêm Tuyến" để phân vùng.
                   </div>
                 ) : (
                   currentItemCourierZones.map((zone) => {
-                    const courierObj = DEMO_COURIERS.find((c) => c.courierId === zone.courierId);
+                    const courierObj = availableCouriers.find((c) => c.courierId === zone.courierId);
                     return (
                       <div
                         key={zone.id}
@@ -1156,7 +1344,7 @@ export function AdminHubGeofenceMapPage(): React.JSX.Element {
                       >
                         <div className="admin-geofence-courier-item-info">
                           <div className="admin-geofence-courier-name">
-                            🛵 {courierObj?.fullName || zone.courierId} ({zone.courierId})
+                            {courierObj?.fullName || zone.courierId} ({zone.courierId})
                           </div>
                           <div className="admin-geofence-courier-zone-name">
                             {zone.zoneName || zone.ward} ({zone.boundaryPolygon?.length || 0} điểm)
@@ -1182,6 +1370,7 @@ export function AdminHubGeofenceMapPage(): React.JSX.Element {
             </div>
           )}
         </aside>
+        )}
       </div>
     </div>
   );
