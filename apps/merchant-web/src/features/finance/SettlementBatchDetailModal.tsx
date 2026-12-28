@@ -61,7 +61,7 @@ export function SettlementBatchDetailModal({
             gap: '12px',
             padding: '14px',
             background: '#f8fafc',
-            borderRadius: '10px',
+            borderRadius: '6px',
             marginBottom: '16px',
             border: '1px solid #e2e8f0',
           }}

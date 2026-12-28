@@ -42,9 +42,14 @@ test('OPS dispatch creates an assigned DELIVERY visible to courier, emits outbox
   assert.equal(f.tasks.length, 1); assert.equal(f.events.length, 1);
 });
 
-test('manual redelivery blocks early dispatch, return flow, missing inventory, wrong custody/courier hub and non-OPS calls', async () => {
+test('manual redelivery allows early OPS dispatch before scheduled appointment while still blocking return flow, locks, missing inventory, wrong custody/courier hub and non-OPS calls', async () => {
+  const earlyFixture = fixture();
+  earlyFixture.ndr.rescheduleAt = new Date(Date.now() + 86400000).toISOString();
+  const earlyTask = await earlyFixture.service.dispatchRedelivery(earlyFixture.input, earlyFixture.scope, earlyFixture.audit);
+  assert.equal(earlyTask.status, 'ASSIGNED');
+  assert.equal(earlyTask.assignments[0].courierId, '30002022');
+
   const cases: Array<(f: ReturnType<typeof fixture>) => void> = [
-    f => { f.ndr.rescheduleAt = new Date(Date.now() + 60000).toISOString(); },
     f => { f.ndr.status = 'RETURN_REQUESTED'; }, f => { f.shipment.currentStatus = 'RETURN_STARTED'; },
     f => { f.shipment.isLocked = true; }, f => { f.timeline.length = 0; },
     f => { f.shipment.currentStatus = 'INVENTORY_CHECK'; f.timeline.length = 0; },
@@ -102,4 +107,27 @@ test('a later schedule revision can dispatch again despite a task marker from an
   (f.service as any).autoAssignDeliveryTask = async () => { called = true; return { id: 'next' }; };
   await f.service.tryAutoRedeliverFromNdr(f.ndr);
   assert.equal(called, true);
+});
+
+test('listCouriers scopes strictly to the OPS branch hub and rejects out-of-scope hub queries', async () => {
+  const f = fixture();
+  const authUsers = [
+    { username: '30000000', status: 'ACTIVE', roles: ['COURIER'], hubCodes: ['07912W001', '00101W001'] },
+    { username: '30002021', status: 'ACTIVE', roles: ['COURIER'], hubCodes: ['07912W001'] },
+    { username: '30002022', status: 'ACTIVE', roles: ['COURIER'], hubCodes: ['07912W001'] },
+    { username: '30000079', status: 'ACTIVE', roles: ['COURIER'], hubCodes: ['003079B001'] },
+    { username: '30002001', status: 'ACTIVE', roles: ['COURIER'], hubCodes: ['00101W001'] },
+    { username: '30002099', status: 'DISABLED', roles: ['COURIER'], hubCodes: ['07912W001'] },
+  ];
+  (f.service as any).fetchServiceJson = async (_env: string, path: string) =>
+    path.startsWith('auth/users') ? authUsers : path === 'hubs' ? f.hubs : [];
+
+  const branchScope = { canAccessAllHubs: false, hubCodes: ['07912W001', '003079B001'] };
+  assert.deepEqual(await f.service.listCouriers(branchScope), ['30002021', '30002022']);
+  assert.deepEqual(await f.service.listCouriers(branchScope, '07912W001'), ['30002021', '30002022']);
+  assert.deepEqual(await f.service.listCouriers(branchScope, '00101W001'), []);
+
+  const adminScope = { canAccessAllHubs: true, hubCodes: ['000HQ001'] };
+  assert.deepEqual(await f.service.listCouriers(adminScope), ['30000000', '30000079', '30002001', '30002021', '30002022']);
+  assert.deepEqual(await f.service.listCouriers(adminScope, '00101W001'), ['30002001']);
 });

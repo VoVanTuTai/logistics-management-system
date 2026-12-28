@@ -284,6 +284,15 @@ export interface CodSettlementPaymentEventQuery {
   limit?: string | number | null;
 }
 
+export interface SePayPaymentStatusResult {
+  paid: boolean;
+  paymentRef: string;
+  amount: number;
+  providerEventId: string | null;
+  referenceCode: string | null;
+  paidAt: string | null;
+}
+
 export interface CodSettlementPaymentEventFilter {
   provider: string | null;
   providerEventId: string | null;

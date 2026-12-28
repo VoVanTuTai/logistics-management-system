@@ -11,6 +11,12 @@ import {
 
 import { AppNavigator } from '../navigation/AppNavigator';
 import { useAuthStore } from '../features/auth/auth.store';
+import {
+  hydrateOfflineQueueState,
+  startOfflineQueueAutoRetry,
+  stopOfflineQueueAutoRetry,
+  triggerOfflineQueueSyncIfOnline,
+} from '../offline/queue.service';
 import { useAppStore } from '../store/appStore';
 import { theme } from '../theme';
 import { AppProviders } from './providers/AppProviders';
@@ -27,7 +33,27 @@ export default function App(): React.JSX.Element {
 
   useEffect(() => {
     void restoreSession();
+    void hydrateOfflineQueueState();
   }, [restoreSession]);
+
+  useEffect(() => {
+    if (status !== 'authenticated') {
+      stopOfflineQueueAutoRetry();
+      return;
+    }
+
+    startOfflineQueueAutoRetry(async () => {
+      try {
+        return await useAuthStore.getState().getValidAccessToken();
+      } catch {
+        return useAppStore.getState().session?.tokens.accessToken ?? null;
+      }
+    });
+
+    return () => {
+      stopOfflineQueueAutoRetry();
+    };
+  }, [status]);
 
   useEffect(() => {
     const interval = setInterval(() => {
@@ -37,6 +63,7 @@ export default function App(): React.JSX.Element {
     const subscription = AppState.addEventListener('change', (nextState) => {
       if (nextState === 'active') {
         void checkDayExpiry();
+        triggerOfflineQueueSyncIfOnline();
       }
     });
 

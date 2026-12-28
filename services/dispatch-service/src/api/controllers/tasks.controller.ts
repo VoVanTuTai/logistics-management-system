@@ -53,8 +53,11 @@ export class TasksController {
   }
 
   @Get('couriers')
-  listCouriers(): Promise<string[]> {
-    return this.tasksService.listCouriers();
+  listCouriers(
+    @Query('hubCode') hubCode?: string,
+    @Req() request?: AuditRequest,
+  ): Promise<string[]> {
+    return this.tasksService.listCouriers(getOpsTaskScopeContext(request), hubCode);
   }
 
   @Get(':id')
@@ -147,7 +150,7 @@ function getOpsTaskScopeContext(
 
   return {
     hubCodes,
-    canAccessAllHubs: roles.includes('SYSTEM_ADMIN') || isGlobalCourier,
+    canAccessAllHubs: roles.includes('SYSTEM_ADMIN') || roles.includes('HQ_OPS') || isGlobalCourier,
   };
 }
 

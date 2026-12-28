@@ -103,10 +103,10 @@ const VALID_TRANSITIONS: Record<ShipmentCurrentStatus, ReadonlySet<ShipmentCurre
   ]),
   DELIVERY_FAILED: new Set([
     'DELIVERY_FAILED', 'DELIVERED', 'NDR_CREATED', 'EXCEPTION',
-    'INVENTORY_CHECK', 'TASK_ASSIGNED', 'RETURN_STARTED', 'CANCELLED',
+    'SCAN_INBOUND', 'INVENTORY_CHECK', 'TASK_ASSIGNED', 'RETURN_STARTED', 'CANCELLED',
   ]),
   NDR_CREATED: new Set([
-    'NDR_CREATED', 'DELIVERED', 'EXCEPTION', 'INVENTORY_CHECK', 'TASK_ASSIGNED',
+    'NDR_CREATED', 'DELIVERED', 'EXCEPTION', 'SCAN_INBOUND', 'INVENTORY_CHECK', 'TASK_ASSIGNED',
     'RETURN_STARTED', 'CANCELLED',
   ]),
   EXCEPTION: new Set([
@@ -234,9 +234,23 @@ function isExceptionNdrEventData(eventData: Record<string, unknown>): boolean {
     return false;
   }
 
-  const status = (ndrCase as Record<string, unknown>).status;
-  const issueType = (ndrCase as Record<string, unknown>).issueType;
-  return status === 'PENDING_RESOLUTION' || typeof issueType === 'string';
+  const record = ndrCase as Record<string, unknown>;
+  const status = typeof record.status === 'string' ? record.status.trim().toUpperCase() : '';
+  const reasonCode = typeof record.reasonCode === 'string' ? record.reasonCode.trim().toUpperCase() : '';
+  const issueType = typeof record.issueType === 'string' ? record.issueType.trim().toUpperCase() : '';
+
+  // Customer redelivery appointments (e.g. via Chatbot AI) are normal NDR reschedules,
+  // not physical/system exception locks.
+  if (
+    status === 'RESCHEDULED' ||
+    reasonCode === 'CUSTOMER_RESCHEDULED' ||
+    reasonCode === 'CUSTOMER_RESCHEDULE' ||
+    issueType === 'CUSTOMER_REQUEST'
+  ) {
+    return false;
+  }
+
+  return status === 'PENDING_RESOLUTION' || issueType.length > 0;
 }
 
 function isVehicleOutboundEventData(eventData: Record<string, unknown>): boolean {

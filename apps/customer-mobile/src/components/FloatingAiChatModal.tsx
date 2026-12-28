@@ -482,10 +482,10 @@ const InlineOrderPaymentQrCardMobile: React.FC<{
             </View>
           </View>
 
-          <View style={formStyles.qrNoticeBox}>
-            <Ionicons name="shield-checkmark-outline" size={14} color="#B45309" />
-            <Text style={formStyles.qrNoticeText}>
-              Đơn hàng chưa được tạo. Vui lòng chuyển khoản theo mã QR trên rồi bấm nút xác nhận bên dưới để cấp mã vận đơn.
+          <View style={[formStyles.qrNoticeBox, { backgroundColor: '#ECFDF5', borderColor: '#A7F3D0' }]}>
+            <Ionicons name="radio-button-on" size={14} color="#059669" />
+            <Text style={[formStyles.qrNoticeText, { color: '#065F46' }]}>
+              Đang tự động kiểm tra giao dịch VietQR từ ngân hàng. Ngay khi chuyển khoản thành công, trợ lý AI sẽ tự động tạo đơn và trả mã vận đơn ngay cho bạn.
             </Text>
           </View>
 
@@ -584,14 +584,16 @@ const QUICK_SUGGESTIONS = [
 interface FloatingAiChatModalProps {
   visible: boolean;
   onClose: () => void;
+  onRequireLogin?: () => void;
 }
 
 interface FormattedMessageProps {
   text: string;
   isUser: boolean;
+  onInternalLinkPress?: (path: string) => void;
 }
 
-const RenderFormattedMessage: React.FC<FormattedMessageProps> = ({ text, isUser }) => {
+const RenderFormattedMessage: React.FC<FormattedMessageProps> = ({ text, isUser, onInternalLinkPress }) => {
   if (isUser) {
     return <Text style={[styles.messageText, styles.messageTextUser]}>{text}</Text>;
   }
@@ -615,10 +617,10 @@ const RenderFormattedMessage: React.FC<FormattedMessageProps> = ({ text, isUser 
     .replace(/\\([a-zA-Z]+)/g, '$1')
     .replace(/`([^`]+)`/g, '$1')
     .replace(/`/g, '')
-    .replace(/\*{3,}/g, '**')
-    // Sửa lỗi lệch sao (*tiêu đề** -> **tiêu đề**, **tiêu đề* -> **tiêu đề**)
-    .replace(/(^|[^\*])\*([^*\n]+)\*\*/g, '$1**$2**')
-    .replace(/\*\*([^*\n]+)\*([^\*]|$)/g, '**$1**$2')
+    .replace(/^\s*\*{3,}\s*$/gm, '---')
+    // Sửa lỗi lệch sao (*tiêu đề** -> **tiêu đề**, **tiêu đề* -> **tiêu đề**) mà không làm hỏng **** trong SĐT ẩn
+    .replace(/(^|[^*\w])\*([^*\n]+)\*\*(?!\*)/g, '$1**$2**')
+    .replace(/(?<!\*)\*\*([^*\n]+)\*([^\*\w]|$)/g, '**$1**$2')
     // Chuẩn hóa đường kẻ ngang (-- hoặc ---)
     .replace(/^\s*--+\s*$/gm, '---')
     // Loại bỏ dòng trống xen giữa các hàng của bảng markdown
@@ -634,14 +636,35 @@ const RenderFormattedMessage: React.FC<FormattedMessageProps> = ({ text, isUser 
     lines.push(line);
   }
 
-  // Phân tách và hiển thị in đậm cho các đoạn có **in đậm**
+  // Phân tách và hiển thị in đậm **...** và liên kết markdown [Nhãn](url)
   const renderInlineBold = (content: string, keyPrefix: string) => {
-    const parts = content.split(/\*\*(.*?)\*\*/g);
+    const tokenRegex = /(\*\*.*?\*\*|\[[^\]]+\]\((?:https?:\/\/[^\s)]+|\/[^\s)]+)\))/g;
+    const parts = content.split(tokenRegex);
     return parts.map((part, pIdx) => {
-      if (pIdx % 2 === 1) {
+      if (!part) return null;
+      if (part.startsWith('**') && part.endsWith('**') && part.length > 4) {
         return (
           <Text key={`${keyPrefix}-b-${pIdx}`} style={styles.boldTextBot}>
-            {part}
+            {part.slice(2, -2)}
+          </Text>
+        );
+      }
+      const linkMatch = /^\[([^\]]+)\]\((https?:\/\/[^\s)]+|\/[^\s)]+)\)$/.exec(part);
+      if (linkMatch) {
+        const [, label, targetUrl] = linkMatch;
+        return (
+          <Text
+            key={`${keyPrefix}-l-${pIdx}`}
+            style={styles.inlineLinkBot}
+            onPress={() => {
+              if (targetUrl.startsWith('/')) {
+                onInternalLinkPress?.(targetUrl);
+              } else {
+                void Linking.openURL(targetUrl).catch(() => {});
+              }
+            }}
+          >
+            {label}
           </Text>
         );
       }
@@ -2302,42 +2325,52 @@ const formStyles = StyleSheet.create({
   },
 });
 
-export function FloatingAiChatModal({ visible, onClose }: FloatingAiChatModalProps): React.JSX.Element {
+export function FloatingAiChatModal({ visible, onClose, onRequireLogin }: FloatingAiChatModalProps): React.JSX.Element {
   const authSession = useAuthSession();
   const currentUser = authSession?.user || authStore.getUser();
   const currentUserId = currentUser?.id || currentUser?.phone || null;
+
+  const buildWelcomeMessage = (user: typeof currentUser, uid: string | null): ChatMessage => ({
+    id: 'welcome_' + (uid || 'guest'),
+    sender: 'bot',
+    text: uid
+      ? `Chào Quý khách ${user?.displayName || user?.username || user?.phone || ''}. Tôi là Trợ lý AI của Nexus Logistics. Tôi có thể hỗ trợ Quý khách tra cứu vận đơn, dự toán cước hoặc tạo đơn gửi hàng. Quý khách cần hỗ trợ thông tin gì ạ?`
+      : 'Chào Quý khách. Tôi là Trợ lý AI của Nexus Logistics. Tôi có thể hỗ trợ Quý khách giải đáp dịch vụ bưu chính, dự toán cước hoặc tạo đơn gửi hàng. Quý khách cần hỗ trợ thông tin gì ạ?',
+    time: new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' }),
+  });
 
   const [inputMessage, setInputMessage] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [complaintsVisible, setComplaintsVisible] = useState(false);
   const [complaintCount, setComplaintCount] = useState(0);
   const [headerTab, setHeaderTab] = useState<'chat' | 'tickets'>('chat');
-  const [messages, setMessages] = useState<ChatMessage[]>([
-    {
-      id: 'welcome',
-      sender: 'bot',
-      text: 'Chào Quý khách. Tôi là Trợ lý AI của Nexus Logistics. Tôi có thể hỗ trợ Quý khách giải đáp dịch vụ bưu chính, dự toán cước hoặc tạo đơn gửi hàng. Quý khách cần hỗ trợ thông tin gì ạ?',
-      time: new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' }),
-    },
+  const [messages, setMessages] = useState<ChatMessage[]>(() => [
+    buildWelcomeMessage(currentUser, currentUserId),
   ]);
 
   const scrollViewRef = useRef<any>(null);
   const [conversationId, setConversationId] = useState<string | null>(null);
   const [keyboardHeight, setKeyboardHeight] = useState(0);
 
+  const clearTrackedShipmentStorage = () => {
+    try {
+      if (typeof window !== 'undefined' && window.sessionStorage) {
+        window.sessionStorage.removeItem('nexus_last_tracked_code');
+      }
+    } catch {}
+  };
+
+  const handleClearChat = () => {
+    clearTrackedShipmentStorage();
+    setConversationId(null);
+    setMessages([buildWelcomeMessage(currentUser, currentUserId)]);
+  };
+
   // Reset và phân lập đoạn chat + conversationId khi đổi tài khoản hoặc mới đăng nhập
   useEffect(() => {
+    clearTrackedShipmentStorage();
     setConversationId(null);
-    setMessages([
-      {
-        id: 'welcome_' + (currentUserId || 'guest'),
-        sender: 'bot',
-        text: currentUserId
-          ? `Chào Quý khách ${currentUser?.displayName || currentUser?.username || currentUser?.phone || ''}. Tôi là Trợ lý AI của Nexus Logistics. Tôi có thể hỗ trợ Quý khách giải đáp dịch vụ bưu chính, dự toán cước hoặc tạo đơn gửi hàng. Quý khách cần hỗ trợ thông tin gì ạ?`
-          : 'Chào Quý khách. Tôi là Trợ lý AI của Nexus Logistics. Tôi có thể hỗ trợ Quý khách giải đáp dịch vụ bưu chính, dự toán cước hoặc tạo đơn gửi hàng. Quý khách cần hỗ trợ thông tin gì ạ?',
-        time: new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' }),
-      },
-    ]);
+    setMessages([buildWelcomeMessage(currentUser, currentUserId)]);
   }, [currentUserId]);
 
   useEffect(() => {
@@ -2376,9 +2409,21 @@ export function FloatingAiChatModal({ visible, onClose }: FloatingAiChatModalPro
   }, []);
 
   const getLastTrackedShipmentCode = (): string | undefined => {
+    try {
+      if (typeof window !== 'undefined' && window.sessionStorage) {
+        const savedCode = window.sessionStorage.getItem('nexus_last_tracked_code');
+        if (
+          savedCode &&
+          /^(101\d{9}|111\d{9}|333\d{9}|222\d{9}|\d{10,15}|NX[-_]?[A-Z0-9]{4,16})$/i.test(savedCode.trim())
+        ) {
+          return savedCode.trim().toUpperCase();
+        }
+      }
+    } catch {}
+
     for (let i = messages.length - 1; i >= 0; i--) {
       const msg = messages[i];
-      if (msg.shipmentCards && msg.shipmentCards.length > 0) {
+      if (msg.shipmentCards && msg.shipmentCards.length === 1) {
         return msg.shipmentCards[0].code;
       }
       const formalMatch = msg.text.match(/\b(101\d{9}|111\d{9}|333\d{9}|222\d{9}|NX[-_]?[A-Z0-9]{4,16}|SPX[A-Z0-9]+|VN\d+[A-Z0-9]*|DH\d+)\b/i);
@@ -2403,6 +2448,9 @@ export function FloatingAiChatModal({ visible, onClose }: FloatingAiChatModalPro
     }
   }, [visible, messages]);
 
+  const autoConfirmedPaymentRefsRef = useRef<Set<string>>(new Set());
+  const handleSendMessageRef = useRef<typeof handleSendMessage | null>(null);
+
   const handleSendMessage = async (
     textToSend?: string,
     options?: {
@@ -2411,27 +2459,31 @@ export function FloatingAiChatModal({ visible, onClose }: FloatingAiChatModalPro
       orderData?: any;
       claimData?: ClaimTicketData;
       redeliveryData?: RedeliverySubmitPayloadMobile;
+      silentUserMessage?: boolean;
     },
   ): Promise<boolean> => {
     const query = (textToSend || inputMessage).trim();
     if (!query || isLoading) return false;
 
-    const userMsgId = 'usr_' + Date.now();
-    const userMsg: ChatMessage = {
-      id: userMsgId,
-      sender: 'user',
-      text: query,
-      time: new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' }),
-    };
+    if (!options?.silentUserMessage) {
+      const userMsgId = 'usr_' + Date.now();
+      const userMsg: ChatMessage = {
+        id: userMsgId,
+        sender: 'user',
+        text: query,
+        time: new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' }),
+      };
 
-    setMessages((prev) => [...prev, userMsg]);
+      setMessages((prev) => [...prev, userMsg]);
+    }
     if (!textToSend) setInputMessage('');
     setIsLoading(true);
     scrollToBottom();
 
     try {
-      const activeSession = authStore.getSession();
-      const currentUser = activeSession?.user || authSession?.user || null;
+      await authStore.waitForInit();
+      const activeSession = authStore.getSession() || authSession || null;
+      const resolvedUser = activeSession?.user || authSession?.user || null;
       const accessToken = activeSession?.accessToken || authSession?.accessToken || null;
       const lastShipmentCode = getLastTrackedShipmentCode();
       const recentHistory = messages
@@ -2451,51 +2503,48 @@ export function FloatingAiChatModal({ visible, onClose }: FloatingAiChatModalPro
         orderData: options?.orderData,
         claimData: options?.claimData,
         redeliveryData: options?.redeliveryData,
-        userId: currentUser?.id || currentUser?.phone || undefined,
-        userPhone: currentUser?.phone || currentUser?.username || undefined,
-        userName: currentUser?.displayName || currentUser?.username || undefined,
-        senderRole: currentUser ? 'CUSTOMER' : 'GUEST',
+        userId: resolvedUser?.id || resolvedUser?.phone || undefined,
+        userPhone: resolvedUser?.phone || resolvedUser?.username || undefined,
+        userName: resolvedUser?.displayName || resolvedUser?.username || undefined,
+        senderRole: resolvedUser && accessToken ? 'CUSTOMER' : 'GUEST',
       };
 
       let answerData: any = null;
       try {
-        const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), 35000);
-        try {
-          answerData = await customerApiClient.request<any>('/api/v1/ai-assistant/message', {
-            method: 'POST',
-            accessToken,
-            body: requestPayload,
-            signal: controller.signal,
-          });
-        } finally {
-          clearTimeout(timer);
-        }
+        answerData = await customerApiClient.request<any>('/api/v1/ai-assistant/message', {
+          method: 'POST',
+          accessToken,
+          body: requestPayload,
+          timeoutMs: 45000,
+        });
       } catch (error) {
-        if (options?.action === 'SUBMIT_CLAIM_TICKET') throw error;
-        // Fallback gọi thẳng sang Chatbot Service hoặc Gateway candidates
-        const devHost = Constants.expoConfig?.hostUri?.split(':')[0] || 'localhost';
-        const candidateUrls = Array.from(
-          new Set([
-            `${appEnv.gatewayBaseUrl}/api/v1/ai-assistant/message`,
-            ...appEnv.gatewayFallbackBaseUrls.map((base) => `${base}/api/v1/ai-assistant/message`),
-            `http://${devHost}:3000/api/v1/ai-assistant/message`,
-            `http://${devHost}:3013/api/v1/chat/message`,
-            `http://localhost:3000/api/v1/ai-assistant/message`,
-            `http://localhost:3013/api/v1/chat/message`,
-            `http://10.0.2.2:3000/api/v1/ai-assistant/message`,
-            `http://10.0.2.2:3013/api/v1/chat/message`,
-          ]),
+        if (options?.action === 'SUBMIT_CLAIM_TICKET' || Platform.OS === 'web') throw error;
+        if (error instanceof Error && error.name === 'ApiClientError' && (error as any).isNetworkError === false) {
+          throw error;
+        }
+        // Native-only fallback across Cloudflare public gateways (+ LAN :3000 in __DEV__) preserving Authorization header
+        const isDevRuntime = typeof __DEV__ !== 'undefined' && __DEV__;
+        const devHost = isDevRuntime ? Constants.expoConfig?.hostUri?.split(':')[0] : null;
+        const fallbackGatewayUrls = Array.from(
+          new Set(
+            [
+              'https://customer.nexus-ex.site/api/v1/ai-assistant/message',
+              'https://ops.nexus-ex.site/api/v1/ai-assistant/message',
+              'https://tracking.nexus-ex.site/api/v1/ai-assistant/message',
+              ...(devHost ? [`http://${devHost}:3000/api/v1/ai-assistant/message`] : []),
+            ].filter(Boolean),
+          ),
         );
 
-        for (const url of candidateUrls) {
+        for (const url of fallbackGatewayUrls) {
           try {
             const fallbackController = new AbortController();
-            const fallbackTimer = setTimeout(() => fallbackController.abort(), 20000);
+            const fallbackTimer = setTimeout(() => fallbackController.abort(), 30000);
             try {
               const fallbackResp = await fetch(url, {
                 method: 'POST',
                 headers: {
+                  Accept: 'application/json',
                   'Content-Type': 'application/json',
                   ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
                 },
@@ -2510,7 +2559,7 @@ export function FloatingAiChatModal({ visible, onClose }: FloatingAiChatModalPro
               clearTimeout(fallbackTimer);
             }
           } catch {
-            // Thử candidate tiếp theo
+            // Try next fallback gateway
           }
         }
       }
@@ -2518,6 +2567,13 @@ export function FloatingAiChatModal({ visible, onClose }: FloatingAiChatModalPro
       if (answerData && answerData.answer) {
         if (answerData.conversationId) {
           setConversationId(answerData.conversationId);
+        }
+        if (answerData.shipmentCards && answerData.shipmentCards.length === 1) {
+          try {
+            if (typeof window !== 'undefined' && window.sessionStorage) {
+              window.sessionStorage.setItem('nexus_last_tracked_code', answerData.shipmentCards[0].code);
+            }
+          } catch {}
         }
         const botMsg: ChatMessage = {
           id: 'bot_' + Date.now(),
@@ -2540,7 +2596,7 @@ export function FloatingAiChatModal({ visible, onClose }: FloatingAiChatModalPro
         const claimSaved =
           options?.action === 'SUBMIT_CLAIM_TICKET' &&
           Boolean(answerData.toolsUsed?.some((tool: string) => tool.startsWith('createClaimTicket(POST')));
-        if (claimSaved && currentUser) {
+        if (claimSaved && resolvedUser) {
           void cskhApi.getTickets().then((tickets) => setComplaintCount(tickets.length)).catch(() => {});
         }
         return options?.action !== 'SUBMIT_CLAIM_TICKET' || claimSaved;
@@ -2556,54 +2612,40 @@ export function FloatingAiChatModal({ visible, onClose }: FloatingAiChatModalPro
         }]);
         return false;
       }
-      // 2. Fallback thông minh giống 100% Guest Web khi không có kết nối
-      const isOrderConfirmation =
-        /xác nhận tạo đơn|xac nhan tao don|thanh toán cước|thanh toan cuoc|thanh toán ngay|thanh toan ngay|đồng ý tạo đơn|dong y tao don|ok tạo đơn|ok tao don|tạo đơn luôn|tao don luon|chấp nhận tạo đơn/i.test(query) ||
-        ((/xác nhận|xac nhan|đồng ý|dong y|ok|chốt|chot/i.test(query)) && (/đơn|don|tạo|tao|cước|cuoc/i.test(query)));
-
-      const isOrderInfoProvided =
-        !isOrderConfirmation &&
-        (/mặc định|mac dinh|đã lưu|da luu|địa chỉ mới|dia chi moi|phan đăng lưu|phan dang luu|người gửi thanh toán|nguoi gui thanh toan|người nhận thanh toán|nguoi nhan thanh toan|người gửi trả|nguoi gui tra|người nhận trả|nguoi nhan tra/i.test(query) ||
-          /\b(?:09|08|07|03)\d{8}\b/.test(query) ||
-          (/gửi cho|gui cho/i.test(query) && /ở|o|hà nội|ha noi|sài gòn|sai gon|hcm/i.test(query)));
-
+      // Fallback đồng bộ với Guest Web khi mất kết nối mạng
+      const isZaloQuery = /zalo|tác giả|liên hệ|contact/i.test(query);
       const isClaimQuery = /CLM|khiếu nại|bồi thường|đền bù/i.test(query);
       const isDamageQuery = /hỏng|hư|bể|vỡ|móp|thiệt hại/i.test(query);
       const isReturnQuery = /hoàn|bom|phí hoàn/i.test(query);
+      const isOrderQuery = /đơn|hàng|tra cứu|mã|gửi|vận đơn|cod|bưu/i.test(query);
 
       let fallbackText = '';
       let toolsUsed: string[] = [];
 
-      if (isDamageQuery) {
+      if (isZaloQuery) {
+        fallbackText =
+          `Quý khách có thể nhắn tin trực tiếp với chuyên viên hỗ trợ qua Zalo [tại đây](https://zalo.me/0869500573) để được xử lý nhanh nhất.`;
+      } else if (isDamageQuery) {
         toolsUsed = ['getDamageAndClaimPolicy(Fragile Goods & Damage Settlement)'];
         fallbackText =
-          `Quy trình xử lý sự cố hàng hư hỏng / bể vỡ theo Quy chuẩn Vận hành Nexus Logistics:\n\n` +
-          `1. Khi nhận hàng: Quý khách đồng kiểm với bưu tá, yêu cầu lập Biên bản bất thường tại chỗ (chụp ảnh 4 góc và quay video bưu phẩm nứt vỡ) và từ chối nhận hàng (không thanh toán bất kỳ chi phí nào).\n` +
-          `2. Hạn mức bồi thường:\n` +
-          `• Gói Tiêu chuẩn: Bồi thường 04 lần cước vận chuyển (trần tối đa 1.000.000 VNĐ/đơn theo Chính sách bồi thường tiêu chuẩn của công ty).\n` +
-          `• Gói Bảo hiểm khai giá: Đền bù 100% giá trị tổn thất thực tế theo hóa đơn (trần tối đa 30.000.000 VNĐ/đơn theo Chính sách bảo hiểm công ty).\n` +
-          `3. Thời hạn giải quyết (theo cam kết dịch vụ công ty): Thẩm định trong 24h - 48h, hoàn tất chi trả bồi thường trong 03 - 05 ngày làm việc.\n\n` +
-          `Quý khách có thể xem chi tiết tại Chính sách & Quy định dịch vụ của chúng tôi.`;
+          `Với hàng hóa có dấu hiệu hư hỏng hoặc bể vỡ, quý khách lưu ý đồng kiểm cùng bưu tá và yêu cầu lập biên bản bất thường ngay lúc nhận.\n\n` +
+          `• Gói Tiêu chuẩn: Bồi thường tối đa 4 lần cước vận chuyển (không quá 1.000.000 đ/đơn).\n` +
+          `• Gói Bảo hiểm khai giá: Đền bù 100% giá trị tổn thất thực tế theo hóa đơn (tối đa 30.000.000 đ/đơn).\n\n` +
+          `Thời gian thẩm định hồ sơ trong vòng 24 đến 48 giờ làm việc.`;
       } else if (isClaimQuery) {
         toolsUsed = ['trackClaimStatus(CLM-Policy)'];
         fallbackText =
-          `Dạ chào bạn, quy trình tra cứu hồ sơ khiếu nại bồi thường Nexus Logistics:\n\n` +
-          `• Để tra cứu tiến độ hồ sơ khiếu nại, bạn vui lòng gửi kèm mã hồ sơ khiếu nại (ví dụ: CLM-202609-001) hoặc mã vận đơn bưu gửi có phát sinh sự cố.\n` +
-          `• Thời hạn thẩm định hồ sơ: 24h - 48h làm việc kể từ khi lập biên bản đồng kiểm.\n` +
-          `• Hình thức giải ngân bồi thường: Chuyển khoản trực tiếp vào tài khoản ngân hàng hoặc cấn trừ kỳ đối soát gần nhất.\n\n` +
-          `Nếu cần khiếu nại gấp, bạn có thể gọi hotline trực ban CSKH: 1900 6868 để được nhân viên thụ lý hồ sơ.`;
+          `Hồ sơ khiếu nại bồi thường được thẩm định trong vòng 24 đến 48 giờ làm việc. Nếu cần xử lý khẩn, quý khách vui lòng liên hệ hotline 1900 1234.`;
       } else if (isReturnQuery) {
         toolsUsed = ['calculateReturnFee(Rule-based Policy)'];
         fallbackText =
-          `Theo Quy chuẩn Cước chuyển hoàn bưu gửi của Nexus Logistics:\n\n` +
-          `1. Mức Chuẩn Mặc Định (Shop thường / Khách lẻ): Áp dụng thu 50% cước chiều đi do Người gửi chi trả nhằm bù đắp chi phí phương tiện và ngăn chặn đơn ảo.\n` +
-          `• Với Shop có tài khoản: Hệ thống tự động cấn trừ vào Bảng kê đối soát tiền thu hộ COD (COD Settlement Batch).\n` +
-          `2. Đối Tác VIP Doanh Nghiệp (Sản lượng > 1.000 đơn/tháng): Áp dụng 0 VNĐ (Miễn phí chuyển hoàn 100%) theo thỏa thuận hợp đồng.\n\n` +
-          `Quý khách có thể xem chi tiết tại Chính sách & Quy định dịch vụ của chúng tôi.`;
+          `Về quy định chuyển hoàn bưu gửi: cước hoàn tiêu chuẩn là 50% cước chiều đi; khách hàng doanh nghiệp theo hợp đồng được miễn phí hoàn 100%.`;
+      } else if (isOrderQuery) {
+        fallbackText =
+          `Hệ thống đang xử lý nhiều lượt tra cứu cùng lúc. Quý khách vui lòng thử lại sau giây lát hoặc gửi lại mã vận đơn.`;
       } else {
         fallbackText =
-          `Dạ hiện tại kết nối mạng đến Trung tâm Điều phối Bưu cục tạm thời bị gián đoạn. ` +
-          `Quý khách vui lòng gửi lại mã vận đơn cụ thể hoặc liên hệ Hotline trực ban bưu cục 1900 6868 để được hỗ trợ kiểm tra trực tiếp.`;
+          `Hiện tại kết nối đến máy chủ Trợ lý AI tạm thời bị gián đoạn. Quý khách vui lòng thử lại sau giây lát hoặc liên hệ tổng đài 1900 1234.`;
       }
 
       const botMsg: ChatMessage = {
@@ -2620,6 +2662,82 @@ export function FloatingAiChatModal({ visible, onClose }: FloatingAiChatModalPro
     }
     return false;
   };
+
+  handleSendMessageRef.current = handleSendMessage;
+
+  // Tự động kiểm tra giao dịch VietQR từ SePay webhook:
+  // ngay khi thanh toán thành công, tự động báo cho Trợ lý AI tạo đơn & trả lời khách luôn (không cần bấm nút).
+  useEffect(() => {
+    if (!visible) {
+      return;
+    }
+
+    const activeQrMsg = [...messages]
+      .reverse()
+      .find((m) => m.orderPaymentQr && !m.orderPaymentResolved);
+
+    if (!activeQrMsg?.orderPaymentQr) {
+      return;
+    }
+
+    const { paymentRef, amount, expiresAt } = activeQrMsg.orderPaymentQr;
+    if (!paymentRef || autoConfirmedPaymentRefsRef.current.has(paymentRef)) {
+      return;
+    }
+
+    const targetMsgId = activeQrMsg.id;
+    let cancelled = false;
+    let inFlight = false;
+
+    const pollPaymentStatus = async () => {
+      if (cancelled || inFlight || isLoading) return;
+      if (autoConfirmedPaymentRefsRef.current.has(paymentRef)) return;
+      if (expiresAt && Date.now() > new Date(expiresAt).getTime()) return;
+
+      inFlight = true;
+      try {
+        const activeSession = authStore.getSession();
+        const accessToken = activeSession?.accessToken || authSession?.accessToken || null;
+        const params = new URLSearchParams({ paymentRef });
+        if (amount > 0) params.set('amount', String(Math.round(amount)));
+        const status = await customerApiClient.request<{ paid?: boolean }>(
+          `/api/v1/ai-assistant/payment-status?${params.toString()}`,
+          { method: 'GET', accessToken },
+        );
+
+        if (!cancelled && status?.paid === true && !autoConfirmedPaymentRefsRef.current.has(paymentRef)) {
+          autoConfirmedPaymentRefsRef.current.add(paymentRef);
+          setMessages((prev) =>
+            prev.map((item) =>
+              item.id === targetMsgId ? { ...item, orderPaymentResolved: 'PAID' } : item,
+            ),
+          );
+          void handleSendMessageRef.current?.(
+            'Hệ thống đã nhận thanh toán VietQR tự động, xác nhận tạo đơn',
+            {
+              action: 'CONFIRM_ORDER_PAYMENT',
+              paymentRef,
+              silentUserMessage: true,
+            },
+          );
+        }
+      } catch {
+        // Ignore transient network errors and keep polling
+      } finally {
+        inFlight = false;
+      }
+    };
+
+    void pollPaymentStatus();
+    const timer = setInterval(() => {
+      void pollPaymentStatus();
+    }, 2500);
+
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [visible, messages, isLoading, authSession?.accessToken]);
 
   return (
     <>
@@ -2662,13 +2780,26 @@ export function FloatingAiChatModal({ visible, onClose }: FloatingAiChatModalPro
                 </View>
               </View>
 
-              <TouchableOpacity
-                onPress={onClose}
-                style={styles.closeBtn}
-                hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
-              >
-                <Ionicons name="close" size={22} color="#FFFFFF" />
-              </TouchableOpacity>
+              <View style={styles.headerActions}>
+                <TouchableOpacity
+                  onPress={handleClearChat}
+                  style={styles.closeBtn}
+                  hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+                  accessibilityRole="button"
+                  accessibilityLabel="Làm mới cuộc trò chuyện"
+                >
+                  <Ionicons name="refresh-outline" size={20} color="#FFFFFF" />
+                </TouchableOpacity>
+                <TouchableOpacity
+                  onPress={onClose}
+                  style={styles.closeBtn}
+                  hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
+                  accessibilityRole="button"
+                  accessibilityLabel="Đóng khung chat"
+                >
+                  <Ionicons name="close" size={22} color="#FFFFFF" />
+                </TouchableOpacity>
+              </View>
               </View>
               <View style={styles.headerTabs}>
                 <TouchableOpacity
@@ -2780,7 +2911,15 @@ export function FloatingAiChatModal({ visible, onClose }: FloatingAiChatModalPro
                     )}
 
                     {/* Text Body */}
-                    <RenderFormattedMessage text={msg.text} isUser={msg.sender === 'user'} />
+                    <RenderFormattedMessage
+                      text={msg.text}
+                      isUser={msg.sender === 'user'}
+                      onInternalLinkPress={(path) => {
+                        if (path === '/login') {
+                          onRequireLogin?.();
+                        }
+                      }}
+                    />
 
                     {/* Interactive Order Creation Form */}
                     {msg.orderFormRequested && (
@@ -2952,6 +3091,7 @@ export function FloatingAiChatModal({ visible, onClose }: FloatingAiChatModalPro
                         disabled={isLoading}
                         onConfirmPaid={() => {
                           const paymentRef = msg.orderPaymentQr!.paymentRef;
+                          autoConfirmedPaymentRefsRef.current.add(paymentRef);
                           setMessages((prev) =>
                             prev.map((item) =>
                               item.id === msg.id ? { ...item, orderPaymentResolved: 'PAID' } : item,
@@ -3036,7 +3176,11 @@ export function FloatingAiChatModal({ visible, onClose }: FloatingAiChatModalPro
                             key={cIdx}
                             style={styles.actionChipItem}
                             onPress={() => {
-                              if (
+                              if (chip.query.endsWith('là ') || chip.query.endsWith('sđt ')) {
+                                setInputMessage(chip.query);
+                              } else if (chip.label.includes('Đăng nhập')) {
+                                onRequireLogin?.();
+                              } else if (
                                 chip.label === 'Xác nhận tạo đơn' ||
                                 chip.query === 'Xác nhận tạo đơn' ||
                                 chip.label === 'Xác nhận & Lấy mã QR thanh toán' ||
@@ -3052,7 +3196,11 @@ export function FloatingAiChatModal({ visible, onClose }: FloatingAiChatModalPro
                                   action: 'CONFIRM_ORDER_PAYMENT',
                                   paymentRef: latestQr?.paymentRef,
                                 });
-                              } else if (chip.label === 'Tạo đơn ngay' || chip.query === 'Tạo đơn ngay') {
+                              } else if (
+                                chip.label === 'Tạo đơn ngay' ||
+                                chip.query === 'Tạo đơn ngay' ||
+                                chip.label === 'Chỉnh sửa thông tin'
+                              ) {
                                 handleSendMessage('Tạo đơn ngay', { action: 'OPEN_ORDER_FORM' });
                               } else if (
                                 chip.label === 'Hủy tạo đơn' ||
@@ -3247,6 +3395,11 @@ const styles = StyleSheet.create({
     fontSize: 11,
     color: 'rgba(255, 255, 255, 0.85)',
   },
+  headerActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
   closeBtn: {
     padding: 6,
     borderRadius: 8,
@@ -3440,6 +3593,11 @@ const styles = StyleSheet.create({
   },
   messageTextBot: {
     color: '#1E293B',
+  },
+  inlineLinkBot: {
+    color: '#1D4ED8',
+    fontWeight: '700',
+    textDecorationLine: 'underline',
   },
   formattedContainer: {
     gap: 2,

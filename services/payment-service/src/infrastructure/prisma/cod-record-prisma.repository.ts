@@ -225,14 +225,66 @@ export class CodRecordPrismaRepository extends CodRecordRepository {
   async findSettlementBatchByCode(
     settlementCode: string,
   ): Promise<CodSettlementBatch | null> {
-    const record = await this.prisma.codSettlementBatch.findUnique({
+    const exactRecord = await this.prisma.codSettlementBatch.findUnique({
       where: { settlementCode },
       include: {
         items: true,
       },
     });
 
-    return record ? this.toSettlementBatchEntity(record) : null;
+    if (exactRecord) {
+      return this.toSettlementBatchEntity(exactRecord);
+    }
+
+    // Fallback: match hyphen-stripped settlement codes sent by Vietnamese banks / MoMo / NAPAS
+    const compactCode = settlementCode.replace(/[^A-Za-z0-9]/g, '').toUpperCase();
+    if (!compactCode) {
+      return null;
+    }
+
+    const matchedRows = await this.prisma.$queryRaw<Array<{ id: string }>>`
+      SELECT id
+      FROM cod_settlement_batches
+      WHERE UPPER(REPLACE("settlementCode", '-', '')) = ${compactCode}
+      ORDER BY "createdAt" DESC
+      LIMIT 1
+    `;
+
+    if (matchedRows.length > 0) {
+      const fallbackRecord = await this.prisma.codSettlementBatch.findUnique({
+        where: { id: matchedRows[0].id },
+        include: {
+          items: true,
+        },
+      });
+      return fallbackRecord ? this.toSettlementBatchEntity(fallbackRecord) : null;
+    }
+
+    // Secondary fallback: handle banks that truncate long NAPAS memos (e.g. >= 20 chars prefix)
+    // Only match when unambiguous (unique WAITING_PAYMENT batch matching prefix).
+    if (compactCode.length >= 20) {
+      const prefixPattern = `${compactCode}%`;
+      const prefixRows = await this.prisma.$queryRaw<Array<{ id: string }>>`
+        SELECT id
+        FROM cod_settlement_batches
+        WHERE status = 'WAITING_PAYMENT'
+          AND UPPER(REPLACE("settlementCode", '-', '')) LIKE ${prefixPattern}
+        ORDER BY "createdAt" DESC
+        LIMIT 2
+      `;
+
+      if (prefixRows.length === 1) {
+        const prefixRecord = await this.prisma.codSettlementBatch.findUnique({
+          where: { id: prefixRows[0].id },
+          include: {
+            items: true,
+          },
+        });
+        return prefixRecord ? this.toSettlementBatchEntity(prefixRecord) : null;
+      }
+    }
+
+    return null;
   }
 
   async confirmSettlementBatch(
@@ -419,6 +471,58 @@ export class CodRecordPrismaRepository extends CodRecordRepository {
     });
 
     return events.map((event) => this.toSettlementPaymentEventEntity(event));
+  }
+
+  async findInboundPaymentEventByReference(
+    paymentRef: string,
+  ): Promise<CodSettlementPaymentEvent | null> {
+    const normalized = paymentRef.trim().toUpperCase();
+    if (!normalized) {
+      return null;
+    }
+
+    const exact = await this.prisma.codSettlementPaymentEvent.findFirst({
+      where: {
+        transferType: 'in',
+        shipmentCode: normalized,
+      },
+      orderBy: {
+        createdAt: 'desc',
+      },
+    });
+
+    if (exact) {
+      return this.toSettlementPaymentEventEntity(exact);
+    }
+
+    const compact = normalized.replace(/[^A-Z0-9]/g, '');
+    if (compact.length < 6) {
+      return null;
+    }
+
+    const matchedIds = await this.prisma.$queryRaw<Array<{ id: string }>>`
+      SELECT id
+      FROM cod_settlement_payment_events
+      WHERE "transferType" = 'in'
+        AND (
+          UPPER(REGEXP_REPLACE(COALESCE("shipmentCode", ''), '[^A-Za-z0-9]', '', 'g')) = ${compact}
+          OR UPPER(REGEXP_REPLACE(COALESCE("shipmentCode", ''), '[^A-Za-z0-9]', '', 'g')) LIKE ${compact + '%'}
+          OR UPPER(REGEXP_REPLACE(COALESCE("rawPayload"->>'content', "rawPayload"->>'description', ''), '[^A-Za-z0-9]', '', 'g')) LIKE ${'%' + compact + '%'}
+        )
+      ORDER BY "createdAt" DESC
+      LIMIT 1
+    `;
+
+    const matchedId = matchedIds[0]?.id;
+    if (!matchedId) {
+      return null;
+    }
+
+    const matched = await this.prisma.codSettlementPaymentEvent.findUnique({
+      where: { id: matchedId },
+    });
+
+    return matched ? this.toSettlementPaymentEventEntity(matched) : null;
   }
 
   async markCollected(

@@ -332,6 +332,58 @@ export class LogisticsToolsService {
     };
   }
 
+  public async checkOrderPaymentStatus(
+    paymentRef: string,
+    expectedAmount?: number,
+  ): Promise<{
+    paid: boolean;
+    paymentRef: string;
+    amount: number;
+    providerEventId: string | null;
+    referenceCode: string | null;
+    paidAt: string | null;
+  }> {
+    const cleanedRef = (paymentRef || '').trim().toUpperCase();
+    const fallback = {
+      paid: false,
+      paymentRef: cleanedRef,
+      amount: 0,
+      providerEventId: null,
+      referenceCode: null,
+      paidAt: null,
+    };
+
+    if (!cleanedRef) {
+      return fallback;
+    }
+
+    try {
+      const params = new URLSearchParams();
+      if (typeof expectedAmount === 'number' && Number.isFinite(expectedAmount) && expectedAmount > 0) {
+        params.set('amount', String(Math.round(expectedAmount)));
+      }
+      const query = params.toString();
+      const url = `${this.paymentServiceUrl}/cod/webhooks/sepay/payment-status/${encodeURIComponent(cleanedRef)}${query ? `?${query}` : ''}`;
+      const response = await fetch(url, {
+        signal: AbortSignal.timeout(3000),
+      });
+      if (!response.ok) {
+        return fallback;
+      }
+      const data: any = await response.json();
+      return {
+        paid: Boolean(data?.paid),
+        paymentRef: String(data?.paymentRef || cleanedRef),
+        amount: Number(data?.amount) || 0,
+        providerEventId: data?.providerEventId ? String(data.providerEventId) : null,
+        referenceCode: data?.referenceCode ? String(data.referenceCode) : null,
+        paidAt: data?.paidAt ? String(data.paidAt) : null,
+      };
+    } catch {
+      return fallback;
+    }
+  }
+
   private async getHubCatalog(): Promise<RoutingHub[]> {
     if (Date.now() >= this.hubCatalogExpiresAt) {
       try {
@@ -570,7 +622,9 @@ export class LogisticsToolsService {
             },
             package: {
               itemName: trackingResult.itemName,
+              itemType: trackingResult.itemName,
               weightKg: trackingResult.weightKg,
+              declaredValue: 0,
               dimensionsCm: {
                 length: lengthCm,
                 width: widthCm,
@@ -580,6 +634,13 @@ export class LogisticsToolsService {
               chargeableWeightKg: chargeableWeightKg,
               codAmount: trackingResult.codAmount,
             },
+            itemType: trackingResult.itemName,
+            weightKg: trackingResult.weightKg,
+            lengthCm,
+            widthCm,
+            heightCm,
+            declaredValue: 0,
+            ...(input.notes?.trim() ? { note: input.notes.trim(), notes: input.notes.trim() } : {}),
             payerType: payer,
             payer,
             shippingFee,
@@ -1304,7 +1365,12 @@ export class LogisticsToolsService {
    * Lấy danh sách các đơn hàng gần đây (theo userId nếu đã đăng nhập)
    * Hỗ trợ trường hợp khách có 1 đơn hoặc NHIỀU ĐƠN HÀNG (Multiple Shipments)
    */
-  public async getUserShipments(userId?: string, limit = 5, accountPhone?: string): Promise<{
+  public async getUserShipments(
+    userId?: string,
+    limit = 5,
+    accountPhone?: string,
+    direction: 'ALL' | 'SENT' | 'RECEIVED' = 'ALL',
+  ): Promise<{
     found: boolean;
     isUserSpecific: boolean;
     total: number;
@@ -1318,6 +1384,7 @@ export class LogisticsToolsService {
       receiverAddress?: string;
       codAmount?: number;
       createdAt?: string;
+      direction?: 'SENT' | 'RECEIVED';
     }>;
     singleTracking?: TrackingResult;
     notFoundMessage?: string;
@@ -1329,19 +1396,19 @@ export class LogisticsToolsService {
     const effectiveIdentity = cleanUserId || resolvedPhone;
 
     this.logger.log(
-      `Tool getUserShipments invoked for userId: ${cleanUserId || 'anonymous'}, accountPhone: ${resolvedPhone || 'none'}, limit: ${limit}`,
+      `Tool getUserShipments invoked for userId: ${cleanUserId || 'anonymous'}, accountPhone: ${resolvedPhone || 'none'}, limit: ${limit}, direction: ${direction}`,
     );
 
     const createdItems = Array.from(this.createdShipmentsMap.values())
       .filter((s) => {
         if (!effectiveIdentity) return true;
-        return (
+        const isSender =
           (cleanUserId && accountIdsMatch(s.userId, cleanUserId)) ||
-          (resolvedPhone &&
-            (accountIdsMatch(s.userId, resolvedPhone) ||
-              phonesMatch(s.senderPhone, resolvedPhone) ||
-              phonesMatch(s.receiverPhone, resolvedPhone)))
-        );
+          (resolvedPhone && (accountIdsMatch(s.userId, resolvedPhone) || phonesMatch(s.senderPhone, resolvedPhone)));
+        const isReceiver = Boolean(resolvedPhone && phonesMatch(s.receiverPhone, resolvedPhone));
+        if (direction === 'RECEIVED') return isReceiver;
+        if (direction === 'SENT') return isSender;
+        return isSender || isReceiver;
       })
       .map((s) => ({
       code: s.trackingNumber,
@@ -1353,6 +1420,7 @@ export class LogisticsToolsService {
       receiverAddress: s.receiverAddress,
       codAmount: s.codAmount,
       createdAt: s.createdAt,
+      direction: (resolvedPhone && phonesMatch(s.receiverPhone, resolvedPhone) ? 'RECEIVED' : 'SENT') as 'SENT' | 'RECEIVED',
     }));
 
     // Khách vãng lai (chưa đăng nhập) -> Nếu có đơn vừa tạo trong phiên thì trả về đơn vừa tạo
@@ -1400,65 +1468,90 @@ export class LogisticsToolsService {
         ...(primaryPhone ? { 'x-user-phone': primaryPhone } : {}),
       };
 
-      const fetchPromises: Promise<any>[] = [
-        fetch(`${this.shipmentServiceUrl}/shipments/sent?${sentParams.toString()}`, {
-          headers: authHeaders,
-          signal: AbortSignal.timeout(3000),
-        }).then((r) => (r.ok ? r.json() : null)).catch(() => null),
-      ];
+      const fetchTasks: Array<{ source: 'SENT' | 'RECEIVED'; promise: Promise<any> }> = [];
 
-      if (cleanUserId) {
-        fetchPromises.push(
-          fetch(`${this.shipmentServiceUrl}/shipments?createdByUserId=${encodeURIComponent(cleanUserId)}&limit=${limit}`, {
+      if (direction === 'ALL' || direction === 'SENT') {
+        fetchTasks.push({
+          source: 'SENT',
+          promise: fetch(`${this.shipmentServiceUrl}/shipments/sent?${sentParams.toString()}`, {
             headers: authHeaders,
             signal: AbortSignal.timeout(3000),
           }).then((r) => (r.ok ? r.json() : null)).catch(() => null),
-        );
-      }
+        });
 
-      for (const phoneVariant of phoneQueryCandidates) {
-        fetchPromises.push(
-          fetch(`${this.shipmentServiceUrl}/shipments/received?limit=${limit}&phone=${encodeURIComponent(phoneVariant)}`, {
-            headers: {
-              ...authHeaders,
-              'x-user-phone': phoneVariant,
-            },
-            signal: AbortSignal.timeout(3000),
-          }).then((r) => (r.ok ? r.json() : null)).catch(() => null),
-          fetch(`${this.shipmentServiceUrl}/shipments?receiverPhone=${encodeURIComponent(phoneVariant)}&limit=${limit}`, {
-            signal: AbortSignal.timeout(3000),
-          }).then((r) => (r.ok ? r.json() : null)).catch(() => null),
-        );
-        if (phoneVariant !== cleanUserId) {
-          fetchPromises.push(
-            fetch(`${this.shipmentServiceUrl}/shipments?createdByUserId=${encodeURIComponent(phoneVariant)}&limit=${limit}`, {
+        if (cleanUserId) {
+          fetchTasks.push({
+            source: 'SENT',
+            promise: fetch(`${this.shipmentServiceUrl}/shipments?createdByUserId=${encodeURIComponent(cleanUserId)}&limit=${limit}`, {
               headers: authHeaders,
               signal: AbortSignal.timeout(3000),
             }).then((r) => (r.ok ? r.json() : null)).catch(() => null),
-          );
+          });
         }
       }
 
-      const results = await Promise.all(fetchPromises);
-      const rawMap = new Map<string, any>();
+      for (const phoneVariant of phoneQueryCandidates) {
+        if (direction === 'ALL' || direction === 'RECEIVED') {
+          fetchTasks.push(
+            {
+              source: 'RECEIVED',
+              promise: fetch(`${this.shipmentServiceUrl}/shipments/received?limit=${limit}&phone=${encodeURIComponent(phoneVariant)}`, {
+                headers: {
+                  ...authHeaders,
+                  'x-user-phone': phoneVariant,
+                },
+                signal: AbortSignal.timeout(3000),
+              }).then((r) => (r.ok ? r.json() : null)).catch(() => null),
+            },
+            {
+              source: 'RECEIVED',
+              promise: fetch(`${this.shipmentServiceUrl}/shipments?receiverPhone=${encodeURIComponent(phoneVariant)}&limit=${limit}`, {
+                signal: AbortSignal.timeout(3000),
+              }).then((r) => (r.ok ? r.json() : null)).catch(() => null),
+            },
+          );
+        }
+        if ((direction === 'ALL' || direction === 'SENT') && phoneVariant !== cleanUserId) {
+          fetchTasks.push({
+            source: 'SENT',
+            promise: fetch(`${this.shipmentServiceUrl}/shipments?createdByUserId=${encodeURIComponent(phoneVariant)}&limit=${limit}`, {
+              headers: authHeaders,
+              signal: AbortSignal.timeout(3000),
+            }).then((r) => (r.ok ? r.json() : null)).catch(() => null),
+          });
+        }
+      }
 
-      for (const res of results) {
+      const results = await Promise.all(
+        fetchTasks.map(async (t) => ({ source: t.source, res: await t.promise })),
+      );
+      const rawMap = new Map<string, { item: any; source: 'SENT' | 'RECEIVED' }>();
+
+      for (const { source, res } of results) {
         if (!res) continue;
         const list = Array.isArray(res) ? res : (res?.items || []);
         for (const item of list) {
           if (item && item.code && !rawMap.has(item.code)) {
-            rawMap.set(item.code, item);
+            rawMap.set(item.code, { item, source });
           }
         }
       }
 
       if (rawMap.size > 0) {
-        // Sắp xếp đơn mới nhất lên trước
-        const sortedRaw = Array.from(rawMap.values()).sort(
-          (a, b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime()
-        ).slice(0, limit);
+        // Sắp xếp đơn mới nhất lên trước (khi hỏi "sắp nhận" ưu tiên đơn chưa hoàn tất giao lên trước)
+        const terminalStatuses = new Set(['DELIVERED', 'CANCELLED', 'RETURN_COMPLETED', 'RETURNED']);
+        const sortedRaw = Array.from(rawMap.values())
+          .sort((a, b) => {
+            if (direction === 'RECEIVED') {
+              const aDone = terminalStatuses.has(String(a.item.currentStatus || '').toUpperCase()) ? 1 : 0;
+              const bDone = terminalStatuses.has(String(b.item.currentStatus || '').toUpperCase()) ? 1 : 0;
+              if (aDone !== bDone) return aDone - bDone;
+            }
+            return new Date(b.item.createdAt || 0).getTime() - new Date(a.item.createdAt || 0).getTime();
+          })
+          .slice(0, limit);
 
-        const items = sortedRaw.map((s: any) => {
+        const items = sortedRaw.map(({ item: s, source }) => {
           const meta = s.metadata || {};
           const pkg = meta.package || {};
           const receiver = meta.receiver || {};
@@ -1476,6 +1569,7 @@ export class LogisticsToolsService {
             receiverAddress: [receiver.ward, receiver.district, receiver.province].filter(Boolean).join(', ') || receiver.address || '',
             codAmount: pkg.codAmount ?? meta.codAmount ?? s.codAmount ?? 0,
             createdAt: s.createdAt ? new Date(s.createdAt).toLocaleString('vi-VN') : '',
+            direction: source,
           };
         });
 
@@ -1550,13 +1644,15 @@ export class LogisticsToolsService {
     fromCity = 'HO CHI MINH',
     toCity = 'HA NOI',
     customerTier: 'GUEST' | 'STANDARD' | 'VIP_ENTERPRISE' = 'GUEST',
-    dimensionsCm?: { length: number; width: number; height: number }
+    dimensionsCm?: { length: number; width: number; height: number },
+    codAmount = 0,
   ): Promise<PricingResult> {
-    this.logger.log(`Tool calculatePricing invoked: ${weightKg}kg, dim=${JSON.stringify(dimensionsCm)}, ${serviceType}, ${fromCity} -> ${toCity}, tier=${customerTier}`);
+    this.logger.log(`Tool calculatePricing invoked: ${weightKg}kg, dim=${JSON.stringify(dimensionsCm)}, ${serviceType}, ${fromCity} -> ${toCity}, tier=${customerTier}, cod=${codAmount}`);
 
     const sType = (serviceType || 'STANDARD').toUpperCase();
     const cleanFrom = fromCity.toUpperCase();
     const cleanTo = toCity.toUpperCase();
+    const safeCodAmount = Math.max(0, Number(codAmount) || 0);
 
     // 1. Thử gọi microservice pricing-service (:3012/quotes)
     try {
@@ -1571,6 +1667,7 @@ export class LogisticsToolsService {
             weightKg,
             dimensionsCm: dimensionsCm || undefined,
           },
+          codAmount: safeCodAmount,
           customerTier,
         }),
         signal: AbortSignal.timeout(2000),
@@ -1650,7 +1747,8 @@ export class LogisticsToolsService {
       zoneName = 'Liên tỉnh phổ thông';
     }
 
-    const subtotalFee = baseFee + excessFee + zoneSurcharge;
+    const codFee = safeCodAmount > 0 ? Math.min(Math.max(Math.round(safeCodAmount * 0.005), 5000), 35000) : 0;
+    const subtotalFee = baseFee + excessFee + zoneSurcharge + codFee;
     const totalFee = subtotalFee;
     const estimatedReturnFee = Math.round(totalFee * 0.5);
 
@@ -2147,15 +2245,56 @@ export class LogisticsToolsService {
           });
           if (patchResp.ok) apiSynced = true;
         } else {
+          // Resolve the current custody/destination hub so Ops NDR table and redelivery scope know which hub owns the case
+          let reportedHubCode: string | null = null;
+          try {
+            const scanServiceUrl = process.env.SCAN_SERVICE_URL || 'http://localhost:3006';
+            const locResp = await fetch(
+              `${scanServiceUrl}/locations/${encodeURIComponent(cleanTracking)}`,
+              { signal: AbortSignal.timeout(1500) },
+            );
+            if (locResp.ok) {
+              const loc = (await locResp.json().catch(() => null)) as { locationCode?: string } | null;
+              if (loc?.locationCode?.trim()) {
+                reportedHubCode = loc.locationCode.trim().toUpperCase();
+              }
+            }
+          } catch {
+            // Fallback to shipment metadata below
+          }
+          if (!reportedHubCode) {
+            try {
+              const shipResp = await fetch(
+                `${this.shipmentServiceUrl}/shipments/${encodeURIComponent(cleanTracking)}`,
+                { signal: AbortSignal.timeout(1500) },
+              );
+              if (shipResp.ok) {
+                const ship = (await shipResp.json().catch(() => null)) as any;
+                const candidate =
+                  ship?.metadata?.hub?.currentCode ||
+                  ship?.metadata?.routing?.destinationHubCode ||
+                  ship?.metadata?.receiver?.hubCode ||
+                  ship?.metadata?.routing?.originHubCode ||
+                  ship?.metadata?.sender?.hubCode ||
+                  null;
+                if (typeof candidate === 'string' && candidate.trim()) {
+                  reportedHubCode = candidate.trim().toUpperCase();
+                }
+              }
+            } catch {
+              // Non-blocking
+            }
+          }
+
           const createNdrResp = await fetch(`${this.deliveryServiceUrl}/ndr`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
               shipmentCode: cleanTracking,
               reasonCode: 'CUSTOMER_RESCHEDULED',
-              issueType: 'CUSTOMER_REQUEST',
               issueCategory: 'INFORMATION',
               reportedBy: 'CHATBOT_AI',
+              ...(reportedHubCode ? { reportedHubCode } : {}),
               note: `Khách hẹn giao lại: ${input.preferredTime} qua Chatbot AI. Bưu tá mang hàng về cuối ca để OPS quét tồn kho. ${input.notes || ''}`.trim(),
               status: 'RESCHEDULED',
               rescheduleAt: rescheduleAtIso,

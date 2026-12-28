@@ -271,6 +271,7 @@ export function MyRouteScreen(): React.JSX.Element {
         address: `${assignedArea?.ward ?? ''}, ${assignedArea?.district ?? ''}, ${assignedArea?.province ?? ''}`,
         latitude: zoneCenterCoordinate.latitude,
         longitude: zoneCenterCoordinate.longitude,
+        preferCoordinates: true,
       });
     }
   };

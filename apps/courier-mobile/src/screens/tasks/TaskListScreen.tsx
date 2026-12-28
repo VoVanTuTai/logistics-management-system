@@ -28,6 +28,7 @@ import { useAssignedTasksQuery } from '../../features/tasks/tasks.queries';
 import { useCodRecordsQuery } from '../../features/cod/cod.queries';
 import type { TaskDto, TaskStatus, TaskType } from '../../features/tasks/tasks.types';
 import type { AppNavigatorParamList } from '../../navigation/types';
+import { shouldQueueOffline } from '../../services/api/client';
 import { useAppStore } from '../../store/appStore';
 import { appEnv } from '../../utils/env';
 import { resolveCourierId, resolveCourierDisplayName } from '../../utils/courier';
@@ -268,6 +269,7 @@ export function TaskListScreen({ route }: Props = {}): React.JSX.Element {
     courierId,
   });
   const offlinePendingCount = useAppStore((state) => state.offlinePendingCount);
+  const isOffline = useAppStore((state) => state.isOffline);
 
   const refreshMobilePermissions = useAuthStore(
     (state) => state.refreshMobilePermissions,
@@ -859,11 +861,17 @@ export function TaskListScreen({ route }: Props = {}): React.JSX.Element {
         ) : null}
       </View>
 
-      {offlinePendingCount > 0 ? (
+      {isOffline || offlinePendingCount > 0 ? (
         <Card style={styles.offlineBanner}>
-          <Text style={styles.offlineBannerTitle}>Đang có thao tác chờ đồng bộ offline</Text>
+          <Text style={styles.offlineBannerTitle}>
+            {isOffline
+              ? 'Đang ngoại tuyến (Offline)'
+              : 'Đang có thao tác chờ đồng bộ offline'}
+          </Text>
           <Text style={styles.offlineBannerText}>
-            {offlinePendingCount} thao tác đang trong hàng đợi. Vào tab Cá nhân để thử lại thủ công.
+            {offlinePendingCount > 0
+              ? `${offlinePendingCount} thao tác đang trong hàng đợi. Sẽ tự động đồng bộ khi có mạng hoặc vào tab Cá nhân để đồng bộ thủ công.`
+              : 'Hiển thị danh sách nhiệm vụ đã lưu tạm. Các thao tác ký nhận/báo sự cố sẽ tự lưu vào hàng đợi ngoại tuyến.'}
           </Text>
         </Card>
       ) : null}
@@ -875,12 +883,14 @@ export function TaskListScreen({ route }: Props = {}): React.JSX.Element {
         </View>
       ) : null}
 
-      {tasksQuery.isError ? (
+      {tasksQuery.isError && !(isOffline && filteredTasks.length > 0) && !(shouldQueueOffline(tasksQuery.error) && filteredTasks.length > 0) ? (
         <Card style={styles.errorCard}>
           <Text style={styles.errorText}>
-            {tasksQuery.error instanceof Error
-              ? tasksQuery.error.message
-              : 'Tải nhiệm vụ thất bại.'}
+            {shouldQueueOffline(tasksQuery.error)
+              ? 'Không thể kết nối máy chủ. Vui lòng kiểm tra kết nối mạng (Wi-Fi/4G).'
+              : tasksQuery.error instanceof Error
+                ? tasksQuery.error.message
+                : 'Tải nhiệm vụ thất bại.'}
           </Text>
           <Pressable onPress={() => void tasksQuery.refetch()} style={styles.retryButton}>
             <Text style={styles.retryText}>Thử lại</Text>

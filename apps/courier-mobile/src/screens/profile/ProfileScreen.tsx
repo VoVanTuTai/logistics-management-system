@@ -25,6 +25,12 @@ import { useAppStore } from '../../store/appStore';
 import { useAuthStore } from '../../features/auth/auth.store';
 import { useChangePasswordMutation } from '../../features/auth/auth.api';
 import { canAccessCourierFeature } from '../../features/permissions/courier-permissions';
+import {
+  flushOfflineQueue,
+  hydrateOfflineQueueState,
+  removeOfflineQueueItem,
+} from '../../offline/queue.service';
+import type { OfflineQueueActionType } from '../../offline/queue.types';
 import { appEnv } from '../../utils/env';
 import { resolveCourierId, resolveCourierDisplayName } from '../../utils/courier';
 import {
@@ -39,7 +45,13 @@ export function ProfileScreen(): React.JSX.Element {
   const resetQuickApps = useAppStore((state) => state.resetQuickApps);
   const courierAvatarUri = useAppStore((state) => state.courierAvatarUri);
   const setCourierAvatarUri = useAppStore((state) => state.setCourierAvatarUri);
+  const isOffline = useAppStore((state) => state.isOffline);
+  const offlinePendingCount = useAppStore((state) => state.offlinePendingCount);
+  const offlineFailedCount = useAppStore((state) => state.offlineFailedCount);
+  const offlineQueuePreview = useAppStore((state) => state.offlineQueuePreview);
+  const offlineSyncing = useAppStore((state) => state.offlineSyncing);
   const logout = useAuthStore((state) => state.logout);
+  const getValidAccessToken = useAuthStore((state) => state.getValidAccessToken);
   const authLoading = useAuthStore((state) => state.isLoading);
   const navigation = useNavigation<any>();
   const [avatarModalVisible, setAvatarModalVisible] = React.useState(false);
@@ -143,6 +155,71 @@ export function ProfileScreen(): React.JSX.Element {
     branchName: roles.length > 0 ? `Vai trò: ${roles.join(', ')}` : 'Nhân viên giao nhận Nexus',
     employeeCode: courierId,
     phoneNumber: session?.user.phone?.trim() || 'Chưa cập nhật',
+  };
+
+  React.useEffect(() => {
+    void hydrateOfflineQueueState();
+  }, []);
+
+  const handleSyncOfflineQueue = async () => {
+    const result = await flushOfflineQueue(() =>
+      getValidAccessToken().catch(() => session?.tokens.accessToken ?? null),
+    );
+    if (result.deferredOffline) {
+      Alert.alert(
+        'Thiết bị đang ngoại tuyến',
+        'Không thể đồng bộ khi chưa có mạng. Hàng đợi sẽ tự động gửi lại ngay khi có Wi-Fi/4G.',
+      );
+      return;
+    }
+    if (result.processed === 0) {
+      Alert.alert('Hàng đợi trống', 'Không có thao tác nào đang chờ đồng bộ.');
+      return;
+    }
+    if (result.failed === 0) {
+      Alert.alert('Đồng bộ thành công', `Đã đồng bộ ${result.succeeded}/${result.processed} thao tác.`);
+    } else {
+      Alert.alert(
+        'Đồng bộ hoàn tất một phần',
+        `Thành công: ${result.succeeded}, Thất bại: ${result.failed}. Kiểm tra lý do lỗi bên dưới.`,
+      );
+    }
+  };
+
+  const handleRemoveOfflineItem = (itemId: string) => {
+    Alert.alert(
+      'Xóa khỏi hàng đợi?',
+      'Thao tác này sẽ xóa mục khỏi hàng đợi ngoại tuyến trên thiết bị.',
+      [
+        { text: 'Hủy', style: 'cancel' },
+        {
+          text: 'Xóa',
+          style: 'destructive',
+          onPress: () => {
+            void removeOfflineQueueItem(itemId);
+          },
+        },
+      ],
+    );
+  };
+
+  const formatOfflineActionLabel = (actionType: OfflineQueueActionType): string => {
+    switch (actionType) {
+      case 'DELIVERY_SUCCESS':
+        return 'Ký nhận giao thành công (POD)';
+      case 'DELIVERY_FAIL':
+        return 'Báo giao thất bại / NDR';
+      case 'SCAN_PICKUP':
+        return 'Quét nhận hàng (Pickup)';
+      case 'SCAN_INBOUND':
+        return 'Quét nhập Hub (Inbound)';
+      case 'SCAN_OUTBOUND':
+        return 'Quét xuất Hub (Outbound)';
+      case 'COD_COLLECT':
+        return 'Ghi nhận thu tiền COD';
+      default:
+        return actionType;
+    }
   };
 
   const handleLogout = () => {
@@ -286,6 +363,83 @@ export function ProfileScreen(): React.JSX.Element {
             </View>
           </Pressable>
 
+          {/* OFFLINE QUEUE CARD */}
+          <View style={styles.offlineQueueCard}>
+            <View style={styles.offlineQueueHeader}>
+              <View
+                style={[
+                  styles.offlineQueueIconWrap,
+                  isOffline
+                    ? { backgroundColor: '#FEF3C7', borderColor: '#FDE68A' }
+                    : { backgroundColor: '#EFF6FF', borderColor: '#BFDBFE' },
+                ]}
+              >
+                <Ionicons
+                  name={isOffline ? 'cloud-offline-outline' : 'cloud-done-outline'}
+                  size={18}
+                  color={isOffline ? '#B45309' : '#2563EB'}
+                />
+              </View>
+              <View style={{ flex: 1, minWidth: 0 }}>
+                <Text style={styles.offlineQueueTitle}>Hàng đợi ngoại tuyến (Offline Queue)</Text>
+                <Text style={styles.offlineQueueSubtitle}>
+                  {isOffline
+                    ? `Đang ngoại tuyến • ${offlinePendingCount} thao tác chờ mạng`
+                    : offlinePendingCount > 0
+                      ? `Đang có mạng • ${offlinePendingCount} chờ đồng bộ${offlineFailedCount > 0 ? ` (${offlineFailedCount} lỗi)` : ''}`
+                      : 'Đang trực tuyến • Tất cả thao tác đã đồng bộ'}
+                </Text>
+              </View>
+              <Pressable
+                onPress={() => void handleSyncOfflineQueue()}
+                disabled={offlineSyncing || offlinePendingCount === 0}
+                style={({ pressed }) => [
+                  styles.offlineSyncBtn,
+                  (offlineSyncing || offlinePendingCount === 0) && styles.offlineSyncBtnDisabled,
+                  pressed && styles.modalButtonPressed,
+                ]}
+              >
+                {offlineSyncing ? (
+                  <ActivityIndicator size="small" color="#FFFFFF" />
+                ) : (
+                  <Ionicons name="sync-outline" size={14} color="#FFFFFF" />
+                )}
+                <Text style={styles.offlineSyncBtnText}>
+                  {offlineSyncing ? 'Đang gửi' : 'Đồng bộ'}
+                </Text>
+              </Pressable>
+            </View>
+
+            {offlineQueuePreview.length > 0 ? (
+              <View style={styles.offlineQueueList}>
+                {offlineQueuePreview.map((item) => (
+                  <View key={item.id} style={styles.offlineQueueRow}>
+                    <View style={{ flex: 1, minWidth: 0 }}>
+                      <Text style={styles.offlineQueueRowTitle} numberOfLines={1}>
+                        {formatOfflineActionLabel(item.actionType)}
+                        {item.shipmentCode ? ` • ${item.shipmentCode}` : ''}
+                      </Text>
+                      <Text style={styles.offlineQueueRowMeta}>
+                        Trạng thái: {item.status} • Lần thử: {item.attemptCount}
+                      </Text>
+                      {item.lastError ? (
+                        <Text style={styles.offlineQueueRowError} numberOfLines={2}>
+                          {item.lastError}
+                        </Text>
+                      ) : null}
+                    </View>
+                    <Pressable
+                      onPress={() => handleRemoveOfflineItem(item.id)}
+                      style={styles.offlineRemoveBtn}
+                    >
+                      <Ionicons name="trash-outline" size={15} color="#DC2626" />
+                    </Pressable>
+                  </View>
+                ))}
+              </View>
+            ) : null}
+          </View>
+
           <QuickAppCustomizeCard
             appItems={permittedCatalog}
             selectedAppIds={quickAppIds}
@@ -346,7 +500,7 @@ export function ProfileScreen(): React.JSX.Element {
               </View>
               <View style={styles.accountRowTextWrap}>
                 <Text style={styles.accountRowTitle}>Phiên bản ứng dụng</Text>
-                <Text style={styles.accountRowSubtitle}>v1.0.0 (Nexus Courier Edition)</Text>
+                <Text style={styles.accountRowSubtitle}>v1.0.9 (Build 16 • Nexus Courier Edition)</Text>
               </View>
               <View style={styles.versionBadge}>
                 <Text style={styles.versionBadgeText}>Ổn định</Text>
@@ -1074,5 +1228,91 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: '700',
     color: theme.colors.primary,
+  },
+  offlineQueueCard: {
+    backgroundColor: theme.colors.surface,
+    borderRadius: theme.radius.lg,
+    borderWidth: 1,
+    borderColor: theme.colors.border,
+    padding: theme.spacing.md,
+    gap: theme.spacing.sm,
+    ...theme.shadow.card,
+  },
+  offlineQueueHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  offlineQueueIconWrap: {
+    width: 36,
+    height: 36,
+    borderRadius: 10,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  offlineQueueTitle: {
+    ...theme.typography.subtitle.md,
+    color: theme.colors.textPrimary,
+    fontWeight: '700',
+  },
+  offlineQueueSubtitle: {
+    ...theme.typography.caption.md,
+    color: theme.colors.textMuted,
+    marginTop: 2,
+  },
+  offlineSyncBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: theme.colors.primary,
+    borderRadius: theme.radius.pill,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+  },
+  offlineSyncBtnDisabled: {
+    backgroundColor: '#94A3B8',
+  },
+  offlineSyncBtnText: {
+    color: '#FFFFFF',
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  offlineQueueList: {
+    borderTopWidth: 1,
+    borderTopColor: '#F1F5F9',
+    paddingTop: theme.spacing.xs,
+    gap: 8,
+  },
+  offlineQueueRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: '#F8FAFC',
+    borderRadius: theme.radius.md,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+  },
+  offlineQueueRowTitle: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: theme.colors.textPrimary,
+  },
+  offlineQueueRowMeta: {
+    fontSize: 11,
+    color: theme.colors.textMuted,
+    marginTop: 2,
+  },
+  offlineQueueRowError: {
+    fontSize: 11,
+    color: '#DC2626',
+    marginTop: 2,
+  },
+  offlineRemoveBtn: {
+    padding: 6,
+    borderRadius: theme.radius.sm,
+    backgroundColor: '#FEF2F2',
   },
 });

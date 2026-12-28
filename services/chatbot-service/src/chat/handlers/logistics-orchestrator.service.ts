@@ -74,7 +74,7 @@ export class LogisticsOrchestratorService {
         break;
 
       case 'LIST_USER_SHIPMENTS':
-        result = await this.handleListUserShipments(dto, isGuest, userDisplayName, accountPhone);
+        result = await this.handleListUserShipments(dto, isGuest, userDisplayName, accountPhone, routed.params);
         break;
 
       case 'CALCULATE_PRICING':
@@ -451,6 +451,7 @@ export class LogisticsOrchestratorService {
     isGuest: boolean,
     userDisplayName: string,
     accountPhone?: string,
+    params?: Record<string, any>,
   ): Promise<OrchestrationResult> {
     if (isGuest || (!dto.userId && !accountPhone)) {
       return {
@@ -468,19 +469,39 @@ export class LogisticsOrchestratorService {
     }
 
     const effectiveUserId = dto.userId || accountPhone!;
-    const toolsUsed = [`getUserShipments(User:${effectiveUserId})`];
-    const userShipments = await this.toolsService.getUserShipments(effectiveUserId, 5, accountPhone);
+    const rawDirection = String(params?.direction || '').toUpperCase();
+    const nq = normalizeVietnamese(dto.message || '');
+    const direction: 'ALL' | 'SENT' | 'RECEIVED' =
+      rawDirection === 'RECEIVED' || rawDirection === 'SENT'
+        ? rawDirection
+        : /\b(?:sap nhan|don nhan|gui den toi|gui toi toi|giao cho toi|sap giao)\b/i.test(nq)
+          ? 'RECEIVED'
+          : /\b(?:toi gui|vua gui|da gui|don gui)\b/i.test(nq)
+            ? 'SENT'
+            : 'ALL';
+
+    const toolsUsed = [`getUserShipments(User:${effectiveUserId}${direction !== 'ALL' ? `:${direction}` : ''})`];
+    const userShipments = await this.toolsService.getUserShipments(effectiveUserId, 5, accountPhone, direction);
 
     if (userShipments.total === 0) {
+      const scopeText =
+        direction === 'RECEIVED'
+          ? 'đơn hàng sắp nhận'
+          : direction === 'SENT'
+            ? 'đơn hàng đã gửi'
+            : 'đơn gửi hoặc đơn nhận';
       return {
         toolsUsed,
         toolAugmentedContext:
           `\n[KẾT QUẢ TRA CỨU ĐƠN HÀNG CỦA TÀI KHOẢN ĐÃ ĐĂNG NHẬP ${userDisplayName}]:\n` +
           `- Trạng thái tài khoản: ĐÃ ĐĂNG NHẬP (${accountPhone || effectiveUserId}).\n` +
-          `- Kết quả: Hiện tài khoản chưa ghi nhận đơn gửi hoặc đơn nhận nào khớp với tài khoản/SĐT này trên hệ thống.\n` +
-          `- HƯỚNG DẪN AI: Thông báo nhẹ nhàng cho anh/chị ${userDisplayName} rằng tài khoản hiện chưa có đơn hàng nào, mời anh/chị gửi trực tiếp Mã vận đơn nếu muốn tra cứu đơn cụ thể hoặc tạo đơn gửi hàng mới. TUYỆT ĐỐI KHÔNG nói anh/chị chưa đăng nhập hay yêu cầu đăng nhập lại.\n`,
+          `- Kết quả: Hiện tài khoản chưa ghi nhận ${scopeText} nào khớp với tài khoản/SĐT này trên hệ thống.\n` +
+          `- HƯỚNG DẪN AI: Thông báo nhẹ nhàng cho anh/chị ${userDisplayName} rằng tài khoản hiện chưa có ${scopeText} nào, mời anh/chị gửi trực tiếp Mã vận đơn nếu muốn tra cứu đơn cụ thể hoặc tạo đơn gửi hàng mới. TUYỆT ĐỐI KHÔNG nói anh/chị chưa đăng nhập hay yêu cầu đăng nhập lại.\n`,
         citations: [],
         actionChips: [
+          ...(direction !== 'ALL'
+            ? [{ label: 'Xem tất cả đơn hàng của tôi', query: 'Kiểm tra tất cả các đơn hàng của tôi' }]
+            : []),
           { label: 'Tạo đơn gửi hàng mới', query: 'Tôi muốn tạo đơn gửi hàng mới' },
           { label: 'Dự toán cước vận chuyển', query: 'Dự toán cước vận chuyển 2kg từ TP.HCM đi Hà Nội' },
         ],
@@ -504,13 +525,21 @@ export class LogisticsOrchestratorService {
       }
     }
 
+    const listLabel =
+      direction === 'RECEIVED'
+        ? 'đơn hàng sắp nhận'
+        : direction === 'SENT'
+          ? 'đơn hàng anh/chị đã gửi'
+          : 'đơn hàng gần đây';
+
     return {
       toolsUsed,
       toolAugmentedContext:
-        `\n[DANH SÁCH CÁC ĐƠN HÀNG GẦN ĐÂY CỦA TÀI KHOẢN ${userDisplayName}]:\n` +
+        `\n[DANH SÁCH CÁC ĐƠN HÀNG CỦA TÀI KHOẢN ${userDisplayName}]:\n` +
+        `- Phân loại: ${listLabel}.\n` +
         `- Tổng số đơn tìm thấy: ${userShipments.total} đơn hàng.\n` +
         `- Giao diện chat đã tự động hiển thị ${userShipments.total} thẻ vận đơn (Shipment Cards) và các nút thao tác ngay bên dưới tin nhắn này.\n` +
-        `- Yêu cầu phản hồi: Chỉ nhắn ngắn gọn 1-2 câu chào anh/chị ${userDisplayName} và thông báo hệ thống đã hiển thị ${userShipments.total} đơn hàng gần đây ở bên dưới để anh/chị bấm chọn xem chi tiết hoặc thao tác. KHÔNG kẻ bảng Markdown, KHÔNG liệt kê lặp lại danh sách đơn hay giải thích mã trạng thái tiếng Anh.\n`,
+        `- Yêu cầu phản hồi: Chỉ nhắn ngắn gọn 1-2 câu chào anh/chị ${userDisplayName} và thông báo hệ thống đã hiển thị ${userShipments.total} ${listLabel} ở bên dưới để anh/chị bấm chọn xem chi tiết hoặc thao tác. KHÔNG kẻ bảng Markdown, KHÔNG liệt kê lặp lại danh sách đơn hay giải thích mã trạng thái tiếng Anh.\n`,
       citations: [],
       shipmentCards: userShipments.items.map((s) => ({
         code: s.code,
@@ -571,6 +600,8 @@ export class LogisticsOrchestratorService {
 
     const effFrom = fromCity || 'HO CHI MINH';
     const effTo = toCity || (effFrom === 'HA NOI' ? 'HO CHI MINH' : 'HA NOI');
+    const effFromLabel = this.resolveCanonicalProvince(effFrom, true) || effFrom;
+    const effToLabel = this.resolveCanonicalProvince(effTo, true) || effTo;
     const effWeight = Math.max(0.1, weight || 1);
 
     const isIntra = effFrom === effTo;
@@ -609,7 +640,7 @@ export class LogisticsOrchestratorService {
     const toolAugmentedContext =
       `\n[BẢNG BÁO GIÁ CƯỚC THỜI GIAN THỰC TỪ MICROSERVICE PRICING-SERVICE]:\n` +
       `- Ngày giờ hiện tại (lịch thật): ${formatVnCurrentDateTimeBanner()}\n` +
-      `- Tuyến đường chính xác định giá: Từ ${effFrom} đến ${effTo}\n` +
+      `- Tuyến đường chính xác định giá: ${isIntra ? `Nội thành ${effFromLabel}` : `Từ ${effFromLabel} đến ${effToLabel}`} (${effFromLabel} → ${effToLabel})\n` +
       `- Khối lượng thực tế: ${effWeight} kg\n` +
       (volumetricWeightKg > 0
         ? `- Kích thước: ${length}x${width}x${height} cm -> Cân nặng thể tích IATA = (${length}x${width}x${height})/6000 = ${volumetricWeightKg} kg\n`
@@ -619,12 +650,13 @@ export class LogisticsOrchestratorService {
       `  * Gói Tiêu chuẩn đường bộ (STANDARD): ${stdPricing.totalFee.toLocaleString('vi-VN')} VNĐ (Cước cơ sở: ${stdPricing.baseFee.toLocaleString('vi-VN')}đ${stdPricing.excessFee > 0 ? ` + phụ trội cân nặng: ${stdPricing.excessFee.toLocaleString('vi-VN')}đ` : ''}${stdPricing.zoneSurcharge > 0 ? ` + phụ phí tuyến: ${stdPricing.zoneSurcharge.toLocaleString('vi-VN')}đ` : ''}) | Dự kiến giao: ${stdEta.estimatedDelivery}\n` +
       (isIntra && expEta
         ? `  * Gói Hỏa tốc 24h Nội thành (EXPRESS — gắn cờ ưu tiên đỏ cam trên App Bưu tá): ${expPricing.totalFee.toLocaleString('vi-VN')} VNĐ | Dự kiến giao: ${expEta.estimatedDelivery}\n`
-        : `  * Lưu ý Hỏa tốc 24h: Chỉ áp dụng tuyến Nội thành; tuyến liên tỉnh ${effFrom} -> ${effTo} vận chuyển 100% bằng xe tải trung chuyển đường bộ (Linehaul).\n`) +
+        : `  * Lưu ý Hỏa tốc 24h: Chỉ áp dụng tuyến Nội thành; tuyến liên tỉnh ${effFromLabel} → ${effToLabel} vận chuyển 100% bằng xe tải trung chuyển đường bộ (Linehaul).\n`) +
       `  * Chi tiết cấu thành: ${stdPricing.breakdown}\n` +
       (intraHcmPricing
         ? `- Tham chiếu thêm gói Tiêu chuẩn Nội thành TP.HCM cho ${chargeableWeightKg}kg: ${intraHcmPricing.totalFee.toLocaleString('vi-VN')} VNĐ\n`
         : '') +
-      `- HƯỚNG DẪN AI TRẢ LỜI: Trình bày mạch lạc, ngắn gọn, tự nhiên. Nêu rõ tuyến đường (${effFrom} -> ${effTo}), cân nặng thực tế (${effWeight} kg)${volumetricWeightKg > 0 ? `, công thức quy đổi IATA (${length}x${width}x${height})/6000 = ${volumetricWeightKg} kg và trọng lượng tính cước áp dụng (${chargeableWeightKg} kg)` : ''}, mức cước và ngày giao dự kiến thực tế tính từ hôm nay theo chính sách trung chuyển đường bộ. Kết thúc câu trọn vẹn, không bỏ lửng.\n`;
+      `- Lưu ý bắt buộc về cước tạm tính: Mức cước trên là cước tạm tính do hệ thống tra cứu từ biểu phí dựa trên thông tin tuyến đường, khối lượng và kích thước khách hàng cung cấp. Cước chính thức có thể chênh lệch nếu kết quả cân đo thực tế (khối lượng/kích thước quy đổi) tại thời điểm bưu tá nhận hàng hoặc tại bưu cục khác với thông tin khai báo; mọi điều chỉnh (nếu có) sẽ được thông báo và đối soát minh bạch theo số liệu cân đo thực tế tại bưu cục.\n` +
+      `- HƯỚNG DẪN AI TRẢ LỜI: Trình bày mạch lạc, ngắn gọn, tự nhiên, đúng chính tả tiếng Việt có dấu (ghi rõ tên tỉnh/thành đầy đủ như "${effFromLabel} → ${effToLabel}", tuyệt đối không viết hoa không dấu kiểu "HO CHI MINH" hay sai dấu kiểu "HO CHÍ MINH"). Nêu rõ tuyến đường (${effFromLabel} → ${effToLabel}), cân nặng thực tế (${effWeight} kg)${volumetricWeightKg > 0 ? `, công thức quy đổi IATA (${length}x${width}x${height})/6000 = ${volumetricWeightKg} kg và trọng lượng tính cước áp dụng (${chargeableWeightKg} kg)` : ''}, mức cước và ngày giao dự kiến thực tế tính từ hôm nay theo chính sách trung chuyển đường bộ. Luôn kết thúc bằng một câu lưu ý ngắn gọn rằng đây là cước tạm tính dựa trên thông tin anh/chị cung cấp, có thể chênh lệch theo kết quả cân đo thực tế khi nhận hàng/tại bưu cục và sẽ được đối soát minh bạch. Kết thúc câu trọn vẹn, không bỏ lửng.\n`;
 
     return {
       toolsUsed,
@@ -1477,8 +1509,18 @@ export class LogisticsOrchestratorService {
     params: Record<string, any>,
   ): Promise<OrchestrationResult> {
     const claimCode = (params.claimCode || extractClaimCode(dto.message || '') || '').toUpperCase();
-    const explicitTrackingCode = (dto.claimData?.shipmentCode || params.trackingCode || extractTrackingCode(dto.message || '') || '').toUpperCase();
-    const trackingCode = (explicitTrackingCode || dto.selectedShipmentCode || session.selectedCode || '').toUpperCase();
+    const explicitTrackingCode = (
+      dto.claimData?.shipmentCode ||
+      extractTrackingCode(dto.message || '') ||
+      params.trackingCode ||
+      ''
+    ).toUpperCase();
+    const trackingCode = (
+      explicitTrackingCode ||
+      session.selectedCode ||
+      dto.selectedShipmentCode ||
+      ''
+    ).toUpperCase();
     const uiAction = dto.action || params.action;
     const accountPhone =
       dto.userPhone ||
@@ -1771,11 +1813,17 @@ export class LogisticsOrchestratorService {
       claimFormRequested,
       claimFormData,
       actionChips: [
-        { label: 'Tạo phiếu khiếu nại', query: 'Mở form khiếu nại' },
+        {
+          label: 'Tạo phiếu khiếu nại',
+          query: code ? `Mở form khiếu nại đơn ${code}` : 'Mở form khiếu nại',
+        },
         { label: 'Khiếu nại của tôi', query: 'Kiểm tra phiếu khiếu nại của tôi' },
         { label: 'Chính sách bồi thường', query: 'Quy chuẩn bồi thường hàng dễ vỡ' },
       ],
-      sessionPatch: { pendingIntent: claimFormRequested ? 'CLAIM' : undefined, selectedCode: code },
+      sessionPatch: {
+        pendingIntent: claimFormRequested || code ? 'CLAIM' : undefined,
+        selectedCode: code || session.selectedCode,
+      },
     };
   }
 
@@ -1839,7 +1887,7 @@ export class LogisticsOrchestratorService {
           `- Chủ tài khoản: ${paymentQr.accountName}\n` +
           `- Nội dung chuyển khoản: ${paymentQr.transferMemo}\n` +
           `- Mã tham chiếu thanh toán: ${paymentQr.paymentRef}\n` +
-          `- HƯỚNG DẪN AI: Thông báo rõ đơn hàng CHƯA được tạo; vì anh/chị chọn Người gửi trả cước nên vui lòng quét mã VietQR ngay bên dưới để thanh toán đúng số tiền và nội dung chuyển khoản, sau đó bấm nút "Tôi đã thanh toán — Tạo đơn" để hệ thống xác nhận và cấp mã vận đơn.\n`,
+          `- HƯỚNG DẪN AI: Thông báo rõ đơn hàng CHƯA được tạo; vì anh/chị chọn Người gửi trả cước nên vui lòng quét mã VietQR ngay bên dưới để thanh toán đúng số tiền và nội dung chuyển khoản. Sau khi chuyển khoản thành công, hệ thống sẽ TỰ ĐỘNG nhận xác nhận từ ngân hàng trong vài giây, lập tức tạo đơn và trả mã vận đơn ngay tại khung chat (anh/chị không cần bấm xác nhận thủ công).\n`,
         citations: [],
         orderFormRequested: false,
         orderFormData: undefined,
@@ -2034,16 +2082,19 @@ export class LogisticsOrchestratorService {
         };
       }
 
-      const volumetricWeightKg = Number(((lengthCm * widthCm * heightCm) / 6000).toFixed(2));
-      const chargeableWeightKg = Math.max(weightKg, volumetricWeightKg);
       const senderCity = order.senderCity?.trim() || 'TP. Hồ Chí Minh';
       const receiverCity = order.receiverCity?.trim() || 'Hà Nội';
-      const isIntraCity = normalizeCityName(senderCity) === normalizeCityName(receiverCity);
-      let shippingFee = isIntraCity ? 21500 : 32000;
-      const baseWeight = isIntraCity ? 2.0 : 1.0;
-      if (chargeableWeightKg > baseWeight) {
-        shippingFee += Math.ceil((chargeableWeightKg - baseWeight) / 0.5) * (isIntraCity ? 3500 : 5000);
-      }
+      const codAmountValue = Math.max(0, Number(order.codAmount) || 0);
+      const pricingQuote = await this.toolsService.calculatePricing(
+        weightKg,
+        'STANDARD',
+        normalizeCityName(senderCity),
+        normalizeCityName(receiverCity),
+        'GUEST',
+        { length: lengthCm, width: widthCm, height: heightCm },
+        codAmountValue,
+      );
+      const shippingFee = pricingQuote.totalFee;
 
       const resolvedPayer: 'SENDER' | 'RECEIVER' = order.payer === 'SENDER' ? 'SENDER' : 'RECEIVER';
       const pendingOrderData: OrderDataDto = {
@@ -2255,7 +2306,7 @@ export class LogisticsOrchestratorService {
         (extracted.payer ? `  + Người trả cước: ${extracted.payer === 'SENDER' ? 'Người gửi' : 'Người nhận'}\n` : '') +
         (extracted.notes ? `  + Ghi chú: ${extracted.notes}\n` : '') +
         `- Biểu mẫu tạo đơn đã được mở sẵn ngay bên dưới với các thông tin trên đã được điền tự động.\n` +
-        `- HƯỚNG DẪN AI: Trả lời thân thiện, tóm tắt nhanh thông tin đã điền sẵn và mời khách hàng kiểm tra, bổ sung chỗ nào còn thiếu (nếu có) rồi bấm "Gửi thông tin đơn hàng" ngay trên biểu mẫu bên dưới.\n`;
+        `- HƯỚNG DẪN AI: Trả lời thân thiện, tóm tắt nhanh thông tin đã điền sẵn và mời khách hàng kiểm tra, bổ sung chỗ nào còn thiếu (nếu có) rồi bấm "Xác nhận gửi thông tin" ngay trên biểu mẫu bên dưới.\n`;
     } else {
       toolAugmentedContext =
         `\n[MỞ BIỂU MẪU TẠO ĐƠN HÀNG TƯƠNG TÁC]:\n` +
@@ -2592,13 +2643,29 @@ export class LogisticsOrchestratorService {
 
     const parsePartyBlock = (rawBlock: string) => {
       const cleaned = rawBlock.trim().replace(/[.;\s]+$/, '');
-      const phoneMatch = cleaned.match(/(?:\+?84|0)[35789]\d{8}\b/);
-      const phone = phoneMatch?.[0];
+      const labeledPhoneMatch = cleaned.match(
+        /(?:sđt|sdt|điện\s*thoại|đt|tel|phone)\s*[:\-]?\s*((?:\+?84|0)\d{8,10})\b/i,
+      );
+      const mobilePhoneMatch = cleaned.match(/(?:\+?84|0)[35789]\d{8}\b/);
+      const phone = labeledPhoneMatch?.[1] ?? mobilePhoneMatch?.[0];
+      const phoneMatchIndex = labeledPhoneMatch
+        ? labeledPhoneMatch.index!
+        : mobilePhoneMatch
+          ? mobilePhoneMatch.index!
+          : -1;
+      const phoneMatchLength = labeledPhoneMatch
+        ? labeledPhoneMatch[0].length
+        : mobilePhoneMatch
+          ? mobilePhoneMatch[0].length
+          : 0;
 
       let working = cleaned;
       if (phone) {
         working = working
-          .replace(new RegExp(`(?:sđt|sdt|điện thoại|đt|tel|phone)\\s*[:\\-]?\\s*${phone.replace('+', '\\+')}`, 'i'), ' ')
+          .replace(
+            new RegExp(`(?:sđt|sdt|điện\\s*thoại|đt|tel|phone)\\s*[:\\-]?\\s*${phone.replace('+', '\\+')}`, 'i'),
+            ' ',
+          )
           .replace(phone, ' ');
       }
       working = working
@@ -2609,15 +2676,15 @@ export class LogisticsOrchestratorService {
       let name: string | undefined;
       let addressRaw = working;
 
-      if (phoneMatch && phoneMatch.index! > 0) {
+      if (phone && phoneMatchIndex > 0) {
         const beforePhone = cleaned
-          .slice(0, phoneMatch.index!)
-          .replace(/\b(?:sđt|sdt|điện thoại|đt|tel|phone)\s*[:\-]?\s*$/i, '')
+          .slice(0, phoneMatchIndex)
+          .replace(/\b(?:sđt|sdt|điện\s*thoại|đt|tel|phone)\s*[:\-]?\s*$/i, '')
           .replace(/^(?:là|tên|họ tên)\s*[:\-]?\s*/i, '')
           .replace(/[,;\-\|\s]+$/, '')
           .trim();
         const afterPhone = cleaned
-          .slice(phoneMatch.index! + phoneMatch[0].length)
+          .slice(phoneMatchIndex + phoneMatchLength)
           .replace(/^[,;\-\|\s]+/, '')
           .replace(/^(?:địa chỉ|đ\/c|dc|tại|ở)\s*[:\-]?\s*/i, '')
           .trim();
@@ -2822,16 +2889,28 @@ export class LogisticsOrchestratorService {
       }
     }
 
-    // 5. Số điện thoại & Người nhận
-    const allPhoneMatches = Array.from(text.matchAll(/(?:\+?84|0)[35789]\d{8}\b/g));
-    const allPhones = allPhoneMatches.map((m) => m[0]);
+    // 5. Số điện thoại & Người nhận (hỗ trợ cả SĐT test/cố định có nhãn "SĐT 0123456789" lẫn di động VN)
+    const labeledPhones = Array.from(
+      text.matchAll(/(?:sđt|sdt|điện\s*thoại|đt|tel|phone)\s*[:\-]?\s*((?:\+?84|0)\d{8,10})\b/gi),
+    ).map((m) => m[1]);
+    const mobilePhones = Array.from(text.matchAll(/(?:\+?84|0)[35789]\d{8}\b/g)).map((m) => m[0]);
+    const allPhones: string[] = [];
+    for (const p of [...labeledPhones, ...mobilePhones]) {
+      if (!allPhones.some((existing) => phonesMatch(existing, p))) {
+        allPhones.push(p);
+      }
+    }
     if (!extracted.senderPhone && allPhones.length >= 2) {
       extracted.senderPhone = allPhones[0];
       if (!extracted.receiverPhone) extracted.receiverPhone = allPhones[1];
     }
     if (!extracted.receiverPhone && allPhones.length > 0) {
       const candidateReceiverPhone = allPhones.find((p) => !phonesMatch(p, extracted.senderPhone || defaultSenderPhone));
-      extracted.receiverPhone = candidateReceiverPhone || allPhones[0];
+      if (candidateReceiverPhone) {
+        extracted.receiverPhone = candidateReceiverPhone;
+      } else if (!extracted.senderPhone) {
+        extracted.receiverPhone = allPhones[0];
+      }
     }
 
     if (!extracted.receiverName) {
@@ -2992,14 +3071,14 @@ export class LogisticsOrchestratorService {
     try {
       const embRes = await this.embeddingService.getEmbedding(searchQuery);
       const minScore = embRes.isMock ? 0.08 : 0.15;
-      matches = this.vectorStore.hybridSearch(embRes.embedding, searchQuery, 4, minScore);
+      matches = this.vectorStore.hybridSearch(embRes.embedding, searchQuery, 5, minScore);
     } catch (err: any) {
       this.logger.warn(`RAG hybridSearch fallback (${err?.message})`);
     }
 
     // Fallback keyword match across loaded SOP chunks when offline embedding dimension differs from stored index
     if (matches.length === 0) {
-      matches = this.keywordFallbackSearch(searchQuery, 4);
+      matches = this.keywordFallbackSearch(searchQuery, 5);
     }
 
     const citations: Citation[] = matches.map((m: SearchMatch) => ({
@@ -3043,7 +3122,7 @@ export class LogisticsOrchestratorService {
     };
   }
 
-  private keywordFallbackSearch(queryText: string, topK = 4): SearchMatch[] {
+  private keywordFallbackSearch(queryText: string, topK = 5): SearchMatch[] {
     const chunks = this.vectorStore.getChunks();
     if (!chunks.length) return [];
 

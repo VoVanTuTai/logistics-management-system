@@ -239,10 +239,10 @@ const InlineOrderPaymentQrCard: React.FC<{
             </div>
           </div>
 
-          <div className="flex items-start gap-1.5 text-[10.5px] text-amber-900 bg-amber-50 border border-amber-200 rounded-lg p-2">
-            <ShieldCheck className="h-3.5 w-3.5 text-amber-600 shrink-0 mt-0.5" />
+          <div className="flex items-start gap-1.5 text-[10.5px] text-emerald-900 bg-emerald-50 border border-emerald-200 rounded-lg p-2">
+            <span className="mt-1 inline-block h-2 w-2 rounded-full bg-emerald-500 animate-pulse shrink-0" />
             <span>
-              Đơn hàng <strong>chưa được tạo</strong>. Vui lòng hoàn tất chuyển khoản VietQR rồi bấm nút xác nhận bên dưới để hệ thống tạo đơn và cấp mã vận đơn.
+              Đang <strong>tự động kiểm tra giao dịch VietQR</strong>. Ngay khi chuyển khoản thành công, trợ lý AI sẽ tự động tạo đơn và trả mã vận đơn mà không cần bấm xác nhận.
             </span>
           </div>
 
@@ -2596,6 +2596,8 @@ export const FloatingAiChatWidget: React.FC = () => {
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const autoConfirmedPaymentRefsRef = useRef<Set<string>>(new Set());
+  const handleSendMessageRef = useRef<typeof handleSendMessage | null>(null);
 
   const scrollToBottom = () => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -2625,20 +2627,23 @@ export const FloatingAiChatWidget: React.FC = () => {
       orderData?: OrderFormData;
       claimData?: ClaimFormData;
       redeliveryData?: RedeliverySubmitPayload;
+      silentUserMessage?: boolean;
     }
   ): Promise<boolean> => {
     const query = (textToSend || inputMessage).trim();
     if (!query || isLoading) return false;
 
-    const userMsgId = 'usr_' + Date.now();
-    const userMsg: ChatMessage = {
-      id: userMsgId,
-      sender: 'user',
-      text: query,
-      time: new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' }),
-    };
+    if (!options?.silentUserMessage) {
+      const userMsgId = 'usr_' + Date.now();
+      const userMsg: ChatMessage = {
+        id: userMsgId,
+        sender: 'user',
+        text: query,
+        time: new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' }),
+      };
 
-    setMessages((prev) => [...prev, userMsg]);
+      setMessages((prev) => [...prev, userMsg]);
+    }
     if (!textToSend) setInputMessage('');
     setIsLoading(true);
 
@@ -2763,6 +2768,76 @@ export const FloatingAiChatWidget: React.FC = () => {
     }
     return false;
   };
+
+  handleSendMessageRef.current = handleSendMessage;
+
+  // Tự động kiểm tra giao dịch VietQR từ SePay webhook:
+  // ngay khi thanh toán thành công, tự động báo cho Trợ lý AI tạo đơn & trả lời khách luôn (không cần bấm nút).
+  useEffect(() => {
+    const activeQrMsg = [...messages]
+      .reverse()
+      .find((m) => m.orderPaymentQr && !m.orderPaymentResolved);
+
+    if (!activeQrMsg?.orderPaymentQr) {
+      return;
+    }
+
+    const { paymentRef, amount, expiresAt } = activeQrMsg.orderPaymentQr;
+    if (!paymentRef || autoConfirmedPaymentRefsRef.current.has(paymentRef)) {
+      return;
+    }
+
+    const targetMsgId = activeQrMsg.id;
+    let cancelled = false;
+    let inFlight = false;
+
+    const pollPaymentStatus = async () => {
+      if (cancelled || inFlight || isLoading) return;
+      if (autoConfirmedPaymentRefsRef.current.has(paymentRef)) return;
+      if (expiresAt && Date.now() > new Date(expiresAt).getTime()) return;
+
+      inFlight = true;
+      try {
+        const params = new URLSearchParams({ paymentRef });
+        if (amount > 0) params.set('amount', String(Math.round(amount)));
+        const status = await apiClient<{ paid?: boolean }>(
+          `/api/v1/ai-assistant/payment-status?${params.toString()}`,
+          { method: 'GET', accessToken: token },
+        );
+
+        if (!cancelled && status?.paid === true && !autoConfirmedPaymentRefsRef.current.has(paymentRef)) {
+          autoConfirmedPaymentRefsRef.current.add(paymentRef);
+          setMessages((prev) =>
+            prev.map((item) =>
+              item.id === targetMsgId ? { ...item, orderPaymentResolved: 'PAID' } : item,
+            ),
+          );
+          void handleSendMessageRef.current?.(
+            'Hệ thống đã nhận thanh toán VietQR tự động, xác nhận tạo đơn',
+            {
+              action: 'CONFIRM_ORDER_PAYMENT',
+              paymentRef,
+              silentUserMessage: true,
+            },
+          );
+        }
+      } catch {
+        // Ignore transient network errors and keep polling
+      } finally {
+        inFlight = false;
+      }
+    };
+
+    void pollPaymentStatus();
+    const timer = window.setInterval(() => {
+      void pollPaymentStatus();
+    }, 2500);
+
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [messages, isLoading, token]);
 
   return (
     <>
@@ -3144,6 +3219,7 @@ export const FloatingAiChatWidget: React.FC = () => {
                           disabled={isLoading}
                           onConfirmPaid={() => {
                             const paymentRef = msg.orderPaymentQr!.paymentRef;
+                            autoConfirmedPaymentRefsRef.current.add(paymentRef);
                             setMessages((prev) =>
                               prev.map((item) =>
                                 item.id === msg.id ? { ...item, orderPaymentResolved: 'PAID' } : item,

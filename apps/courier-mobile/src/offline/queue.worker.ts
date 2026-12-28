@@ -7,7 +7,24 @@ import { submitHubScanAction } from '../features/scan/hub.api';
 import type { HubScanCommand } from '../features/scan/hub.types';
 import { submitPickupScanAction } from '../features/scan/pickup.api';
 import type { PickupScanCommand } from '../features/scan/pickup.types';
+import { tasksApi } from '../features/tasks/tasks.api';
 import type { OfflineQueueItem } from './queue.types';
+
+async function bestEffortUpdateTaskStatus(
+  accessToken: string,
+  taskId: string | null | undefined,
+  status: 'COMPLETED' | 'CANCELLED',
+): Promise<void> {
+  if (!taskId) {
+    return;
+  }
+
+  try {
+    await tasksApi.updateTaskStatus(accessToken, taskId, status);
+  } catch {
+    // Task may already be completed or closed server-side.
+  }
+}
 
 export async function executeOfflineQueueItem(
   accessToken: string,
@@ -29,18 +46,18 @@ export async function executeOfflineQueueItem(
         mode: 'OUTBOUND',
       });
       return;
-    case 'DELIVERY_SUCCESS':
-      await submitDeliverySuccessAction(
-        accessToken,
-        item.payload as DeliverySuccessPayload,
-      );
+    case 'DELIVERY_SUCCESS': {
+      const payload = item.payload as DeliverySuccessPayload;
+      await submitDeliverySuccessAction(accessToken, payload);
+      await bestEffortUpdateTaskStatus(accessToken, payload.taskId, 'COMPLETED');
       return;
-    case 'DELIVERY_FAIL':
-      await submitDeliveryFailAction(
-        accessToken,
-        item.payload as DeliveryFailPayload,
-      );
+    }
+    case 'DELIVERY_FAIL': {
+      const payload = item.payload as DeliveryFailPayload;
+      await submitDeliveryFailAction(accessToken, payload);
+      await bestEffortUpdateTaskStatus(accessToken, payload.taskId, 'CANCELLED');
       return;
+    }
     case 'COD_COLLECT':
       await collectCod(item.payload as CollectCodPayload, accessToken);
       return;

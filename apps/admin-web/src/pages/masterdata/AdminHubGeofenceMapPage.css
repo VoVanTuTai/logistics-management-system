@@ -119,6 +119,18 @@
   transition: all 0.2s;
 }
 
+.admin-geofence-btn-action.subtle {
+  background: #f1f5f9;
+  color: #334155;
+  border-color: #cbd5e1;
+}
+.admin-geofence-btn-action.subtle:hover,
+.admin-geofence-btn-action.subtle.active {
+  background: #eff6ff;
+  color: #0052cc;
+  border-color: #93c5fd;
+}
+
 .admin-geofence-btn-action.primary {
   background: #0052cc;
   color: #ffffff;
@@ -150,13 +162,51 @@
 
 /* Left Sidebar - Hubs & Boundaries List */
 .admin-geofence-sidebar-left {
-  width: 320px;
+  width: 268px;
   background: #ffffff;
   border-right: 1px solid #e2e8f0;
   display: flex;
   flex-direction: column;
   z-index: 5;
   box-shadow: 2px 0 8px rgba(0, 0, 0, 0.02);
+}
+
+.admin-geofence-sidebar-head,
+.admin-geofence-inspector-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 12px 8px;
+  border-bottom: 1px solid #e2e8f0;
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: #334155;
+}
+
+.admin-geofence-inspector-head {
+  padding: 0 0 8px 0;
+  margin-bottom: 10px;
+}
+
+.admin-geofence-panel-close {
+  width: 26px;
+  height: 26px;
+  border-radius: 6px;
+  border: 1px solid #e2e8f0;
+  background: #f8fafc;
+  color: #475569;
+  font-size: 0.8rem;
+  font-weight: 700;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: all 0.15s;
+}
+.admin-geofence-panel-close:hover {
+  background: #eff6ff;
+  border-color: #93c5fd;
+  color: #0052cc;
 }
 
 .admin-geofence-search-box {
@@ -321,16 +371,68 @@
   height: 100%;
 }
 
-/* Floating High-Precision Map Boundary Search Widget */
+/* Soften OSM basemap tiles so colored geofences and hub markers pop cleanly */
+.admin-geofence-leaflet-mount .leaflet-tile-pane {
+  filter: saturate(0.42) brightness(1.04) contrast(0.96);
+}
+
+/* Top-Center Quick-Jump Demo Bar */
+.admin-geofence-quick-bar {
+  position: absolute;
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 8px;
+  background: rgba(255, 255, 255, 0.94);
+  border: 1px solid #dbe2f0;
+  border-radius: 999px;
+  box-shadow: 0 6px 20px rgba(15, 23, 42, 0.12);
+  backdrop-filter: blur(8px);
+  z-index: 950;
+  max-width: calc(100% - 110px);
+  overflow-x: auto;
+}
+
+.admin-geofence-quick-pill {
+  padding: 5px 11px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: #334155;
+  font-size: 0.74rem;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: all 0.15s;
+}
+.admin-geofence-quick-pill:hover {
+  background: #f1f5f9;
+  color: #0052cc;
+}
+.admin-geofence-quick-pill.active {
+  background: #0052cc;
+  color: #ffffff;
+  box-shadow: 0 2px 6px rgba(0, 82, 204, 0.28);
+}
+.admin-geofence-quick-pill.panel-toggle {
+  background: #f8fafc;
+  border-color: #cbd5e1;
+  color: #0f172a;
+}
+
+/* Collapsible OSM Boundary Search Popover (Top-Right, clear of Leaflet zoom) */
 .admin-geofence-api-search-panel {
   position: absolute;
-  top: 14px;
-  left: 14px;
-  width: 360px;
+  top: 58px;
+  right: 14px;
+  width: 330px;
   background: rgba(255, 255, 255, 0.98);
   border: 1px solid #bfdbfe;
   border-radius: 10px;
-  box-shadow: 0 10px 25px -5px rgba(0, 82, 204, 0.12), 0 8px 10px -6px rgba(0, 0, 0, 0.05);
+  box-shadow: 0 12px 28px -6px rgba(15, 23, 42, 0.16);
   padding: 12px 14px;
   z-index: 1000;
   backdrop-filter: blur(10px);
@@ -339,8 +441,9 @@
 .admin-geofence-api-title {
   display: flex;
   align-items: center;
+  justify-content: space-between;
   gap: 6px;
-  font-size: 0.85rem;
+  font-size: 0.82rem;
   font-weight: 700;
   color: #0052cc;
   margin-bottom: 4px;
@@ -427,16 +530,43 @@
 /* Floating Drawing Toolbar */
 .admin-geofence-drawing-bar {
   position: absolute;
-  top: 14px;
+  top: 58px;
   right: 14px;
-  width: 320px;
+  width: 310px;
   background: rgba(255, 255, 255, 0.98);
   border: 1px solid #0052cc;
   border-radius: 10px;
-  box-shadow: 0 10px 25px -5px rgba(0, 82, 204, 0.18);
+  box-shadow: 0 12px 28px -6px rgba(0, 82, 204, 0.22);
   padding: 12px 14px;
   z-index: 1000;
   backdrop-filter: blur(10px);
+}
+
+.admin-geofence-drawing-tools {
+  display: flex;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.admin-geofence-tool-btn {
+  flex: 1;
+  padding: 5px 8px;
+  font-size: 0.72rem;
+  font-weight: 600;
+  background: #f8fafc;
+  color: #334155;
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.admin-geofence-tool-btn:hover:not(:disabled) {
+  background: #eff6ff;
+  border-color: #93c5fd;
+  color: #0052cc;
+}
+.admin-geofence-tool-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
 }
 
 .admin-geofence-drawing-title {
@@ -529,22 +659,22 @@
 
 /* Right Inspector Panel */
 .admin-geofence-sidebar-right {
-  width: 330px;
+  width: 295px;
   background: #ffffff;
   border-left: 1px solid #e2e8f0;
   display: flex;
   flex-direction: column;
   z-index: 5;
-  padding: 14px;
+  padding: 12px 14px;
   overflow-y: auto;
   box-shadow: -2px 0 8px rgba(0, 0, 0, 0.02);
 }
 
 .admin-geofence-inspector-title {
-  font-size: 0.9rem;
+  font-size: 0.86rem;
   font-weight: 700;
   color: #0f172a;
-  margin: 0 0 10px 0;
+  margin: 0;
 }
 
 .admin-geofence-detail-card {

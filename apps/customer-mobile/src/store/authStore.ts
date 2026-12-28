@@ -21,6 +21,7 @@ function getVietnamDateKey(dateMs: number = Date.now()): string {
 let globalSession: AuthSession | null = null;
 let globalSessionNotice: string | null = null;
 let isInitialized = false;
+let hasMutatedSession = false;
 const listeners = new Set<(session: AuthSession | null) => void>();
 const noticeListeners = new Set<(notice: string | null) => void>();
 
@@ -29,14 +30,36 @@ function emitNotice(notice: string | null): void {
   noticeListeners.forEach((listener) => listener(globalSessionNotice));
 }
 
-async function initStorage(): Promise<void> {
-  if (isInitialized) return;
+function hydrateSessionSyncFromWebStorage(): void {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return;
+    const raw = window.localStorage.getItem(STORAGE_KEY);
+    if (!raw) return;
+    const parsed = JSON.parse(raw) as AuthSession;
+    if (parsed.loggedInDateKey && parsed.loggedInDateKey !== getVietnamDateKey()) {
+      globalSession = null;
+      window.localStorage.removeItem(STORAGE_KEY);
+      globalSessionNotice =
+        'Phiên làm việc trong ngày đã kết thúc (00:00). Vui lòng đăng nhập lại cho ngày làm việc mới.';
+    } else if (parsed?.accessToken && parsed?.user) {
+      globalSession = parsed;
+    }
+  } catch {
+    // Ignore web storage hydration errors
+  }
+}
+
+// Synchronously hydrate on web (matching guest-web) so accessToken is immediately ready on first render
+hydrateSessionSyncFromWebStorage();
+
+async function initStorage(): Promise<AuthSession | null> {
+  if (isInitialized) return globalSession;
   try {
     let raw = await AsyncStorage.getItem(STORAGE_KEY);
     if (!raw && typeof window !== 'undefined' && window.localStorage) {
       raw = window.localStorage.getItem(STORAGE_KEY);
     }
-    if (raw) {
+    if (!hasMutatedSession && raw) {
       const parsed = JSON.parse(raw) as AuthSession;
       if (parsed.loggedInDateKey && parsed.loggedInDateKey !== getVietnamDateKey()) {
         globalSession = null;
@@ -49,7 +72,7 @@ async function initStorage(): Promise<void> {
         emitNotice(
           'Phiên làm việc trong ngày đã kết thúc (00:00). Vui lòng đăng nhập lại cho ngày làm việc mới.',
         );
-      } else {
+      } else if (parsed?.accessToken && parsed?.user) {
         globalSession = parsed;
       }
     }
@@ -59,12 +82,17 @@ async function initStorage(): Promise<void> {
     isInitialized = true;
     listeners.forEach((listener) => listener(globalSession));
   }
+  return globalSession;
 }
 
 // Trigger initial load
-initStorage();
+const initStoragePromise = initStorage();
 
 export const authStore = {
+  waitForInit: (): Promise<AuthSession | null> => initStoragePromise.then(() => globalSession),
+
+  isInitialized: (): boolean => isInitialized,
+
   getSession: (): AuthSession | null => globalSession,
 
   getAccessToken: (): string | null => globalSession?.accessToken ?? null,
@@ -78,6 +106,7 @@ export const authStore = {
   },
 
   setSession: (session: AuthSession | null): void => {
+    hasMutatedSession = true;
     const nextSession = session
       ? { ...session, loggedInDateKey: session.loggedInDateKey ?? getVietnamDateKey() }
       : null;
@@ -104,6 +133,7 @@ export const authStore = {
   },
 
   logout: (notice: string | null = null): void => {
+    hasMutatedSession = true;
     globalSession = null;
     AsyncStorage.removeItem(STORAGE_KEY).catch(() => {});
     try {

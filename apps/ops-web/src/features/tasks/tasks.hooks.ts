@@ -40,10 +40,14 @@ export function useTaskDetailQuery(
   });
 }
 
-export function useCourierOptionsQuery(accessToken: string | null) {
+export function useCourierOptionsQuery(
+  accessToken: string | null,
+  hubCode?: string,
+) {
+  const normalizedHub = hubCode?.trim().toUpperCase() || '';
   return useQuery({
-    queryKey: [...queryKeys.tasks, 'couriers'],
-    queryFn: () => tasksClient.listCouriers(accessToken),
+    queryKey: [...queryKeys.tasks, 'couriers', normalizedHub],
+    queryFn: () => tasksClient.listCouriers(accessToken, normalizedHub || undefined),
     enabled: Boolean(accessToken),
   });
 }

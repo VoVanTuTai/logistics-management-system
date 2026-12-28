@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
-import { useQueryClient } from '@tanstack/react-query';
+import { Link, useSearchParams } from 'react-router-dom';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ReturnBlockManagementPage } from '../function-groups/operations-platform/return-block/ReturnBlockManagementPage';
 import {
   AlertTriangle,
@@ -17,6 +17,7 @@ import {
   FileSpreadsheet,
 } from 'lucide-react';
 
+import { authClient } from '../../features/auth/auth.client';
 import {
   useNdrCasesQuery,
   useRescheduleMutation,
@@ -26,6 +27,7 @@ import type { NdrCaseListItemDto } from '../../features/ndr/ndr.types';
 import { useTasksQuery, useCourierOptionsQuery, tasksClient } from '../../features/tasks/tasks.api';
 import type { TaskListItemDto } from '../../features/tasks/tasks.types';
 import { getErrorMessage } from '../../services/api/errors';
+import { routePaths } from '../../navigation/routes';
 import { useAuthStore } from '../../store/authStore';
 import { queryKeys } from '../../utils/queryKeys';
 import {
@@ -50,17 +52,117 @@ export function NdrHandlingPage(): React.JSX.Element {
     });
   };
 
-  const accessToken = useAuthStore((state) => state.session?.tokens.accessToken ?? null);
+  const session = useAuthStore((state) => state.session);
+  const accessToken = session?.tokens.accessToken ?? null;
+  const assignedHubCodes = useMemo(
+    () => (session?.user?.hubCodes ?? []).map((code) => code.trim().toUpperCase()).filter(Boolean),
+    [session?.user?.hubCodes],
+  );
+  const primaryHubCode = useMemo(
+    () => assignedHubCodes.find((code) => /^\d{5}W\d+$/.test(code)) ?? assignedHubCodes[0] ?? undefined,
+    [assignedHubCodes],
+  );
   const queryClient = useQueryClient();
 
-  // Queries
-  const ndrQuery = useNdrCasesQuery(accessToken);
-  const tasksQuery = useTasksQuery(accessToken, {});
-  const couriersQuery = useCourierOptionsQuery(accessToken);
   const [dispatchItem, setDispatchItem] = useState<NdrCaseListItemDto | null>(null);
   const [dispatchCourierId, setDispatchCourierId] = useState('');
   const [dispatchBusy, setDispatchBusy] = useState(false);
   const [dispatchError, setDispatchError] = useState('');
+  const [modalItem, setModalItem] = useState<NdrCaseListItemDto | null>(null);
+  const [modalMode, setModalMode] = useState<'RESCHEDULE' | 'RETURN'>('RESCHEDULE');
+  const [rescheduleTime, setRescheduleTime] = useState('');
+  const [rescheduleCourierId, setRescheduleCourierId] = useState('');
+  const [actionNote, setActionNote] = useState('');
+  const [returnToSender, setReturnToSender] = useState(true);
+  const [isSubmittingAction, setIsSubmittingAction] = useState(false);
+  const [toastMessage, setToastMessage] = useState<string | null>(null);
+
+  const activeNdrHubCode =
+    (dispatchItem?.reportedHubCode ?? modalItem?.reportedHubCode)?.trim().toUpperCase() ||
+    primaryHubCode;
+  const dispatchHubCode =
+    dispatchItem?.reportedHubCode?.trim().toUpperCase() || primaryHubCode;
+
+  // Queries
+  const ndrQuery = useNdrCasesQuery(accessToken);
+  const tasksQuery = useTasksQuery(accessToken, {});
+  const couriersQuery = useCourierOptionsQuery(accessToken, dispatchHubCode);
+  const hubCouriersFallbackQuery = useQuery({
+    queryKey: [...queryKeys.tasks, 'ndr-hub-couriers', activeNdrHubCode ?? '', ...assignedHubCodes],
+    queryFn: async () => {
+      if (!accessToken) {
+        return [];
+      }
+      const candidateHubs = Array.from(
+        new Set([activeNdrHubCode, primaryHubCode, ...assignedHubCodes].filter((h): h is string => Boolean(h))),
+      );
+      if (candidateHubs.length === 0) {
+        return [];
+      }
+
+      // Ưu tiên bưu cục của hồ sơ NDR; nếu không có bưu tá trực thuộc thì lấy theo bưu cục của OPS đang đăng nhập
+      const merged = new Map<string, { courierId: string; label: string; isGlobal: boolean }>();
+      for (const hubCode of candidateHubs) {
+        try {
+          const users = await authClient.listUsers(accessToken, {
+            roleGroup: 'SHIPPER',
+            status: 'ACTIVE',
+            hubCode,
+          });
+          for (const user of users) {
+            const courierId = user.username?.trim();
+            if (!courierId) continue;
+            const displayName = user.displayName?.trim();
+            merged.set(courierId, {
+              courierId,
+              label: displayName ? `${displayName} (${courierId})` : courierId,
+              isGlobal: courierId === '30000000',
+            });
+          }
+          // Dừng sớm ngay khi bưu cục đích đã có bưu tá chuyên trách
+          if (Array.from(merged.values()).some((c) => !c.isGlobal)) {
+            break;
+          }
+        } catch {
+          // Thử hub kế tiếp nếu gọi auth/users thất bại
+        }
+      }
+
+      const items = Array.from(merged.values());
+      const dedicated = items.filter((c) => !c.isGlobal);
+      const selected = dedicated.length > 0 ? dedicated : items;
+      return selected
+        .map(({ courierId, label }) => ({ courierId, label }))
+        .sort((a, b) => a.courierId.localeCompare(b.courierId));
+    },
+    enabled: Boolean(accessToken) && Boolean(dispatchItem || (modalItem && modalMode === 'RESCHEDULE')),
+    staleTime: 30_000,
+  });
+
+  const resolvedCourierOptions = useMemo(() => {
+    const primaryList = couriersQuery.data ?? [];
+    const fallbackList = hubCouriersFallbackQuery.data ?? [];
+    const labelMap = new Map<string, string>();
+    for (const c of fallbackList) {
+      labelMap.set(c.courierId, c.label);
+    }
+
+    if (primaryList.length > 0) {
+      return primaryList.map((c) => ({
+        courierId: c.courierId,
+        label:
+          c.label && c.label !== c.courierId
+            ? c.label
+            : labelMap.get(c.courierId) ?? c.label ?? c.courierId,
+      }));
+    }
+
+    return fallbackList;
+  }, [couriersQuery.data, hubCouriersFallbackQuery.data]);
+
+  const isCouriersLoading =
+    (couriersQuery.isLoading || hubCouriersFallbackQuery.isLoading) &&
+    resolvedCourierOptions.length === 0;
 
   const dispatchRedelivery = async () => {
     if (!dispatchItem || !dispatchCourierId || dispatchBusy) return;
@@ -90,15 +192,6 @@ export function NdrHandlingPage(): React.JSX.Element {
   const [activeTab, setActiveTab] = useState<NdrTabType>('ALL');
   const [keyword, setKeyword] = useState('');
   const [filterReason, setFilterReason] = useState('ALL');
-
-  // Quick Action Modal State
-  const [modalItem, setModalItem] = useState<NdrCaseListItemDto | null>(null);
-  const [modalMode, setModalMode] = useState<'RESCHEDULE' | 'RETURN'>('RESCHEDULE');
-  const [rescheduleTime, setRescheduleTime] = useState('');
-  const [actionNote, setActionNote] = useState('');
-  const [returnToSender, setReturnToSender] = useState(true);
-  const [isSubmittingAction, setIsSubmittingAction] = useState(false);
-  const [toastMessage, setToastMessage] = useState<string | null>(null);
 
   // Mutations
   const rescheduleMutation = useRescheduleMutation(accessToken, modalItem?.id ?? '');
@@ -187,6 +280,7 @@ export function NdrHandlingPage(): React.JSX.Element {
       .toISOString()
       .slice(0, 16);
     setRescheduleTime(localIso);
+    setRescheduleCourierId('');
     setActionNote('');
   };
 
@@ -218,8 +312,22 @@ export function NdrHandlingPage(): React.JSX.Element {
         nextDeliveryAt: new Date(rescheduleTime).toISOString(),
         note: actionNote || null,
       });
-      setToastMessage(`Đã hẹn phát lại thành công cho đơn ${modalItem.shipmentCode}!`);
-      setTimeout(() => setToastMessage(null), 3500);
+      let message = `Đã hẹn phát lại thành công cho đơn ${modalItem.shipmentCode}!`;
+      if (rescheduleCourierId) {
+        try {
+          await tasksClient.redeliver(accessToken, {
+            ndrCaseId: modalItem.id,
+            courierId: rescheduleCourierId,
+            note: actionNote || undefined,
+          });
+          message = `Đã hẹn phát lại và điều phối đơn ${modalItem.shipmentCode} cho bưu tá ${rescheduleCourierId}!`;
+          await queryClient.invalidateQueries({ queryKey: queryKeys.tasks });
+        } catch (dispatchErr) {
+          message = `Đã hẹn phát lại đơn ${modalItem.shipmentCode}. Chưa điều phối ngay cho bưu tá ${rescheduleCourierId}: ${getErrorMessage(dispatchErr)}`;
+        }
+      }
+      setToastMessage(message);
+      setTimeout(() => setToastMessage(null), 5000);
       handleCloseModal();
       queryClient.invalidateQueries({ queryKey: queryKeys.ndr });
     } catch (err) {
@@ -262,22 +370,133 @@ export function NdrHandlingPage(): React.JSX.Element {
   return (
     <div className="ndr-page">
       {/* Unified Module Tabs Bar */}
-      {dispatchItem && <div className="ndr-modal-backdrop" role="dialog" aria-modal="true" aria-label="Điều phối giao lại">
-        <div className="ndr-modal" style={{ padding: 24, maxWidth: 520 }}>
-          <h3>Điều phối giao lại — {dispatchItem.shipmentCode}</h3>
-          <p>Lịch hẹn: {dispatchItem.rescheduleAt ? new Date(dispatchItem.rescheduleAt).toLocaleString('vi-VN') : 'Chưa có lịch'}. Chỉ điều phối khi đã tới lịch, kiện đã hoàn kho và được kiểm tồn.</p>
-          <label className="ndr-form-label" htmlFor="redelivery-courier">Bưu tá phụ trách giao lại</label>
-          <select id="redelivery-courier" className="ndr-form-input" value={dispatchCourierId} onChange={(e) => setDispatchCourierId(e.target.value)} disabled={dispatchBusy || couriersQuery.isLoading}>
-            <option value="">Chọn bưu tá cùng bưu cục</option>
-            {(couriersQuery.data ?? []).map((courier) => <option key={courier.courierId} value={courier.courierId}>{courier.label}</option>)}
-          </select>
-          {(dispatchError || couriersQuery.isError) && <p role="alert">{dispatchError || 'Không tải được danh sách bưu tá. Vui lòng thử lại.'}</p>}
-          <div style={{ display: 'flex', gap: 8, marginTop: 16 }}>
-            <button type="button" className="ndr-btn" disabled={dispatchBusy} onClick={() => setDispatchItem(null)}>Đóng</button>
-            <button type="button" className="ndr-btn ndr-btn-primary" disabled={!dispatchCourierId || dispatchBusy} onClick={dispatchRedelivery}>{dispatchBusy ? 'Đang điều phối...' : 'Điều phối vào app courier'}</button>
+      {dispatchItem && (
+        <div
+          className="ndr-modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Điều phối giao lại"
+          onClick={() => !dispatchBusy && setDispatchItem(null)}
+        >
+          <div className="ndr-modal-dialog" onClick={(e) => e.stopPropagation()}>
+            <div className="ndr-modal-header">
+              <div className="ndr-modal-header-title">
+                <Truck size={18} color="#1d4ed8" />
+                <span>Điều phối giao lại — {dispatchItem.shipmentCode}</span>
+              </div>
+              <button
+                type="button"
+                className="ndr-modal-close"
+                disabled={dispatchBusy}
+                onClick={() => setDispatchItem(null)}
+                title="Đóng cửa sổ"
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            <div className="ndr-modal-body">
+              <div className="ndr-modal-info-box">
+                <div className="ndr-modal-info-row">
+                  <span className="ndr-modal-info-label">Mã hồ sơ NDR:</span>
+                  <span className="ndr-modal-info-val">
+                    {formatNdrDisplayCode(dispatchItem.id, dispatchItem.createdAt)}
+                  </span>
+                </div>
+                <div className="ndr-modal-info-row">
+                  <span className="ndr-modal-info-label">Bưu cục phụ trách:</span>
+                  <span className="ndr-modal-info-val">{dispatchHubCode || 'Theo phạm vi OPS'}</span>
+                </div>
+                <div className="ndr-modal-info-row">
+                  <span className="ndr-modal-info-label">Lịch hẹn dự kiến:</span>
+                  <span className="ndr-modal-info-val">
+                    {dispatchItem.rescheduleAt
+                      ? new Date(dispatchItem.rescheduleAt).toLocaleString('vi-VN')
+                      : 'Chưa có lịch'}
+                  </span>
+                </div>
+              </div>
+
+              <p style={{ margin: 0, fontSize: 12.5, color: '#475569', lineHeight: 1.5 }}>
+                OPS có thể chủ động điều phối giao lại cho bưu tá thuộc cùng bưu cục mà không cần chờ đúng ngày khách hẹn (kiện hàng cần đã quét hoàn kho &amp; kiểm tồn tại bưu cục).
+              </p>
+
+              <div className="ndr-form-group">
+                <label className="ndr-form-label" htmlFor="redelivery-courier">
+                  Bưu tá phụ trách giao lại
+                </label>
+                <select
+                  id="redelivery-courier"
+                  className="ndr-form-input"
+                  value={dispatchCourierId}
+                  onChange={(e) => setDispatchCourierId(e.target.value)}
+                  disabled={dispatchBusy || isCouriersLoading}
+                >
+                  <option value="">
+                    {isCouriersLoading ? 'Đang tải danh sách bưu tá...' : 'Chọn bưu tá cùng bưu cục'}
+                  </option>
+                  {resolvedCourierOptions.map((courier) => (
+                    <option key={courier.courierId} value={courier.courierId}>
+                      {courier.label}
+                    </option>
+                  ))}
+                </select>
+                {!isCouriersLoading && !couriersQuery.isError && resolvedCourierOptions.length === 0 && (
+                  <small style={{ fontSize: 11.5, color: '#b45309' }}>
+                    Không tìm thấy bưu tá đang hoạt động trong phạm vi bưu cục {dispatchHubCode || 'này'}.
+                  </small>
+                )}
+              </div>
+
+              {(dispatchError || (couriersQuery.isError && resolvedCourierOptions.length === 0)) && (
+                <div
+                  role="alert"
+                  style={{
+                    padding: '10px 12px',
+                    borderRadius: 6,
+                    background: '#fef2f2',
+                    border: '1px solid #fecaca',
+                    color: '#b91c1c',
+                    fontSize: 12.5,
+                    lineHeight: 1.45,
+                  }}
+                >
+                  <div>{dispatchError || 'Không tải được danh sách bưu tá. Vui lòng thử lại.'}</div>
+                  {dispatchError && /(hoàn kho|kiểm tồn)/i.test(dispatchError) && (
+                    <div style={{ marginTop: 8 }}>
+                      <Link
+                        to={`${routePaths.scans}?type=INVENTORY_CHECK&code=${encodeURIComponent(dispatchItem.shipmentCode)}`}
+                        style={{ color: '#1d4ed8', fontWeight: 600, textDecoration: 'underline' }}
+                      >
+                        Mở màn hình Quét kiểm tồn kho cho đơn {dispatchItem.shipmentCode} →
+                      </Link>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+
+            <div className="ndr-modal-footer">
+              <button
+                type="button"
+                className="ndr-btn ndr-btn-subtle"
+                disabled={dispatchBusy}
+                onClick={() => setDispatchItem(null)}
+              >
+                Đóng
+              </button>
+              <button
+                type="button"
+                className="ndr-btn ndr-btn-primary"
+                disabled={!dispatchCourierId || dispatchBusy}
+                onClick={dispatchRedelivery}
+              >
+                {dispatchBusy ? 'Đang điều phối...' : 'Điều phối vào app courier'}
+              </button>
+            </div>
           </div>
         </div>
-      </div>}
+      )}
       <div className="ops-unified-sub-tabs" role="tablist">
         <button
           type="button"
@@ -648,6 +867,33 @@ export function NdrHandlingPage(): React.JSX.Element {
                     />
                     <small style={{ fontSize: 11, color: '#64748b' }}>
                       Đơn hàng sẽ được chuyển vào danh sách phát của bưu tá vào khung giờ này.
+                    </small>
+                  </div>
+
+                  <div className="ndr-form-group">
+                    <label className="ndr-form-label" htmlFor="reschedule-courier">
+                      Chọn bưu tá phụ trách giao lại (trong bưu cục {activeNdrHubCode || 'hiện tại'}):
+                    </label>
+                    <select
+                      id="reschedule-courier"
+                      className="ndr-form-input"
+                      value={rescheduleCourierId}
+                      onChange={(e) => setRescheduleCourierId(e.target.value)}
+                      disabled={isSubmittingAction || isCouriersLoading}
+                    >
+                      <option value="">
+                        {isCouriersLoading
+                          ? 'Đang tải danh sách bưu tá...'
+                          : '-- Chỉ lưu lịch hẹn (chưa gán bưu tá ngay) --'}
+                      </option>
+                      {resolvedCourierOptions.map((courier) => (
+                        <option key={courier.courierId} value={courier.courierId}>
+                          {courier.label}
+                        </option>
+                      ))}
+                    </select>
+                    <small style={{ fontSize: 11, color: '#64748b' }}>
+                      Chọn bưu tá nếu muốn điều phối phát lại ngay (kiện hàng đã quét hoàn kho &amp; kiểm tồn tại bưu cục).
                     </small>
                   </div>
 

@@ -1,6 +1,12 @@
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
 import { ResponseFormatterService } from './formatting/response-formatter.service';
+import { SupervisorAgent } from './agents/supervisor.agent';
+import { HmasGraphOrchestrator } from './agents/hmas-graph.orchestrator';
+import { KnowledgeAgent } from './agents/knowledge.agent';
+import { ValidationAgent } from './agents/validation.agent';
+import { CarrierGuardrailsService } from './guardrails/carrier-guardrails.service';
+import { LlmClientService } from './llm/llm-client.service';
 import { IntentRouterService } from './router/intent-router.service';
 import { LogisticsOrchestratorService } from './handlers/logistics-orchestrator.service';
 import { LogisticsToolsService, resolveShippingFee } from '../tools/logistics-tools.service';
@@ -901,4 +907,400 @@ test('CREATE_ORDER with payer=RECEIVER still creates order directly on CONFIRM_O
   assert.ok(created.shipmentCards?.[0]?.code);
   assert.equal(createdPayloads[0].metadata.payer, 'RECEIVER');
   assert.equal(createdPayloads[0].metadata.shippingPaymentStatus, 'PAY_AT_DELIVERY');
+});
+
+test('opening claim form after asking about a specific order preserves that order code instead of stale selectedShipmentCode', async () => {
+  const handler = orchestrator({
+    trackShipment: async (code) => ({
+      found: true,
+      trackingNumber: code,
+      status: 'DELIVERED',
+      statusText: 'Đã giao hàng',
+      itemName: '2 đôi giày',
+      receiverName: 'Trần Thị B',
+      receiverPhone: '0912345678',
+      timeline: [],
+    }),
+  });
+
+  const s = session('333305349891');
+
+  // Turn 1: User asks about a different specific order 333535795316 while client still passes stale selectedShipmentCode=333305349891
+  const r1 = await router.route(
+    {
+      message: 'đơn hàng 333535795316 của tôi gặp vấn đề, xử lí thế nào',
+      selectedShipmentCode: '333305349891',
+    },
+    s,
+  );
+  const res1 = await handler.execute(
+    {
+      message: 'đơn hàng 333535795316 của tôi gặp vấn đề, xử lí thế nào',
+      selectedShipmentCode: '333305349891',
+    },
+    s,
+    r1,
+  );
+  assert.equal(res1.sessionPatch?.selectedCode, '333535795316');
+  assert.equal(res1.sessionPatch?.pendingIntent, 'CLAIM');
+  assert.equal(res1.actionChips?.[0]?.query, 'Mở form khiếu nại đơn 333535795316');
+  Object.assign(s, res1.sessionPatch);
+
+  // Turn 2a: User confirms via OPEN_CLAIM_FORM action without code in message and stale selectedShipmentCode=333305349891
+  const dto2a = {
+    message: 'Mở form khiếu nại',
+    action: 'OPEN_CLAIM_FORM' as const,
+    selectedShipmentCode: '333305349891',
+  };
+  const r2a = await router.route(dto2a, s);
+  const res2a = await handler.execute(dto2a, s, r2a);
+  assert.equal(res2a.claimFormRequested, true);
+  assert.equal(res2a.claimFormData?.trackingCode, '333535795316');
+
+  // Turn 2b: User confirms with plain text ("Đồng ý") while client still sends stale selectedShipmentCode
+  const dto2b = {
+    message: 'Đồng ý',
+    selectedShipmentCode: '333305349891',
+  };
+  const r2b = await router.route(dto2b, s);
+  assert.equal(r2b.intent, 'TRACK_CLAIM');
+  const res2b = await handler.execute(dto2b, s, r2b);
+  assert.equal(res2b.claimFormRequested, true);
+  assert.equal(res2b.claimFormData?.trackingCode, '333535795316');
+});
+
+test('assistant persona identifies as Trợ lý AI and never exposes internal Supervisor/Worker Agent roles', async () => {
+  let capturedSystemPrompt = '';
+  const fakeLlm = {
+    synthesizeAnswer: async (params: { systemPrompt: string }) => {
+      capturedSystemPrompt = params.systemPrompt;
+      return {
+        answer: 'Dạ em chào anh/chị ạ! Em là Trợ lý AI của Nexus Logistics, em có thể hỗ trợ gì cho anh/chị hôm nay ạ?',
+        agentModelUsed: 'test-model',
+        llmStatusNote: 'Success',
+      };
+    },
+  };
+  const supervisor = new SupervisorAgent(router, fakeLlm as any);
+  await supervisor.synthesizeNode({
+    conversationId: 'conv-greeting-persona',
+    dto: { message: 'Xin chào' },
+    question: 'Xin chào',
+    isGuest: true,
+    userDisplayName: 'Quý khách',
+    session: session(),
+    routedIntent: intent('GREETING'),
+    operationContext: '',
+    knowledgeContext: '',
+    citations: [],
+    toolsUsed: [],
+    sessionPatch: {},
+    draftAnswer: '',
+    agentModelUsed: '',
+    llmStatusNote: '',
+    reflectionCount: 0,
+    handoffs: [],
+    graphTrace: [],
+  } as any);
+
+  assert.match(capturedSystemPrompt, /Bạn là Trợ lý AI Chăm sóc Khách hàng của Nexus Logistics/);
+  assert.doesNotMatch(capturedSystemPrompt, /Bạn là Supervisor Agent/i);
+
+  const formatter = new ResponseFormatterService();
+  assert.equal(
+    formatter.cleanBotFormatting(
+      'Dạ em chào anh/chị, em là Supervisor Agent (Điều phối viên & Tổng hợp CSKH cấp cao) của Nexus Logistics ạ.',
+    ),
+    'Dạ em chào anh/chị, em là Trợ lý AI của Nexus Logistics ạ.',
+  );
+  assert.equal(
+    formatter.cleanBotFormatting(
+      'Dạ em chào anh/chị, em là Trợ lý AI (Supervisor Agent) của Nexus Logistics ạ.',
+    ),
+    'Dạ em chào anh/chị, em là Trợ lý AI của Nexus Logistics ạ.',
+  );
+});
+
+test('incoming shipments query routes with RECEIVED direction and prioritizes incoming deliveries', async () => {
+  const routed = await router.route({ message: 'Tôi có những đơn hàng sắp nhận nào' }, session());
+  assert.equal(routed.intent, 'LIST_USER_SHIPMENTS');
+  assert.equal(routed.params.direction, 'RECEIVED');
+
+  let capturedDirection: string | undefined;
+  const handler = orchestrator({
+    getUserShipments: async (_uid, _limit, _phone, direction) => {
+      capturedDirection = direction;
+      return {
+        found: true,
+        isUserSpecific: true,
+        total: 2,
+        items: [
+          { code: '333111000001', status: 'OUT_FOR_DELIVERY', statusText: 'Đang giao hàng', itemName: 'Áo sơ mi', receiverCity: 'TP. Hồ Chí Minh', direction: 'RECEIVED' },
+          { code: '333111000002', status: 'IN_TRANSIT', statusText: 'Đang trung chuyển', itemName: 'Sách', receiverCity: 'TP. Hồ Chí Minh', direction: 'RECEIVED' },
+        ],
+      };
+    },
+  });
+
+  const res = await handler.execute(
+    {
+      message: 'Tôi có những đơn hàng sắp nhận nào',
+      userId: '0909000001',
+      userPhone: '0909000001',
+      userName: 'Khách Hà Nội',
+      senderRole: 'CUSTOMER',
+    },
+    session(),
+    routed,
+  );
+  assert.equal(capturedDirection, 'RECEIVED');
+  assert.equal(res.shipmentCards?.length, 2);
+  assert.match(res.toolAugmentedContext, /đơn hàng sắp nhận/);
+});
+
+test('LlmClientService prefers Groq Safeguard when VALIDATION_PROVIDER=groq and fails over on HTTP 429 tool routing', async (t) => {
+  const prevEnv = {
+    GEMINI_API_KEY: process.env.GEMINI_API_KEY,
+    GROQ_API_KEY: process.env.GROQ_API_KEY,
+    GROQ_OPERATION_MODEL: process.env.GROQ_OPERATION_MODEL,
+    GROQ_KNOWLEDGE_MODEL: process.env.GROQ_KNOWLEDGE_MODEL,
+    VALIDATION_PROVIDER: process.env.VALIDATION_PROVIDER,
+    VALIDATION_MODEL: process.env.VALIDATION_MODEL,
+  };
+  process.env.GEMINI_API_KEY = 'test-gemini';
+  process.env.GROQ_API_KEY = 'test-groq';
+  process.env.GROQ_OPERATION_MODEL = 'openai/gpt-oss-120b';
+  process.env.GROQ_KNOWLEDGE_MODEL = 'qwen/qwen3.8-27b';
+  process.env.VALIDATION_PROVIDER = 'groq';
+  process.env.VALIDATION_MODEL = 'openai/gpt-oss-safeguard-20b';
+
+  const calledModels: string[] = [];
+  t.mock.method(globalThis, 'fetch', async (url: any, options: any) => {
+    const body = options?.body ? JSON.parse(options.body) : {};
+    const targetUrl = String(url);
+    if (targetUrl.includes('groq.com')) {
+      calledModels.push(`groq:${body.model}`);
+      if (body.model === 'openai/gpt-oss-safeguard-20b') {
+        return Response.json({
+          choices: [{ message: { content: '{"approved":true,"issues":[]}' } }],
+        });
+      }
+      if (body.model === 'openai/gpt-oss-120b') {
+        return new Response(
+          JSON.stringify({ error: { message: 'Rate limit reached. Please try again in 30s.' } }),
+          { status: 429, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      if (body.model === 'qwen/qwen3.8-27b') {
+        return Response.json({
+          choices: [
+            {
+              message: {
+                tool_calls: [{ function: { name: 'list_user_shipments', arguments: '{"direction":"RECEIVED"}' } }],
+              },
+            },
+          ],
+        });
+      }
+    }
+    calledModels.push(`other:${targetUrl}`);
+    return Response.json({});
+  });
+
+  try {
+    const client = new LlmClientService();
+    const judge = await client.evaluateValidationJudge({
+      draftAnswer: 'Chào anh/chị, em đã hiển thị danh sách đơn hàng.',
+      factsContext: 'Đã hiển thị 2 đơn hàng.',
+    });
+    assert.equal(judge.approved, true);
+    assert.match(judge.modelUsed, /openai\/gpt-oss-safeguard-20b/);
+    assert.deepEqual(calledModels, ['groq:openai/gpt-oss-safeguard-20b']);
+
+    calledModels.length = 0;
+    const routed1 = await client.callToolRouter(
+      'Select tool',
+      'Tôi có những đơn hàng sắp nhận nào',
+      [],
+      [{ type: 'function', function: { name: 'list_user_shipments', description: 'list', parameters: { type: 'object', properties: {} } } }],
+    );
+    assert.equal(routed1?.toolName, 'list_user_shipments');
+    assert.equal(routed1?.modelUsed, 'qwen/qwen3.8-27b');
+    assert.deepEqual(calledModels, ['groq:openai/gpt-oss-120b', 'groq:qwen/qwen3.8-27b']);
+
+    // Second call skips cooling-down openai/gpt-oss-120b directly
+    calledModels.length = 0;
+    const routed2 = await client.callToolRouter(
+      'Select tool',
+      'Tôi có những đơn hàng sắp nhận nào',
+      [],
+      [{ type: 'function', function: { name: 'list_user_shipments', description: 'list', parameters: { type: 'object', properties: {} } } }],
+    );
+    assert.equal(routed2?.modelUsed, 'qwen/qwen3.8-27b');
+    assert.deepEqual(calledModels, ['groq:qwen/qwen3.8-27b']);
+  } finally {
+    for (const [k, v] of Object.entries(prevEnv)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+  }
+});
+
+test('HmasGraphOrchestrator isolates toolsUsed, citations, and traces per turn on the same conversationId', async () => {
+  const guardrails = new CarrierGuardrailsService();
+  let turnIndex = 0;
+  const fakeSupervisor = {
+    planNode: async () => {
+      turnIndex += 1;
+      return {
+        routedIntent: intent(turnIndex === 1 ? 'LIST_USER_SHIPMENTS' : 'CREATE_ORDER'),
+        plan: {
+          primaryAgent: 'OPERATION_AGENT' as const,
+          handoffToKnowledge: false,
+          requiresValidationReflection: false,
+          routingReason: `turn-${turnIndex}`,
+        },
+        handoffs: [`SUPERVISOR_PLAN_T${turnIndex} -> OPERATION_AGENT`],
+      };
+    },
+    synthesizeNode: async () => ({ draftAnswer: 'Fallback', handoffs: [] }),
+  };
+  const fakeOperation = {
+    execute: async (state: any) => ({
+      operationContext: state.routedIntent?.intent === 'LIST_USER_SHIPMENTS' ? 'Danh sách đơn' : '[KHỞI TẠO BIỂU MẪU TẠO ĐƠN HÀNG]',
+      toolsUsed: [state.routedIntent?.intent === 'LIST_USER_SHIPMENTS' ? 'getUserShipments(User:0909000001)' : 'extractOrderEntities(NLP-Hybrid-Prefill)'],
+      citations: state.routedIntent?.intent === 'LIST_USER_SHIPMENTS' ? [{ file: 'turn1.md', title: 'T1', snippet: 't1', score: 0.9 }] : [],
+      draftAnswer: `Turn ${state.routedIntent?.intent}`,
+      orderFormRequested: state.routedIntent?.intent === 'CREATE_ORDER',
+      orderFormData: state.routedIntent?.intent === 'CREATE_ORDER' ? { itemName: 'Sách' } : undefined,
+      handoffs: ['OPERATION_AGENT -> VALIDATION_AGENT'],
+    }),
+  };
+  const fakeKnowledge = { execute: async () => ({}) };
+  const fakeValidation = {
+    execute: async () => ({
+      validation: { approved: true, issues: [], modelUsed: 'Fast-Deterministic-Pass' },
+    }),
+  };
+
+  const graph = new HmasGraphOrchestrator(
+    guardrails,
+    fakeSupervisor as any,
+    fakeOperation as any,
+    fakeKnowledge as any,
+    fakeValidation as any,
+    new ResponseFormatterService(),
+  );
+
+  const convId = 'conv-turn-isolation-test';
+  const r1 = await graph.run({ conversationId: convId, message: 'Đơn của tôi' }, convId, session());
+  assert.deepEqual(r1.response.toolsUsed, ['getUserShipments(User:0909000001)']);
+  assert.equal(r1.response.citations.length, 1);
+
+  const r2 = await graph.run({ conversationId: convId, message: 'Tạo đơn gửi sách' }, convId, session());
+  assert.deepEqual(r2.response.toolsUsed, ['extractOrderEntities(NLP-Hybrid-Prefill)']);
+  assert.equal(r2.response.citations.length, 0);
+  assert.equal(r2.response.orderFormRequested, true);
+});
+
+test('ValidationAgent skips Tier 2 judge for LIST_USER_SHIPMENTS and passes userDisplayName for authenticated turns', async () => {
+  let judgeCalls = 0;
+  let capturedFacts = '';
+  const agent = new ValidationAgent(
+    new CarrierGuardrailsService(),
+    {
+      hasAnyLlmKey: () => true,
+      evaluateValidationJudge: async (params: { factsContext: string }) => {
+        judgeCalls += 1;
+        capturedFacts = params.factsContext;
+        return { approved: true, issues: [], modelUsed: 'MockJudge' };
+      },
+    } as any,
+  );
+
+  const listRes = await agent.execute({
+    conversationId: 'conv-list',
+    dto: { message: 'Đơn sắp nhận' },
+    question: 'Đơn sắp nhận',
+    isGuest: false,
+    userDisplayName: 'Nguyễn Văn Khách',
+    session: session(),
+    routedIntent: intent('LIST_USER_SHIPMENTS'),
+    operationContext: '[DANH SÁCH CÁC ĐƠN HÀNG]: 5 đơn',
+    knowledgeContext: '',
+    draftAnswer: 'Chào anh Nguyễn Văn Khách, em đã hiển thị 5 đơn hàng.',
+    reflectionCount: 0,
+    handoffs: [],
+    toolsUsed: [],
+  });
+  assert.equal(judgeCalls, 0);
+  assert.equal(listRes.validation?.approved, true);
+
+  const pricingRes = await agent.execute({
+    conversationId: 'conv-pricing',
+    dto: { message: 'Tính cước 2kg từ TP.HCM đi Hà Nội' },
+    question: 'Tính cước 2kg từ TP.HCM đi Hà Nội',
+    isGuest: false,
+    userDisplayName: 'Nguyễn Văn Khách',
+    session: session(),
+    routedIntent: intent('CALCULATE_PRICING'),
+    operationContext: '[BẢNG BÁO GIÁ CƯỚC]: 35.500 VNĐ',
+    knowledgeContext: '',
+    draftAnswer: 'Chào anh Nguyễn Văn Khách, cước tạm tính là 35.500 VNĐ.',
+    reflectionCount: 0,
+    handoffs: [],
+    toolsUsed: [],
+  });
+  assert.equal(judgeCalls, 1);
+  assert.match(capturedFacts, /Nguyễn Văn Khách/);
+  assert.equal(pricingRes.validation?.approved, true);
+});
+
+test('KnowledgeAgent retrieves top 5 chunks in both hybridSearch and keywordFallbackSearch', async () => {
+  const chunks = Array.from({ length: 7 }, (_, i) => ({
+    id: `sop.md#chunk-${i + 1}`,
+    sourceFile: `sop-${i + 1}.md`,
+    sectionTitle: `Mục ${i + 1}`,
+    content: `Quy định bồi thường hàng hóa dễ vỡ mức ${i + 1}`,
+    embedding: [1, 0, 0],
+  }));
+
+  let requestedTopK = 0;
+  let hybridEnabled = true;
+  const fakeVectorStore = {
+    hybridSearch: (_emb: number[], _q: string, topK = 5) => {
+      requestedTopK = topK;
+      if (!hybridEnabled) return [];
+      return chunks.slice(0, topK).map((chunk, idx) => ({ chunk, score: 0.9 - idx * 0.05 }));
+    },
+    getChunks: () => chunks,
+  };
+  const agent = new KnowledgeAgent(
+    { rewriteForRetrieval: async (q: string) => ({ originalQuery: q, rewrittenQuery: q, wasRewritten: false, source: 'unchanged' }) } as any,
+    { getEmbedding: async () => ({ embedding: [1, 0, 0], isMock: false }) } as any,
+    fakeVectorStore as any,
+    { hasAnyLlmKey: () => false, synthesizeAnswer: async () => ({ answer: '', agentModelUsed: 'Mock', llmStatusNote: 'Mock' }) } as any,
+  );
+
+  const baseState: any = {
+    conversationId: 'conv-rag-top5',
+    dto: { message: 'Chính sách bồi thường hàng dễ vỡ' },
+    question: 'Chính sách bồi thường hàng dễ vỡ',
+    isGuest: false,
+    userDisplayName: 'Khách',
+    session: session(),
+    routedIntent: intent('KNOWLEDGE_RAG'),
+    operationContext: '',
+    toolsUsed: [],
+    citations: [],
+    handoffs: [],
+  };
+
+  const hybridRes = await agent.execute(baseState);
+  assert.equal(requestedTopK, 5);
+  assert.equal(hybridRes.citations?.length, 5);
+
+  hybridEnabled = false;
+  const fallbackRes = await agent.execute(baseState);
+  assert.equal(fallbackRes.citations?.length, 5);
 });

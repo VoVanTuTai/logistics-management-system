@@ -54,6 +54,14 @@ export class CourierApiClient {
     path: string,
     options: RequestOptions = {},
   ): Promise<T> {
+    if (useAppStore.getState().isOffline) {
+      throw new ApiClientError({
+        message: 'Thiết bị đang ngoại tuyến (không có kết nối mạng).',
+        status: null,
+        isNetworkError: true,
+      });
+    }
+
     let lastNetworkError: unknown = null;
     let lastHttpError: ApiClientError | null = null;
 
@@ -65,8 +73,9 @@ export class CourierApiClient {
     for (let i = 0; i < candidates.length; i++) {
       const candidateBaseUrl = candidates[i];
       const isCandidateActive = candidateBaseUrl === this.activeBaseUrl;
-      const isLastCandidate = i === candidates.length - 1;
-      const probeTimeout = isCandidateActive || isLastCandidate ? (this.timeoutMs || 8000) : 2500;
+      const probeTimeout = isCandidateActive
+        ? Math.min(this.timeoutMs || 8000, 8000)
+        : 2500;
 
       try {
         const result = await this.requestWithCandidateBaseUrl<T>(
@@ -88,6 +97,11 @@ export class CourierApiClient {
         }
 
         lastNetworkError = error;
+
+        // If OS already reports offline mid-loop, stop probing other candidates immediately.
+        if (useAppStore.getState().isOffline) {
+          break;
+        }
       }
     }
 
@@ -95,14 +109,17 @@ export class CourierApiClient {
       throw lastHttpError;
     }
 
-    const fallbackMessage =
+    const debugDetail =
       lastNetworkError instanceof Error
         ? lastNetworkError.message
         : 'Network request failed.';
+    console.warn('[courierApiClient] All gateway candidates unreachable:', debugDetail);
 
     throw new ApiClientError({
-      message: `${fallbackMessage} (gateway candidates: ${this.gatewayCandidates.join(', ')})`,
+      message: 'Không thể kết nối máy chủ. Vui lòng kiểm tra kết nối mạng (Wi-Fi/4G).',
+      status: null,
       isNetworkError: true,
+      details: debugDetail,
     });
   }
 

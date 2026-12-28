@@ -140,6 +140,19 @@ export function HomeScreen({ navigation }: Props): React.JSX.Element {
   };
 
   useEffect(() => {
+    let mounted = true;
+    void authStore.waitForInit().then((loaded) => {
+      if (mounted && !loaded && !authStore.getSession()) {
+        setIsChatOpen(false);
+        navigation.replace('Login');
+      }
+    });
+    return () => {
+      mounted = false;
+    };
+  }, [session, navigation]);
+
+  useEffect(() => {
     fetchRecentShipments(true);
     const interval = setInterval(() => {
       fetchRecentShipments(false);
@@ -266,6 +279,10 @@ export function HomeScreen({ navigation }: Props): React.JSX.Element {
       <FloatingAiChatModal
         visible={isChatOpen}
         onClose={() => setIsChatOpen(false)}
+        onRequireLogin={() => {
+          setIsChatOpen(false);
+          navigation.replace('Login');
+        }}
       />
 
       {/* NOTIFICATION MODAL (RECEIVED SHIPMENTS & COURIER ALERT) */}

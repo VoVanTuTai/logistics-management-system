@@ -1457,12 +1457,30 @@ export function CustomerOrderDispatchPage(): React.JSX.Element {
 
                     {visibleColumns.cod && (
                       <td style={{ ...shipmentTableStyles.cell, width: widths.cod, maxWidth: widths.cod }}>
-                        <span
-                          title={`Cước: ${formatCurrency(shipment?.shippingFee ?? null)} • ${feePayer.payerLabel}`}
-                          style={{ fontWeight: 700, color: shipment?.codAmount ? '#059669' : '#64748b', whiteSpace: 'nowrap' }}
+                        <div
+                          title={`COD: ${formatCurrency(shipment?.codAmount ?? null)} • Cước: ${formatCurrency(shipment?.shippingFee ?? null)} • ${feePayer.payerLabel}`}
+                          style={{ display: 'flex', flexDirection: 'column', gap: 2, whiteSpace: 'nowrap' }}
                         >
-                          {formatCurrency(shipment?.codAmount ?? null)}
-                        </span>
+                          <span style={{ fontWeight: 700, color: shipment?.codAmount ? '#059669' : '#64748b', fontSize: 12.5 }}>
+                            COD: {formatCurrency(shipment?.codAmount ?? null)}
+                          </span>
+                          <span style={{ fontWeight: 600, color: shipment?.shippingFee ? '#0f172a' : '#94a3b8', fontSize: 11.5 }}>
+                            Cước: {formatCurrency(shipment?.shippingFee ?? null)}
+                            <span
+                              style={{
+                                marginLeft: 4,
+                                padding: '0 4px',
+                                borderRadius: 3,
+                                fontSize: 10,
+                                fontWeight: 700,
+                                backgroundColor: feePayer.isReceiverPay ? '#fef3c7' : '#eff6ff',
+                                color: feePayer.isReceiverPay ? '#b45309' : '#1d4ed8',
+                              }}
+                            >
+                              {feePayer.payerLabel}
+                            </span>
+                          </span>
+                        </div>
                       </td>
                     )}
 

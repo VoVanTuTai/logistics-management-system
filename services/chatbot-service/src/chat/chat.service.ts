@@ -48,34 +48,49 @@ export class ChatService {
     const graphOut = await this.hmasGraph.run(dto, conversationId, session);
 
     // 3. Tier 3 Recursive Conversation Summary Memory (MemGPT-style Episodic Memory)
-    let updatedSummary = session.conversationSummary;
+    // Commit fast extractive summary immediately so HTTP response is never blocked by +3-6s summary LLM latency,
+    // then refine asynchronously in the background when LLM keys are available.
     const historyLength = (session.history || []).length;
-    if (historyLength >= 4) {
-      try {
-        updatedSummary = await this.llmClient.generateConversationSummary(
-          session.conversationSummary,
-          [
-            ...(session.history || []).slice(-6),
-            { role: 'user', content: question },
-            { role: 'assistant', content: graphOut.response.answer },
-          ],
-        );
-      } catch {
-        // preserve current summary
-      }
-    }
+    const recentForSummary = [
+      ...(session.history || []).slice(-6),
+      { role: 'user' as const, content: question },
+      { role: 'assistant' as const, content: graphOut.response.answer },
+    ];
+    const immediateSummary =
+      historyLength >= 4
+        ? this.llmClient.heuristicSummarize(session.conversationSummary, recentForSummary) ||
+          session.conversationSummary
+        : session.conversationSummary;
 
     // 4. Commit User + Assistant turn & state updates to Persistent Session Store
-    await this.sessionStore.commitTurn(
+    const committedSession = await this.sessionStore.commitTurn(
       conversationId,
       session,
       question,
       graphOut.response.answer,
       {
         ...graphOut.sessionPatch,
-        conversationSummary: updatedSummary,
+        conversationSummary: immediateSummary,
       },
     );
+
+    if (historyLength >= 4 && this.llmClient.hasAnyLlmKey()) {
+      void this.llmClient
+        .generateConversationSummary(session.conversationSummary, recentForSummary)
+        .then(async (refinedSummary) => {
+          if (refinedSummary && refinedSummary.trim().length > 0 && refinedSummary !== immediateSummary) {
+            const latest = await this.sessionStore.getSession(conversationId);
+            await this.sessionStore.saveSession(conversationId, {
+              ...committedSession,
+              ...latest,
+              conversationSummary: refinedSummary,
+            });
+          }
+        })
+        .catch(() => {
+          // Keep immediate heuristic summary on transient failure
+        });
+    }
 
     return graphOut.response;
   }
@@ -118,6 +133,10 @@ export class ChatService {
 
   async listTickets(phone?: string, shipmentCode?: string, userId?: string) {
     return this.toolsService.listUserTickets(phone, shipmentCode, userId);
+  }
+
+  async checkOrderPaymentStatus(paymentRef: string, amount?: number) {
+    return this.toolsService.checkOrderPaymentStatus(paymentRef, amount);
   }
 
   async callValidationAgent(userPrompt: string, actionType: string, targetCode?: string) {

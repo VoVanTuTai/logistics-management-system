@@ -424,14 +424,23 @@ function isVehicleOutboundEvent(event: TrackingEventEnvelope): boolean {
 }
 
 function isExceptionNdrEvent(event: TrackingEventEnvelope): boolean {
-  const status = readNestedString(event.data, ['ndrCase', 'status']);
-  const issueType = readNestedString(event.data, ['ndrCase', 'issueType']);
+  const status = readNestedString(event.data, ['ndrCase', 'status'])?.toUpperCase() ?? '';
+  const reasonCode = readNestedString(event.data, ['ndrCase', 'reasonCode'])?.toUpperCase() ?? '';
+  const issueType = readNestedString(event.data, ['ndrCase', 'issueType'])?.toUpperCase() ?? '';
+  if (
+    status === 'RESCHEDULED' ||
+    reasonCode === 'CUSTOMER_RESCHEDULED' ||
+    reasonCode === 'CUSTOMER_RESCHEDULE' ||
+    issueType === 'CUSTOMER_REQUEST'
+  ) {
+    return false;
+  }
   return status === 'PENDING_RESOLUTION' || Boolean(issueType);
 }
 
 function isInventoryCheckEvent(event: TrackingEventEnvelope): boolean {
-  const note = readNestedString(event.data, ['scanEvent', 'note']);
-  return note?.startsWith('INVENTORY_CHECK') ?? false;
+  const note = readNestedString(event.data, ['scanEvent', 'note'])?.trim() ?? '';
+  return note.startsWith('INVENTORY_CHECK') || note.startsWith('Kiểm tồn kho');
 }
 
 function readNestedString(source: unknown, path: string[]): string | null {

@@ -26,6 +26,8 @@ import { useAssignedTasksQuery } from '../../features/tasks/tasks.queries';
 import { useCodRecordsQuery } from '../../features/cod/cod.queries';
 import type { AppNavigatorParamList } from '../../navigation/types';
 import { useAuthStore } from '../../features/auth/auth.store';
+import { flushOfflineQueue } from '../../offline/queue.service';
+import { shouldQueueOffline } from '../../services/api/client';
 import { useAppStore } from '../../store/appStore';
 import { appEnv } from '../../utils/env';
 import { resolveCourierDisplayName, resolveCourierId } from '../../utils/courier';
@@ -64,9 +66,14 @@ export function HomeScreen(): React.JSX.Element {
     useNavigation<NativeStackNavigationProp<AppNavigatorParamList>>();
   const session = useAppStore((state) => state.session);
   const quickAppIds = useAppStore((state) => state.quickAppIds);
+  const isOffline = useAppStore((state) => state.isOffline);
+  const offlinePendingCount = useAppStore((state) => state.offlinePendingCount);
+  const offlineFailedCount = useAppStore((state) => state.offlineFailedCount);
+  const offlineSyncing = useAppStore((state) => state.offlineSyncing);
   const refreshMobilePermissions = useAuthStore(
     (state) => state.refreshMobilePermissions,
   );
+  const getValidAccessToken = useAuthStore((state) => state.getValidAccessToken);
   const courierId = resolveCourierId(appEnv.courierId, session?.user.username);
   const tasksQuery = useAssignedTasksQuery({
     accessToken: session?.tokens.accessToken ?? null,
@@ -77,10 +84,34 @@ export function HomeScreen(): React.JSX.Element {
     accessToken: session?.tokens.accessToken ?? null,
   });
   const [notificationModalVisible, setNotificationModalVisible] = useState(false);
+  const handleManualOfflineSync = React.useCallback(async () => {
+    const result = await flushOfflineQueue(() =>
+      getValidAccessToken().catch(() => session?.tokens.accessToken ?? null),
+    );
+    if (result.deferredOffline) {
+      Alert.alert(
+        'Đang ngoại tuyến',
+        'Thiết bị chưa có kết nối mạng. Hàng đợi sẽ tự động đồng bộ ngay khi có Wi-Fi/4G.',
+      );
+    } else if (result.succeeded > 0 && result.failed === 0) {
+      Alert.alert('Đồng bộ thành công', `Đã đồng bộ ${result.succeeded} thao tác ngoại tuyến.`);
+    } else if (result.failed > 0) {
+      Alert.alert(
+        'Đồng bộ hoàn tất một phần',
+        `Thành công: ${result.succeeded}, Lỗi: ${result.failed}. Vào tab Cá nhân để xem chi tiết.`,
+      );
+    }
+  }, [getValidAccessToken, session?.tokens.accessToken]);
+
   const onRefresh = () => {
     void tasksQuery.refetch();
     void codRecordsQuery.refetch();
     void refreshMobilePermissions(true);
+    if (offlinePendingCount > 0) {
+      void flushOfflineQueue(() =>
+        getValidAccessToken().catch(() => session?.tokens.accessToken ?? null),
+      );
+    }
   };
   const refreshing = tasksQuery.isRefetching || codRecordsQuery.isRefetching;
 
@@ -365,6 +396,58 @@ export function HomeScreen(): React.JSX.Element {
             />
           ) : null}
 
+          {isOffline || offlinePendingCount > 0 ? (
+            <View style={[styles.offlineCard, isOffline ? styles.offlineCardDisconnected : styles.offlineCardPending]}>
+              <View style={styles.offlineCardHeader}>
+                <Ionicons
+                  name={isOffline ? 'cloud-offline-outline' : 'cloud-upload-outline'}
+                  size={20}
+                  color={isOffline ? '#B45309' : '#1D4ED8'}
+                />
+                <Text style={[styles.offlineCardTitle, isOffline ? styles.offlineCardTitleWarn : styles.offlineCardTitleInfo]}>
+                  {isOffline
+                    ? 'Đang ở chế độ ngoại tuyến (Offline)'
+                    : offlineSyncing
+                      ? 'Đang tự động đồng bộ hàng đợi...'
+                      : `Hàng đợi ngoại tuyến (${offlinePendingCount} thao tác)`}
+                </Text>
+              </View>
+              <Text style={styles.offlineCardText}>
+                {isOffline
+                  ? offlinePendingCount > 0
+                    ? `Hiện có ${offlinePendingCount} thao tác đã lưu an toàn trên máy. Hệ thống sẽ tự động đẩy lên máy chủ ngay khi có mạng.`
+                    : 'Không có kết nối mạng. Bạn vẫn có thể quét mã, chụp ảnh POD và báo sự cố — hệ thống sẽ tự lưu hàng đợi.'
+                  : offlineFailedCount > 0
+                    ? `Có ${offlinePendingCount} thao tác chờ đồng bộ (${offlineFailedCount} lỗi). Bấm Đồng bộ ngay hoặc vào tab Cá nhân để kiểm tra.`
+                    : `Có ${offlinePendingCount} thao tác sẵn sàng đồng bộ lên máy chủ.`}
+              </Text>
+              {offlinePendingCount > 0 ? (
+                <View style={styles.offlineCardActions}>
+                  <Pressable
+                    onPress={() => void handleManualOfflineSync()}
+                    disabled={offlineSyncing}
+                    style={styles.offlineSyncButton}
+                  >
+                    {offlineSyncing ? (
+                      <ActivityIndicator size="small" color="#FFFFFF" />
+                    ) : (
+                      <Ionicons name="sync-outline" size={14} color="#FFFFFF" />
+                    )}
+                    <Text style={styles.offlineSyncButtonText}>
+                      {offlineSyncing ? 'Đang đồng bộ...' : 'Đồng bộ ngay'}
+                    </Text>
+                  </Pressable>
+                  <Pressable
+                    onPress={() => navigation.navigate('MainTabs', { screen: 'Profile' })}
+                    style={styles.offlineDetailButton}
+                  >
+                    <Text style={styles.offlineDetailButtonText}>Xem hàng đợi</Text>
+                  </Pressable>
+                </View>
+              ) : null}
+            </View>
+          ) : null}
+
           {tasksQuery.isLoading ? (
             <View style={styles.centeredBlock}>
               <ActivityIndicator size="large" color={theme.colors.primary} />
@@ -372,12 +455,14 @@ export function HomeScreen(): React.JSX.Element {
             </View>
           ) : null}
 
-          {tasksQuery.isError ? (
+          {tasksQuery.isError && !(isOffline && tasks.length > 0) && !(shouldQueueOffline(tasksQuery.error) && tasks.length > 0) ? (
             <View style={styles.errorCard}>
               <Text style={styles.errorText}>
-                {tasksQuery.error instanceof Error
-                  ? tasksQuery.error.message
-                  : 'Không tải được dữ liệu nhiệm vụ.'}
+                {shouldQueueOffline(tasksQuery.error)
+                  ? 'Chưa thể kết nối máy chủ để cập nhật danh sách nhiệm vụ mới. Vui lòng kiểm tra Wi-Fi/4G.'
+                  : tasksQuery.error instanceof Error
+                    ? tasksQuery.error.message
+                    : 'Không tải được dữ liệu nhiệm vụ.'}
               </Text>
               <Pressable onPress={() => void tasksQuery.refetch()} style={styles.retryButton}>
                 <Text style={styles.retryButtonText}>Thử lại</Text>
@@ -625,5 +710,74 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
     fontSize: 13,
     fontWeight: '800',
+  },
+  offlineCard: {
+    borderWidth: 1.5,
+    borderRadius: theme.radius.lg,
+    padding: theme.spacing.md,
+    gap: theme.spacing.xs,
+    ...theme.shadow.sm,
+  },
+  offlineCardDisconnected: {
+    backgroundColor: '#FFFBEB',
+    borderColor: '#F59E0B',
+  },
+  offlineCardPending: {
+    backgroundColor: '#EFF6FF',
+    borderColor: '#60A5FA',
+  },
+  offlineCardHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  offlineCardTitle: {
+    fontSize: 14,
+    fontWeight: '800',
+    flex: 1,
+  },
+  offlineCardTitleWarn: {
+    color: '#92400E',
+  },
+  offlineCardTitleInfo: {
+    color: '#1E40AF',
+  },
+  offlineCardText: {
+    fontSize: 13,
+    lineHeight: 18,
+    color: '#334155',
+  },
+  offlineCardActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginTop: 4,
+  },
+  offlineSyncButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: theme.colors.primary,
+    borderRadius: theme.radius.md,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+  },
+  offlineSyncButtonText: {
+    color: '#FFFFFF',
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  offlineDetailButton: {
+    borderRadius: theme.radius.md,
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
+    backgroundColor: '#FFFFFF',
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+  },
+  offlineDetailButtonText: {
+    color: '#334155',
+    fontSize: 12,
+    fontWeight: '700',
   },
 });

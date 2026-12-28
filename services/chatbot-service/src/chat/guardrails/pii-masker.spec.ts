@@ -120,7 +120,7 @@ test('LlmClientService masks outbound HTTP payload and rehydrates Tool Router ar
   assert.ok(capturedBody.includes('090****456'), 'Expected masked phone in outbound payload');
   assert.ok(capturedBody.includes('333732877053'), 'Tracking code should remain intact');
 
-  // 2. Verify callToolRouter sends masked phone over wire, but rehydrates original phone locally in args
+  // 2. Verify callToolRouter sends indexed PII token ([PHONE_1]) over wire, and rehydrates original phone locally in args
   global.fetch = (async (_url: any, init: any) => {
     capturedBody = String(init?.body || '');
     return new Response(
@@ -134,7 +134,7 @@ test('LlmClientService masks outbound HTTP payload and rehydrates Tool Router ar
                     name: 'track_shipment',
                     arguments: JSON.stringify({
                       trackingCode: '333732877053',
-                      receiverPhone: '090****456',
+                      receiverPhone: '[PHONE_1]',
                     }),
                   },
                 },
@@ -155,9 +155,62 @@ test('LlmClientService masks outbound HTTP payload and rehydrates Tool Router ar
   );
 
   assert.ok(!capturedBody.includes('0909123456'), 'Tool router outbound payload must NOT contain raw phone');
-  assert.ok(capturedBody.includes('090****456'));
+  assert.ok(capturedBody.includes('[PHONE_1]'), 'Expected indexed token [PHONE_1] in outbound tool router payload');
   assert.equal(decision?.args?.trackingCode, '333732877053');
   assert.equal(decision?.args?.receiverPhone, '0909123456', 'Backend tool args must receive locally rehydrated phone');
+});
+
+test('tokenized PII Vault isolates two parties (names, phones including 0123456789, and two addresses in same ward) without collision', () => {
+  const prompt =
+    'Tạo giúp tôi đơn hàng với các thông tin sau: Người gửi Nguyễn Văn A, SĐT 0773586656, 300 Hà Huy Giáp, Phường An Phú Đông, TP.HCM. ' +
+    'Người nhận Trần Thị B, SĐT 0123456789, 25 Hà Huy Giáp, Phường An Phú Đông, TP.HCM. Gửi 2 đôi giày 3kg, thu hộ COD 0';
+
+  const res = maskPiiForExternalLlm(prompt, undefined, { mode: 'tokenized' });
+
+  // Zero raw PII sent to external LLM
+  assert.ok(!res.maskedText.includes('Nguyễn Văn A'));
+  assert.ok(!res.maskedText.includes('Trần Thị B'));
+  assert.ok(!res.maskedText.includes('0773586656'));
+  assert.ok(!res.maskedText.includes('0123456789'));
+  assert.ok(!res.maskedText.includes('300 Hà Huy Giáp'));
+  assert.ok(!res.maskedText.includes('25 Hà Huy Giáp'));
+
+  // Distinct collision-free tokens preserved with admin regions & cargo details intact
+  assert.ok(res.maskedText.includes('[PERSON_1]'));
+  assert.ok(res.maskedText.includes('[PERSON_2]'));
+  assert.ok(res.maskedText.includes('[PHONE_1]'));
+  assert.ok(res.maskedText.includes('[PHONE_2]'));
+  assert.ok(res.maskedText.includes('[ADDR_1]'));
+  assert.ok(res.maskedText.includes('[ADDR_2]'));
+  assert.ok(res.maskedText.includes('Phường An Phú Đông, TP.HCM'));
+  assert.ok(res.maskedText.includes('2 đôi giày 3kg'));
+
+  // Rehydrate simulated LLM tool args locally
+  const restored = rehydrateToolArgsFromVault(
+    {
+      senderName: '[PERSON_1]',
+      senderPhone: '[PHONE_1]',
+      senderAddress: '[ADDR_1]',
+      senderWard: 'Phường An Phú Đông',
+      senderCity: 'TP. Hồ Chí Minh',
+      receiverName: '[PERSON_2]',
+      receiverPhone: '[PHONE_2]',
+      receiverAddress: '[ADDR_2]',
+      receiverWard: 'Phường An Phú Đông',
+      receiverCity: 'TP. Hồ Chí Minh',
+      itemName: '2 đôi giày',
+      weightKg: 3,
+      codAmount: 0,
+    },
+    res.vault,
+  );
+
+  assert.equal(restored.senderName, 'Nguyễn Văn A');
+  assert.equal(restored.senderPhone, '0773586656');
+  assert.equal(restored.senderAddress, '300 Hà Huy Giáp');
+  assert.equal(restored.receiverName, 'Trần Thị B');
+  assert.equal(restored.receiverPhone, '0123456789');
+  assert.equal(restored.receiverAddress, '25 Hà Huy Giáp');
 });
 
 test('rehydrateToolArgsFromVault handles nested objects and arrays safely', () => {

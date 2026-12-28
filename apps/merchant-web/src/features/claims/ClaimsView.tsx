@@ -127,8 +127,8 @@ export function ClaimsView({
               color: '#0369a1',
               fontWeight: 700,
               padding: '10px 18px',
-              borderRadius: '10px',
-              boxShadow: '0 4px 12px rgba(0,0,0,0.15)',
+              borderRadius: '6px',
+              border: '1px solid #cbd5e1',
             }}
             onClick={() => {
               onSetIsCreateClaimOpen(true);

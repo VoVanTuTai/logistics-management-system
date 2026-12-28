@@ -1,5 +1,6 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
+import { useQueryClient } from '@tanstack/react-query';
 
 import {
   useNdrCaseDetailQuery,
@@ -11,9 +12,11 @@ import type {
   RescheduleInput,
   ReturnDecisionInput,
 } from '../../features/ndr/ndr.types';
+import { tasksClient, useCourierOptionsQuery } from '../../features/tasks/tasks.api';
 import { routePaths } from '../../navigation/routes';
 import { getErrorMessage } from '../../services/api/errors';
 import { useAuthStore } from '../../store/authStore';
+import { queryKeys } from '../../utils/queryKeys';
 import { formatDateTime } from '../../utils/format';
 import { formatAnyCodeLabel, formatNdrStatusLabel } from '../../utils/logisticsLabels';
 import { type NdrActionMode } from './NdrActionForm.schema';
@@ -22,15 +25,52 @@ import { NdrNextActionForm } from './NdrNextActionForm';
 
 export function NdrCaseDetailPage(): React.JSX.Element {
   const { ndrId = '' } = useParams();
-  const accessToken = useAuthStore((state) => state.session?.tokens.accessToken ?? null);
+  const session = useAuthStore((state) => state.session);
+  const accessToken = session?.tokens.accessToken ?? null;
+  const queryClient = useQueryClient();
   const detailQuery = useNdrCaseDetailQuery(accessToken, ndrId);
   const rescheduleMutation = useRescheduleMutation(accessToken, ndrId);
   const returnMutation = useReturnDecisionMutation(accessToken, ndrId);
+  const primaryHubCode = useMemo(() => {
+    const hubs = (session?.user?.hubCodes ?? []).map((c) => c.trim().toUpperCase()).filter(Boolean);
+    return hubs.find((c) => /^\d{5}W\d+$/.test(c)) ?? hubs[0] ?? undefined;
+  }, [session?.user?.hubCodes]);
+  const targetHubCode =
+    detailQuery.data?.reportedHubCode?.trim().toUpperCase() || primaryHubCode;
+  const couriersQuery = useCourierOptionsQuery(accessToken, targetHubCode);
+  const [selectedCourierId, setSelectedCourierId] = useState('');
+  const [dispatching, setDispatching] = useState(false);
+  const [dispatchMsg, setDispatchMsg] = useState<string | null>(null);
+  const [dispatchErr, setDispatchErr] = useState<string | null>(null);
   const [actionMode, setActionMode] = useState<NdrActionMode>('RESCHEDULE');
   const [lastActionName, setLastActionName] =
     useState<'reschedule' | 'return' | null>(null);
   const [lastActionResponse, setLastActionResponse] =
     useState<NdrActionResultDto | null>(null);
+
+  const onDispatchRedelivery = async () => {
+    if (!detailQuery.data || !selectedCourierId || dispatching) return;
+    setDispatching(true);
+    setDispatchErr(null);
+    setDispatchMsg(null);
+    try {
+      await tasksClient.redeliver(accessToken, {
+        ndrCaseId: detailQuery.data.id,
+        courierId: selectedCourierId,
+      });
+      setDispatchMsg(
+        `Đã điều phối giao lại đơn ${detailQuery.data.shipmentCode} cho bưu tá ${selectedCourierId}.`,
+      );
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: queryKeys.tasks }),
+        queryClient.invalidateQueries({ queryKey: queryKeys.ndr }),
+      ]);
+    } catch (err) {
+      setDispatchErr(getErrorMessage(err));
+    } finally {
+      setDispatching(false);
+    }
+  };
 
   const onReschedule = async (payload: RescheduleInput) => {
     const response = await rescheduleMutation.mutateAsync(payload);
@@ -103,6 +143,39 @@ export function NdrCaseDetailPage(): React.JSX.Element {
         onReschedule={onReschedule}
         onReturnDecision={onReturnDecision}
       />
+
+      {detailQuery.data.status === 'RESCHEDULED' && (
+        <div style={styles.responseBox}>
+          <strong>Điều phối giao lại cho bưu tá (Bưu cục {targetHubCode || 'hiện tại'})</strong>
+          <div style={{ display: 'flex', gap: 8, marginTop: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+            <select
+              aria-label="Chọn bưu tá phụ trách giao lại"
+              value={selectedCourierId}
+              onChange={(e) => setSelectedCourierId(e.target.value)}
+              disabled={dispatching || couriersQuery.isLoading}
+              style={{ padding: '6px 10px', minWidth: 260 }}
+            >
+              <option value="">
+                {couriersQuery.isLoading ? 'Đang tải danh sách bưu tá...' : 'Chọn bưu tá trong bưu cục'}
+              </option>
+              {(couriersQuery.data ?? []).map((courier) => (
+                <option key={courier.courierId} value={courier.courierId}>
+                  {courier.label}
+                </option>
+              ))}
+            </select>
+            <button
+              type="button"
+              onClick={onDispatchRedelivery}
+              disabled={!selectedCourierId || dispatching}
+            >
+              {dispatching ? 'Đang điều phối...' : 'Điều phối vào app courier'}
+            </button>
+          </div>
+          {dispatchMsg ? <p style={{ color: '#047857', marginTop: 8 }}>{dispatchMsg}</p> : null}
+          {dispatchErr ? <p style={styles.errorText}>{dispatchErr}</p> : null}
+        </div>
+      )}
 
       {rescheduleMutation.isError ? (
         <p style={styles.errorText}>{getErrorMessage(rescheduleMutation.error)}</p>

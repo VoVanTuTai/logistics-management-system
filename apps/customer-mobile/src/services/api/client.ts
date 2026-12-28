@@ -10,6 +10,7 @@ export interface RequestOptions {
   body?: unknown;
   headers?: Record<string, string>;
   signal?: AbortSignal;
+  timeoutMs?: number;
 }
 
 export class ApiClientError extends Error {
@@ -61,7 +62,8 @@ export class CustomerApiClient {
   private async initSavedActiveGateway(): Promise<void> {
     try {
       const saved = await AsyncStorage.getItem(STORAGE_ACTIVE_GATEWAY);
-      if (saved && this.gatewayCandidates.includes(saved)) {
+      // Note: '' (empty string) is a valid same-origin candidate on web, so check !== null explicitly.
+      if (saved !== null && this.gatewayCandidates.includes(saved)) {
         this.activeBaseUrl = saved;
       }
     } catch {
@@ -78,19 +80,29 @@ export class CustomerApiClient {
 
     let lastNetworkError: unknown = null;
 
-    const candidates = this.activeBaseUrl
-      ? [this.activeBaseUrl, ...this.gatewayCandidates.filter((c) => c !== this.activeBaseUrl)]
-      : this.gatewayCandidates;
+    const candidates =
+      this.activeBaseUrl !== null
+        ? [this.activeBaseUrl, ...this.gatewayCandidates.filter((c) => c !== this.activeBaseUrl)]
+        : this.gatewayCandidates;
+
+    const requestedTimeout = options.timeoutMs ?? (this.timeoutMs || 8000);
 
     for (let i = 0; i < candidates.length; i++) {
+      if (options.signal?.aborted) {
+        break;
+      }
+
       const candidateBaseUrl = candidates[i];
       const isCandidateActive = candidateBaseUrl === this.activeBaseUrl;
       const isLastCandidate = i === candidates.length - 1;
 
-      // Use fast probe timeout (2500ms) for untested candidates to fail over instantly
-      const probeTimeout = isCandidateActive || isLastCandidate
-        ? (this.timeoutMs || 8000)
-        : 2500;
+      // Use requestedTimeout for active/last candidate (or same-origin ''), and bounded probe timeout for untested fallbacks.
+      const probeTimeout =
+        isCandidateActive || isLastCandidate || candidateBaseUrl === ''
+          ? requestedTimeout
+          : options.timeoutMs
+            ? Math.min(options.timeoutMs, 10000)
+            : 2500;
 
       try {
         const result = await this.requestWithCandidateBaseUrl<T>(
@@ -107,11 +119,17 @@ export class CustomerApiClient {
 
         return result;
       } catch (error) {
+        if (options.signal?.aborted) {
+          throw error;
+        }
         if (error instanceof ApiClientError && !error.isNetworkError) {
-          // A misrouted Vite host is an unavailable gateway, not an authorization denial.
-          // Retry only this known proxy error; real API 403 responses remain terminal.
-          const hostBlocked = error.status === 403 && typeof error.details === 'string' &&
-            error.details.includes('Blocked request.') && error.details.includes('server.allowedHosts');
+          // A misrouted Vite host or static SPA index.html is an unavailable gateway, not an authorization denial.
+          // Retry only these known proxy errors; real API 4xx responses remain terminal.
+          const hostBlocked =
+            error.status === 403 &&
+            typeof error.details === 'string' &&
+            error.details.includes('Blocked request.') &&
+            error.details.includes('server.allowedHosts');
           if (!hostBlocked) throw error;
         }
         lastNetworkError = error;
@@ -156,7 +174,22 @@ export class CustomerApiClient {
       });
 
       const text = await response.text();
+      const contentType = response.headers.get('content-type') || '';
       const payload = text ? safeParseJson(text) : null;
+
+      // Guard against misrouted SPA static hosts returning index.html (HTTP 200 text/html) for API routes
+      if (
+        response.ok &&
+        contentType.toLowerCase().includes('text/html') &&
+        typeof payload === 'string' &&
+        /^\s*<!doctype\s+html|^\s*<html/i.test(payload)
+      ) {
+        throw new ApiClientError({
+          message: `Gateway returned HTML instead of JSON for ${normalizedPath}`,
+          status: null,
+          isNetworkError: true,
+        });
+      }
 
       if (!response.ok) {
         const errorMessage = extractErrorMessage(payload, response.status);

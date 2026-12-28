@@ -190,49 +190,106 @@ export class TasksService {
     );
   }
 
-  async listCouriers(): Promise<string[]> {
+  async listCouriers(
+    opsScope?: OpsTaskScopeContext,
+    requestedHubCode?: string,
+  ): Promise<string[]> {
+    const normalizedRequestedHub = normalizeString(requestedHubCode);
+    const isScopedOps = Boolean(opsScope && !opsScope.canAccessAllHubs);
+
+    let targetHubs: string[] | null = null;
+    if (normalizedRequestedHub) {
+      if (isScopedOps && opsScope) {
+        if (
+          opsScope.hubCodes.length === 0 ||
+          !(await this.redeliveryHubInScope(normalizedRequestedHub, opsScope.hubCodes))
+        ) {
+          return [];
+        }
+      }
+      targetHubs = [normalizedRequestedHub];
+    } else if (isScopedOps && opsScope) {
+      if (opsScope.hubCodes.length === 0) {
+        return [];
+      }
+      // Branch OPS users often carry both their Ward Hub (e.g. 07912W001) and parent Provincial Hub (003079B001).
+      // Prefer the Ward Hub(s) so provincial/other-branch couriers are not mixed into the branch dropdown.
+      const wardHubs = opsScope.hubCodes.filter((code) => /^\d{5}W\d+$/.test(code));
+      targetHubs = wardHubs.length > 0 ? wardHubs : opsScope.hubCodes;
+    }
+
+    const usersPayload = await this.fetchServiceJson(
+      'AUTH_SERVICE_URL',
+      'auth/users?roleGroup=SHIPPER&status=ACTIVE',
+    );
+    const activeAuthCouriers = Array.isArray(usersPayload)
+      ? usersPayload
+          .map(asRecord)
+          .filter(
+            (u): u is Record<string, unknown> =>
+              u !== null &&
+              normalizeString(u.status) === 'ACTIVE' &&
+              Array.isArray(u.roles) &&
+              u.roles.some((r) => normalizeString(r) === 'COURIER'),
+          )
+      : null;
+
+    if (targetHubs) {
+      const candidateHubs = new Set<string>(
+        targetHubs.flatMap((hub) => [hub, ...(HUB_ALIASES[hub] || [])]),
+      );
+
+      if (activeAuthCouriers) {
+        const dedicated = new Set<string>();
+        let hasGlobalCourier = false;
+        for (const u of activeAuthCouriers) {
+          const username = normalizeNonEmptyString(u.username);
+          if (!username) continue;
+          if (username === '30000000') {
+            hasGlobalCourier = true;
+            continue;
+          }
+          const userHubs = Array.isArray(u.hubCodes)
+            ? u.hubCodes.map((hc) => normalizeString(hc)).filter((hc): hc is string => Boolean(hc))
+            : [];
+          if (userHubs.some((hc) => candidateHubs.has(hc))) {
+            dedicated.add(username);
+          }
+        }
+        if (dedicated.size > 0) {
+          return Array.from(dedicated).sort((left, right) => left.localeCompare(right));
+        }
+        return hasGlobalCourier ? ['30000000'] : [];
+      }
+
+      // Offline fallback when auth-service is unreachable: only known couriers for the target hub(s)
+      const fallback = new Set<string>();
+      for (const hub of candidateHubs) {
+        const seeded = KNOWN_HUB_COURIERS[hub];
+        if (Array.isArray(seeded)) {
+          seeded.forEach((c) => fallback.add(c));
+        }
+      }
+      return Array.from(fallback).sort((left, right) => left.localeCompare(right));
+    }
+
+    // Global scope (SYSTEM_ADMIN / HQ_OPS without hub filter)
+    if (activeAuthCouriers && activeAuthCouriers.length > 0) {
+      const ids = activeAuthCouriers
+        .map((u) => normalizeNonEmptyString(u.username))
+        .filter((id): id is string => Boolean(id));
+      return Array.from(new Set(ids)).sort((left, right) => left.localeCompare(right));
+    }
+
     const configuredCouriers = (process.env.DISPATCH_COURIER_OPTIONS ?? '')
       .split(',')
       .map((value) => value.trim())
       .filter((value) => value.length > 0);
-    const assignedCouriers = await this.taskRepository.listCourierIds();
-
-    const authCouriers = new Set<string>();
-    const authBaseUrls = [
-      process.env.AUTH_SERVICE_URL?.trim(),
-      'http://localhost:3010',
-      'http://127.0.0.1:3010',
-      'http://auth-service:3010',
-    ].filter((u): u is string => Boolean(u));
-
-    for (const authBase of authBaseUrls) {
-      try {
-        const res = await fetch(
-          new URL('auth/users?roleGroup=SHIPPER&status=ACTIVE', authBase.endsWith('/') ? authBase : `${authBase}/`),
-          { headers: { accept: 'application/json' } },
-        );
-        if (res.ok) {
-          const users = await res.json().catch(() => []);
-          if (Array.isArray(users)) {
-            for (const u of users) {
-              const uId = (u?.username || u?.id || '').trim();
-              if (uId) authCouriers.add(uId);
-            }
-          }
-          if (authCouriers.size > 0) break;
-        }
-      } catch {
-        // Continue
-      }
-    }
-
     const staticCouriers = Object.values(KNOWN_HUB_COURIERS).flat();
 
     return Array.from(
       new Set([
         ...configuredCouriers,
-        ...assignedCouriers,
-        ...authCouriers,
         ...staticCouriers,
         '30000000',
       ]),
@@ -626,7 +683,6 @@ export class TasksService {
     const ndr = asRecord(await this.fetchServiceJson('DELIVERY_SERVICE_URL', `ndr/${encodeURIComponent(id)}`));
     if (!ndr) throw new NotFoundException('Không tìm thấy hồ sơ NDR.');
     if (ndr.status !== 'RESCHEDULED') throw new BadRequestException('Chỉ điều phối hồ sơ đã hẹn giao lại.');
-    if (!this.isNdrRescheduleDue(ndr.rescheduleAt)) throw new BadRequestException('Chưa tới lịch hẹn. Hãy cập nhật lịch nếu khách đồng ý giao sớm.');
     const code = normalizeString(ndr.shipmentCode);
     if (!code) throw new BadRequestException('Hồ sơ thiếu mã vận đơn.');
     const shipment = asRecord(await this.fetchServiceJson('SHIPMENT_SERVICE_URL', `shipments/${encodeURIComponent(code)}`));
@@ -640,8 +696,14 @@ export class TasksService {
     if (!scope.canAccessAllHubs && !await this.redeliveryHubInScope(hub, scope.hubCodes)) throw new ForbiddenException('Đơn không thuộc bưu cục OPS được quản lý.');
     if (!await this.hasPriorInventoryCheck(code, shipment, ndr.createdAt)) throw new BadRequestException('Cần kiểm tồn kho kiện hàng sau lần giao thất bại trước khi điều phối giao lại.');
     const users = await this.fetchServiceJson('AUTH_SERVICE_URL', 'auth/users?roleGroup=SHIPPER&status=ACTIVE');
-    const courier = Array.isArray(users) ? users.map(asRecord).find((u) => u?.username === courierId && u.status === 'ACTIVE' && Array.isArray(u.roles) && u.roles.includes('COURIER')) : null;
-    if (!courier || (courierId !== '30000000' && (!Array.isArray(courier.hubCodes) || !courier.hubCodes.includes(hub)))) {
+    const candidateCourierHubs = new Set([hub, ...(HUB_ALIASES[hub] || [])]);
+    const courier = Array.isArray(users)
+      ? users.map(asRecord).find((u) => u?.username === courierId && normalizeString(u.status) === 'ACTIVE' && Array.isArray(u.roles) && u.roles.some((r) => normalizeString(r) === 'COURIER'))
+      : null;
+    const courierHubs = Array.isArray(courier?.hubCodes)
+      ? courier.hubCodes.map((hc) => normalizeString(hc)).filter((hc): hc is string => Boolean(hc))
+      : [];
+    if (!courier || (courierId !== '30000000' && !courierHubs.some((hc) => candidateCourierHubs.has(hc)))) {
       throw new BadRequestException('Bưu tá phải đang hoạt động và thuộc bưu cục giữ hàng.');
     }
     const revision = new Date(String(ndr.updatedAt)).getTime();

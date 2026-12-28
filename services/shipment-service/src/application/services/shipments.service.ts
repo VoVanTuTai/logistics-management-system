@@ -121,10 +121,15 @@ export class ShipmentsService {
     }
 
     if (shouldReturnPage) {
-      return this.shipmentRepository.listPage(scopedFilters);
+      return this.shipmentRepository.listPage(scopedFilters).then((page) => ({
+        ...page,
+        items: page.items.map((item) => normalizeShipmentForRead(item)),
+      }));
     }
 
-    return this.shipmentRepository.list(scopedFilters);
+    return this.shipmentRepository
+      .list(scopedFilters)
+      .then((items) => items.map((item) => normalizeShipmentForRead(item)));
   }
 
   async getByCode(
@@ -139,7 +144,7 @@ export class ShipmentsService {
     }
 
     this.ensureShipmentVisibleToOps(shipment, opsScope);
-    return shipment;
+    return normalizeShipmentForRead(shipment);
   }
 
   async create(input: CreateShipmentInput): Promise<Shipment> {
@@ -513,6 +518,36 @@ export class ShipmentsService {
           normalizedCode,
           nextStatus,
           false,
+        );
+
+      await this.marketplaceWebhookSenderService.notifyStatusChanged(
+        updatedShipment,
+        eventType,
+      );
+
+      return updatedShipment;
+    }
+
+    if (eventType === 'ndr.rescheduled') {
+      const metaRecord = asJsonRecord(shipment.metadata);
+      const returnWorkflow = asJsonRecord(metaRecord.returnWorkflow);
+      const deliveryInfoChange = asJsonRecord(metaRecord.deliveryInfoChange);
+      const shouldStayLocked =
+        returnWorkflow.blocksOps === true ||
+        deliveryInfoChange.requiresLabelReprint === true ||
+        deliveryInfoChange.blocksOpsUntilLabelReprint === true;
+
+      const updatedShipment = movementMetadata
+        ? await this.shipmentRepository.updateCurrentStatusMetadataAndLock(
+          normalizedCode,
+          nextStatus,
+          movementMetadata,
+          shouldStayLocked,
+        )
+        : await this.shipmentRepository.updateCurrentStatusAndLock(
+          normalizedCode,
+          nextStatus,
+          shouldStayLocked,
         );
 
       await this.marketplaceWebhookSenderService.notifyStatusChanged(
@@ -2333,4 +2368,228 @@ function toFiniteNumber(value: unknown): number | null {
     }
   }
   return null;
+}
+
+function readFirstNonEmptyString(values: unknown[]): string | null {
+  for (const value of values) {
+    if (typeof value === 'string' && value.trim().length > 0) {
+      return value.trim();
+    }
+  }
+  return null;
+}
+
+function extractParcelItemsSummary(parcel: Record<string, unknown>): string | null {
+  const items = parcel.items;
+  if (!Array.isArray(items) || items.length === 0) {
+    return null;
+  }
+  const names = items
+    .map((item) => {
+      if (!item || typeof item !== 'object') return null;
+      const rec = item as Record<string, unknown>;
+      const name = readFirstNonEmptyString([rec.name, rec.title, rec.productName, rec.sku]);
+      if (!name) return null;
+      const qty = toFiniteNumber(rec.quantity);
+      return qty && qty > 1 ? `${qty}x ${name}` : name;
+    })
+    .filter((v): v is string => Boolean(v));
+  return names.length > 0 ? names.join(', ') : null;
+}
+
+function composeNormalizedPartyAddress(
+  primaryAddress: string | null,
+  party: Record<string, unknown>,
+): string | null {
+  const parts: string[] = [];
+  let normAcc = '';
+
+  const normText = (v: string) =>
+    v
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/đ/gi, 'd')
+      .toLowerCase()
+      .replace(/[^a-z0-9\s]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+
+  const appendPart = (val: unknown) => {
+    if (typeof val !== 'string' || !val.trim()) return;
+    const clean = val.trim();
+    const norm = normText(clean);
+    if (!norm) return;
+    const stripped = norm.replace(/^(phuong|xa|thi tran|quan|huyen|thi xa|thanh pho|tp|tinh)\s+/, '');
+    if (normAcc && (normAcc.includes(norm) || (stripped.length >= 3 && normAcc.includes(stripped)))) {
+      return;
+    }
+    parts.push(clean);
+    normAcc = `${normAcc} ${norm}`.trim();
+  };
+
+  appendPart(primaryAddress ?? party.addressDetail ?? party.rawAddress);
+  appendPart(party.ward);
+  appendPart(party.district);
+  appendPart(party.province ?? party.city ?? party.region);
+
+  return parts.length > 0 ? parts.join(', ') : null;
+}
+
+/**
+ * Chuẩn hóa non-destructive các alias trường metadata giữa mọi kênh tạo đơn
+ * (Chatbot AI, Customer Mobile, Merchant Web, Marketplace DT_COMMERCE, OPS Counter, Bulk Seed)
+ * giúp Courier Mobile / Ops Web luôn hiển thị đầy đủ thông tin, không bị N/A.
+ */
+function normalizeShipmentForRead(shipment: Shipment): Shipment {
+  const rawMeta = asJsonRecord(shipment.metadata);
+  if (Object.keys(rawMeta).length === 0) {
+    return shipment;
+  }
+
+  const sender = asJsonRecord(rawMeta.sender);
+  const receiver = asJsonRecord(rawMeta.receiver);
+  const recipient = asJsonRecord(rawMeta.recipient);
+  const pickup = asJsonRecord(rawMeta.pickup);
+  const pkg = asJsonRecord(rawMeta.package);
+  const parcel = asJsonRecord(rawMeta.parcel);
+  const pkgDims = asJsonRecord(pkg.dimensionsCm);
+  const payment = asJsonRecord(rawMeta.payment);
+  const pricing = asJsonRecord(rawMeta.pricing);
+  const financials = asJsonRecord(rawMeta.financials);
+  const codObj = asJsonRecord(rawMeta.cod);
+  const service = asJsonRecord(rawMeta.service);
+
+  const normalizedItemType =
+    readFirstNonEmptyString([
+      rawMeta.itemType,
+      pkg.itemType,
+      pkg.itemName,
+      rawMeta.itemName,
+      rawMeta.goodsName,
+      rawMeta.productName,
+      extractParcelItemsSummary(parcel),
+    ]) ?? 'Hàng tiêu chuẩn';
+
+  const parcelWeightGram = toFiniteNumber(parcel.weightGram);
+  const pricingWeightKg = toFiniteNumber(pricing.actualWeightKg);
+  const normalizedWeightKg =
+    toFiniteNumber(rawMeta.weightKg) ??
+    toFiniteNumber(pkg.weightKg) ??
+    (parcelWeightGram !== null && parcelWeightGram > 0
+      ? Number((parcelWeightGram / 1000).toFixed(2))
+      : null) ??
+    (pricingWeightKg !== null && pricingWeightKg > 0 ? pricingWeightKg : null);
+
+  const normalizedLengthCm =
+    toFiniteNumber(rawMeta.lengthCm) ??
+    toFiniteNumber(pkgDims.length) ??
+    toFiniteNumber(parcel.lengthCm);
+  const normalizedWidthCm =
+    toFiniteNumber(rawMeta.widthCm) ??
+    toFiniteNumber(pkgDims.width) ??
+    toFiniteNumber(parcel.widthCm);
+  const normalizedHeightCm =
+    toFiniteNumber(rawMeta.heightCm) ??
+    toFiniteNumber(pkgDims.height) ??
+    toFiniteNumber(parcel.heightCm);
+
+  const normalizedDeclaredValue =
+    toFiniteNumber(rawMeta.declaredValue) ??
+    toFiniteNumber(pkg.declaredValue) ??
+    toFiniteNumber(parcel.declaredValue) ??
+    0;
+
+  const normalizedCodAmount =
+    toFiniteNumber(rawMeta.codAmount) ??
+    toFiniteNumber(payment.codAmount) ??
+    toFiniteNumber(pkg.codAmount) ??
+    toFiniteNumber(codObj.amount) ??
+    toFiniteNumber(financials.codAmount) ??
+    0;
+
+  const normalizedShippingFee =
+    toFiniteNumber(payment.shippingFee) ??
+    toFiniteNumber(rawMeta.shippingFee) ??
+    toFiniteNumber(pricing.totalFee) ??
+    toFiniteNumber(rawMeta.estimatedFee) ??
+    toFiniteNumber(service.fee) ??
+    toFiniteNumber(financials.totalFee);
+
+  const normalizedSenderName = readFirstNonEmptyString([
+    rawMeta.senderName,
+    sender.name,
+  ]);
+  const normalizedSenderPhone = readFirstNonEmptyString([
+    rawMeta.senderPhone,
+    sender.phone,
+    rawMeta.shipperPhone,
+  ]);
+  const normalizedPickupAddress = composeNormalizedPartyAddress(
+    readFirstNonEmptyString([
+      rawMeta.pickupAddress,
+      pickup.address,
+      rawMeta.senderAddress,
+      sender.address,
+    ]),
+    sender,
+  );
+
+  const normalizedReceiverName = readFirstNonEmptyString([
+    rawMeta.receiverName,
+    receiver.name,
+    rawMeta.recipientName,
+    recipient.name,
+  ]);
+  const normalizedReceiverPhone = readFirstNonEmptyString([
+    rawMeta.receiverPhone,
+    receiver.phone,
+    rawMeta.recipientPhone,
+    recipient.phone,
+    shipment.receiverPhone,
+  ]);
+  const normalizedDeliveryAddress = composeNormalizedPartyAddress(
+    readFirstNonEmptyString([
+      rawMeta.deliveryAddress,
+      rawMeta.receiverAddress,
+      rawMeta.recipientAddress,
+      receiver.address,
+      recipient.address,
+      rawMeta.address,
+    ]),
+    receiver,
+  );
+
+  const normalizedNote =
+    readFirstNonEmptyString([
+      rawMeta.note,
+      rawMeta.shipmentNote,
+      rawMeta.deliveryNote,
+      rawMeta.notes,
+      pkg.note,
+      parcel.note,
+    ]) ?? 'Không có ghi chú';
+
+  const enrichedMeta: Record<string, unknown> = {
+    ...rawMeta,
+    itemType: normalizedItemType,
+    declaredValue: normalizedDeclaredValue,
+    codAmount: normalizedCodAmount,
+    note: normalizedNote,
+    ...(normalizedWeightKg !== null ? { weightKg: normalizedWeightKg } : {}),
+    ...(normalizedLengthCm !== null ? { lengthCm: normalizedLengthCm } : {}),
+    ...(normalizedWidthCm !== null ? { widthCm: normalizedWidthCm } : {}),
+    ...(normalizedHeightCm !== null ? { heightCm: normalizedHeightCm } : {}),
+    ...(normalizedShippingFee !== null ? { shippingFee: normalizedShippingFee } : {}),
+    ...(normalizedSenderName ? { senderName: normalizedSenderName } : {}),
+    ...(normalizedSenderPhone ? { senderPhone: normalizedSenderPhone } : {}),
+    ...(normalizedPickupAddress ? { pickupAddress: normalizedPickupAddress } : {}),
+    ...(normalizedReceiverName ? { receiverName: normalizedReceiverName } : {}),
+    ...(normalizedReceiverPhone ? { receiverPhone: normalizedReceiverPhone } : {}),
+    ...(normalizedDeliveryAddress ? { deliveryAddress: normalizedDeliveryAddress } : {}),
+  };
+
+  return {
+    ...shipment,
+    metadata: enrichedMeta as JsonValue,
+  };
 }

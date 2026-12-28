@@ -1,8 +1,10 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import {
   Package,
   ArrowDownToLine,
   ArrowUpFromLine,
+  ClipboardCheck,
   AlertTriangle,
   ScanBarcode,
   Lock,
@@ -75,11 +77,20 @@ function playBeep(type: 'success' | 'error' | 'misrouted') {
   }
 }
 
+type HubScanMode = HubScanType | 'INVENTORY_CHECK';
+
+function formatScanModeLabel(mode: HubScanMode): string {
+  if (mode === 'INVENTORY_CHECK') {
+    return 'Kiểm tồn kho (Hoàn kho)';
+  }
+  return formatScanTypeLabel(mode);
+}
+
 /* ─── Scan history ─── */
 interface ScanHistoryItem {
   id: string;
   shipmentCode: string;
-  scanType: HubScanType;
+  scanType: HubScanMode;
   locationCode: string;
   timestamp: string;
   result: HubScanResultDto;
@@ -157,12 +168,23 @@ export function HubScanPage(): React.JSX.Element {
     return 'HCM-001';
   }, [assignedHubCodes, availableHubs]);
 
+  const [searchParams] = useSearchParams();
+  const initialModeParam = (searchParams.get('type') || '').trim().toUpperCase();
+  const initialCodeParam = (searchParams.get('code') || '').trim().toUpperCase();
+  const initialScanMode: HubScanMode =
+    initialModeParam === 'PICKUP' ||
+    initialModeParam === 'INBOUND' ||
+    initialModeParam === 'OUTBOUND' ||
+    initialModeParam === 'INVENTORY_CHECK'
+      ? initialModeParam
+      : 'INBOUND';
+
   const pickupMutation = usePickupScanMutation(accessToken);
   const inboundMutation = useInboundScanMutation(accessToken);
   const outboundMutation = useOutboundScanMutation(accessToken);
 
-  const [scanType, setScanType] = useState<HubScanType>('INBOUND');
-  const [shipmentCode, setShipmentCode] = useState('');
+  const [scanType, setScanType] = useState<HubScanMode>(initialScanMode);
+  const [shipmentCode, setShipmentCode] = useState(initialCodeParam);
   const [locationCode, setLocationCode] = useState(defaultLocationCode);
   const [note, setNote] = useState('');
   const [scanHistory, setScanHistory] = useState<ScanHistoryItem[]>([]);
@@ -243,11 +265,20 @@ export function HubScanPage(): React.JSX.Element {
       return;
     }
 
+    const effectiveApiScanType: HubScanType =
+      scanType === 'INVENTORY_CHECK' ? 'INBOUND' : scanType;
+    const effectiveNote =
+      scanType === 'INVENTORY_CHECK'
+        ? note.trim()
+          ? `INVENTORY_CHECK | Kiểm tồn kho - ${note.trim()}`
+          : 'INVENTORY_CHECK | Kiểm tồn kho hoàn về bưu cục'
+        : note.trim() || null;
+
     const payload: HubScanInput = {
       shipmentCode: trimmedCode,
       locationCode: trimmedLocation,
-      note: note.trim() || null,
-      scanType,
+      note: effectiveNote,
+      scanType: effectiveApiScanType,
       idempotencyKey: createIdempotencyKey('ops-scan'),
     };
 
@@ -290,7 +321,7 @@ export function HubScanPage(): React.JSX.Element {
 
       if (scanType === 'PICKUP') {
         result = await pickupMutation.mutateAsync(payload);
-      } else if (scanType === 'INBOUND') {
+      } else if (scanType === 'INBOUND' || scanType === 'INVENTORY_CHECK') {
         result = await inboundMutation.mutateAsync(payload);
       } else {
         result = await outboundMutation.mutateAsync(payload);
@@ -328,7 +359,7 @@ export function HubScanPage(): React.JSX.Element {
         );
       } else {
         playBeep('success');
-        addToast('success', `Đã ghi nhận ${formatScanTypeLabel(scanType).toLowerCase()} mã ${trimmedCode}.`);
+        addToast('success', `Đã ghi nhận ${formatScanModeLabel(scanType).toLowerCase()} mã ${trimmedCode}.`);
       }
       focusShipmentInput();
     } catch (error) {
@@ -340,7 +371,7 @@ export function HubScanPage(): React.JSX.Element {
   };
 
   const totalScanned = scanHistory.length;
-  const scanTypeLabel = formatScanTypeLabel(scanType);
+  const scanTypeLabel = formatScanModeLabel(scanType);
 
   return (
     <div className="hub-scan-page">
@@ -432,7 +463,7 @@ export function HubScanPage(): React.JSX.Element {
           <div className="hub-scan-form__group hub-scan-form__group--type">
             <label className="hub-scan-form__label">Loại quét</label>
             <div className="hub-scan-type-selector">
-              {(['PICKUP', 'INBOUND', 'OUTBOUND'] as const).map((type) => (
+              {(['PICKUP', 'INBOUND', 'INVENTORY_CHECK', 'OUTBOUND'] as const).map((type) => (
                 <button
                   key={type}
                   type="button"
@@ -444,11 +475,13 @@ export function HubScanPage(): React.JSX.Element {
                       <Package size={15} />
                     ) : type === 'INBOUND' ? (
                       <ArrowDownToLine size={15} />
+                    ) : type === 'INVENTORY_CHECK' ? (
+                      <ClipboardCheck size={15} />
                     ) : (
                       <ArrowUpFromLine size={15} />
                     )}
                   </span>
-                  {formatScanTypeLabel(type)}
+                  {formatScanModeLabel(type)}
                 </button>
               ))}
             </div>
@@ -578,8 +611,8 @@ export function HubScanPage(): React.JSX.Element {
                 className={`hub-scan-history__item ${item.isNew ? 'hub-scan-history__item--new' : ''}`}
               >
                 <div className="hub-scan-history__item-badge">
-                  <span className={`hub-scan-badge hub-scan-badge--${item.scanType.toLowerCase()}`}>
-                    {formatScanTypeLabel(item.scanType)}
+                  <span className={`hub-scan-badge hub-scan-badge--${item.scanType === 'INVENTORY_CHECK' ? 'inbound' : item.scanType.toLowerCase()}`}>
+                    {formatScanModeLabel(item.scanType)}
                   </span>
                   {item.isMisrouted && (
                     <span className="hub-scan-badge hub-scan-badge--misrouted" style={{ marginLeft: 6, display: 'inline-flex', alignItems: 'center', gap: 4 }}>

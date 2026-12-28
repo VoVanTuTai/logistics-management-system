@@ -1,3 +1,4 @@
+import { authClient } from '../auth/auth.client';
 import { opsApiClient } from '../../services/api/client';
 import { opsEndpoints } from '../../services/api/endpoints';
 import type {
@@ -105,17 +106,74 @@ export const tasksClient = {
         body: payload,
       })
       .then(mapTask),
-  listCouriers: (accessToken: string | null): Promise<CourierOptionDto[]> =>
-    opsApiClient
-      .request<string[]>(opsEndpoints.tasks.couriers, {
+  listCouriers: async (
+    accessToken: string | null,
+    hubCode?: string,
+  ): Promise<CourierOptionDto[]> => {
+    const normalizedHub = hubCode?.trim().toUpperCase();
+    const path = normalizedHub
+      ? `${opsEndpoints.tasks.couriers}?hubCode=${encodeURIComponent(normalizedHub)}`
+      : opsEndpoints.tasks.couriers;
+
+    const [dispatchCouriersResult, authUsersResult] = await Promise.allSettled([
+      opsApiClient.request<string[]>(path, {
         accessToken,
-      })
-      .then((items) =>
-        items.map((courierId) => ({
-          courierId,
-          label: courierId,
-        })),
-      ),
+      }),
+      accessToken
+        ? authClient.listUsers(accessToken, {
+            roleGroup: 'SHIPPER',
+            status: 'ACTIVE',
+            ...(normalizedHub ? { hubCode: normalizedHub } : {}),
+          })
+        : Promise.resolve([]),
+    ]);
+
+    const authUsers =
+      authUsersResult.status === 'fulfilled' && Array.isArray(authUsersResult.value)
+        ? authUsersResult.value
+        : [];
+    const labelByCourierId = new Map<string, string>();
+    for (const user of authUsers) {
+      const id = user.username?.trim();
+      if (!id) continue;
+      const displayName = user.displayName?.trim();
+      labelByCourierId.set(id, displayName ? `${displayName} (${id})` : id);
+    }
+
+    const dispatchIds =
+      dispatchCouriersResult.status === 'fulfilled' && Array.isArray(dispatchCouriersResult.value)
+        ? dispatchCouriersResult.value.map((id) => id.trim()).filter(Boolean)
+        : [];
+
+    if (dispatchIds.length > 0) {
+      return dispatchIds.map((courierId) => ({
+        courierId,
+        label: labelByCourierId.get(courierId) ?? courierId,
+      }));
+    }
+
+    if (authUsers.length > 0) {
+      const dedicated = authUsers.filter(
+        (u) => u.username?.trim() && u.username.trim() !== '30000000',
+      );
+      const source = dedicated.length > 0 ? dedicated : authUsers;
+      return source
+        .map((u) => {
+          const courierId = u.username.trim();
+          return {
+            courierId,
+            label: labelByCourierId.get(courierId) ?? courierId,
+          };
+        })
+        .sort((a, b) => a.courierId.localeCompare(b.courierId));
+    }
+
+    if (dispatchCouriersResult.status === 'rejected') {
+      throw dispatchCouriersResult.reason;
+    }
+
+    return [];
+  },
   assign: (
     accessToken: string | null,
     payload: AssignTaskInput,

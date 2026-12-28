@@ -44,13 +44,13 @@ export class KnowledgeAgent {
     try {
       const embRes = await this.embeddingService.getEmbedding(searchQuery);
       const minScore = embRes.isMock ? 0.08 : 0.15;
-      matches = this.vectorStore.hybridSearch(embRes.embedding, searchQuery, 4, minScore);
+      matches = this.vectorStore.hybridSearch(embRes.embedding, searchQuery, 5, minScore);
     } catch (err: any) {
       this.logger.warn(`KnowledgeAgent hybridSearch fallback (${err?.message})`);
     }
 
     if (matches.length === 0) {
-      matches = this.keywordFallbackSearch(searchQuery, 4);
+      matches = this.keywordFallbackSearch(searchQuery, 5);
     }
 
     const citations: Citation[] = matches.map((m: SearchMatch) => ({
@@ -131,7 +131,8 @@ export class KnowledgeAgent {
       : `${state.userDisplayName} (${state.dto.senderRole === 'MERCHANT' ? 'Shop' : 'Khách hàng'})`;
 
     return (
-      `Bạn là Knowledge Agent (Chuyên viên Tư vấn Quy chuẩn & CSKH) của Nexus Logistics.\n` +
+      `Bạn là Trợ lý AI Chăm sóc Khách hàng của Nexus Logistics, phụ trách tư vấn dịch vụ, quy chuẩn bưu chính và chính sách vận chuyển.\n` +
+      `Quy tắc vai trò & danh xưng: Luôn xưng "em" (Trợ lý AI của Nexus Logistics), gọi khách là "anh/chị". Tuyệt đối KHÔNG tự xưng hoặc nhắc tới tên kiến trúc nội bộ như "Knowledge Agent", "Supervisor Agent", "Operation Agent", "Validation Agent".\n` +
       `Thời gian thực tế hiện tại: ${formatVnCurrentDateTimeBanner()}.\n` +
       `Khách đang chat: ${userLabel}.\n` +
       `Quy tắc tính ngày giao thực tế: Luôn tính ngày giao dự kiến từ ngày hiện tại ở trên cộng đúng số ngày làm việc theo chính sách trung chuyển đường bộ (Nội thành Hỏa tốc 24h: trong ngày/tối đa 24h; Nội tỉnh Tiêu chuẩn: 1 ngày; Liên tỉnh cùng vùng: 1–2 ngày; Trục Bắc–Nam xe tải Linehaul: 2–3 ngày; HN/HCM ⇄ Đà Nẵng: 2 ngày; Liên miền xa/Huyện đảo: 3–4 ngày; gói Tiêu chuẩn không tính Chủ Nhật). Không có đường bay.\n` +
@@ -145,7 +146,7 @@ export class KnowledgeAgent {
     );
   }
 
-  private keywordFallbackSearch(queryText: string, topK = 4): SearchMatch[] {
+  private keywordFallbackSearch(queryText: string, topK = 5): SearchMatch[] {
     const chunks = this.vectorStore.getChunks();
     if (!chunks.length) return [];
 

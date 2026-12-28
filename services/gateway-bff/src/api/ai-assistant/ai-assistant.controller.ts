@@ -6,6 +6,7 @@ import {
   HttpStatus,
   Logger,
   Post,
+  Query,
   Req,
   Res,
 } from '@nestjs/common';
@@ -85,16 +86,57 @@ export class AiAssistantController {
     }
   }
 
+  @Get('payment-status')
+  async getOrderPaymentStatus(
+    @Query('paymentRef') paymentRef?: string,
+    @Query('amount') amount?: string,
+  ): Promise<any> {
+    const baseUrl = this.getChatbotBaseUrl();
+    const params = new URLSearchParams();
+    if (paymentRef) params.set('paymentRef', paymentRef);
+    if (amount) params.set('amount', amount);
+    try {
+      const resp = await fetch(
+        `${baseUrl}/api/v1/chat/payment-status?${params.toString()}`,
+        { signal: AbortSignal.timeout(4000) },
+      );
+      if (!resp.ok) {
+        return {
+          paid: false,
+          paymentRef: (paymentRef || '').trim().toUpperCase(),
+          amount: 0,
+          providerEventId: null,
+          referenceCode: null,
+          paidAt: null,
+        };
+      }
+      return await resp.json();
+    } catch (err: any) {
+      this.logger.warn(`Failed to check AI payment status: ${err.message}`);
+      return {
+        paid: false,
+        paymentRef: (paymentRef || '').trim().toUpperCase(),
+        amount: 0,
+        providerEventId: null,
+        referenceCode: null,
+        paidAt: null,
+      };
+    }
+  }
+
   @Post('message')
   async sendMessage(@Req() request: Request, @Body() body: any): Promise<any> {
     const baseUrl = this.getChatbotBaseUrl();
-    this.logger.log(`Proxying chat message to ${baseUrl}/api/v1/chat/message`);
+    const canonical = await this.canonicalBody(request, body);
+    this.logger.log(
+      `Proxying chat message to ${baseUrl}/api/v1/chat/message (role=${String(canonical.senderRole || 'GUEST')}, hasAuth=${Boolean(request.headers.authorization)})`,
+    );
 
     try {
       const resp = await fetch(`${baseUrl}/api/v1/chat/message`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(await this.canonicalBody(request, body)),
+        body: JSON.stringify(canonical),
         signal: AbortSignal.timeout(45000),
       });
 

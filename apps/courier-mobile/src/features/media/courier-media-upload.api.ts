@@ -1,6 +1,6 @@
 import { Platform } from 'react-native';
 import * as FileSystem from 'expo-file-system/legacy';
-import { ApiClientError, courierApiClient } from '../../services/api/client';
+import { ApiClientError, courierApiClient, shouldQueueOffline } from '../../services/api/client';
 import { courierEndpoints } from '../../services/api/endpoints';
 import { appEnv } from '../../utils/env';
 
@@ -258,10 +258,15 @@ export async function uploadCourierMedia(
     );
   } catch (error) {
     console.error('[media-upload] Could not obtain presigned upload URL from gateway:', error);
+    const networkFailure = shouldQueueOffline(error);
     throw new ApiClientError({
-      message: isVideo
-        ? 'Không thể lấy đường dẫn tải video lên MinIO. Vui lòng thử lại.'
-        : 'Không thể lấy đường dẫn tải ảnh lên MinIO. Vui lòng thử lại.',
+      message: networkFailure
+        ? 'Thiết bị đang ngoại tuyến: chưa thể tải minh chứng lên máy chủ.'
+        : isVideo
+          ? 'Không thể lấy đường dẫn tải video lên MinIO. Vui lòng thử lại.'
+          : 'Không thể lấy đường dẫn tải ảnh lên MinIO. Vui lòng thử lại.',
+      status: error instanceof ApiClientError ? error.status : null,
+      isNetworkError: networkFailure,
     });
   }
 
@@ -348,6 +353,8 @@ export async function uploadCourierMedia(
       message: isVideo
         ? 'Tải video minh chứng lên máy chủ thất bại. Vui lòng kiểm tra kết nối mạng và thử lại.'
         : 'Tải ảnh minh chứng lên máy chủ thất bại. Vui lòng kiểm tra kết nối mạng và thử lại.',
+      status: null,
+      isNetworkError: true,
     });
   }
 

@@ -33,6 +33,7 @@ interface AppStoreState {
   offlineFailedCount: number;
   offlineQueuePreview: OfflineQueuePreviewItem[];
   offlineSyncing: boolean;
+  isOffline: boolean;
   quickAppIds: string[];
   quickAppsHydrated: boolean;
   courierAvatarUri: string | null;
@@ -50,6 +51,7 @@ interface AppStoreState {
     previewItems: OfflineQueuePreviewItem[];
   }) => void;
   setOfflineSyncing: (isSyncing: boolean) => void;
+  setIsOffline: (isOffline: boolean) => void;
   hydrateQuickApps: () => Promise<void>;
   addQuickApp: (appId: string) => void;
   removeQuickApp: (appId: string) => void;
@@ -68,6 +70,7 @@ export const useAppStore = create<AppStoreState>((set) => ({
   offlineFailedCount: 0,
   offlineQueuePreview: [],
   offlineSyncing: false,
+  isOffline: false,
   quickAppIds: [...DEFAULT_QUICK_APP_IDS],
   quickAppsHydrated: false,
   courierAvatarUri: null,
@@ -115,6 +118,10 @@ export const useAppStore = create<AppStoreState>((set) => ({
   setOfflineSyncing: (isSyncing) =>
     set({
       offlineSyncing: isSyncing,
+    }),
+  setIsOffline: (isOffline) =>
+    set({
+      isOffline,
     }),
   hydrateQuickApps: async () => {
     try {

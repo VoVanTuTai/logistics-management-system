@@ -246,6 +246,15 @@ export function CourierAreaAssignmentPage(): React.JSX.Element {
   const simMarkerRef = useRef<any>(null);
   const simLineRef = useRef<any>(null);
   const [leafletLoaded, setLeafletLoaded] = useState(false);
+  const [isMapExpanded, setIsMapExpanded] = useState(false);
+
+  useEffect(() => {
+    if (!mapRef.current) return;
+    const timer = setTimeout(() => {
+      mapRef.current?.invalidateSize?.();
+    }, 220);
+    return () => clearTimeout(timer);
+  }, [isMapExpanded, activeTab]);
 
   // API Queries
   const hubsQuery = useHubsQuery(accessToken, {});
@@ -586,8 +595,8 @@ export function CourierAreaAssignmentPage(): React.JSX.Element {
         zoomControl: true,
       }).setView([currentHubInfo.lat, currentHubInfo.lng], 13);
 
-      L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png', {
-        attribution: '&copy; CartoDB &copy; OpenStreetMap',
+      L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+        attribution: '&copy; OpenStreetMap contributors',
         maxZoom: 19,
       }).addTo(map);
 
@@ -893,11 +902,22 @@ export function CourierAreaAssignmentPage(): React.JSX.Element {
 
   // Drawing Handlers
   const handleStartDrawing = () => {
+    setIsMapExpanded(false);
     setIsDrawingMode(true);
     setDrawnPoints([]);
     setDrawingZoneName(`Tuyến Toạ Độ ${customDrawnZones.length + 1} - ${currentHubInfo.name}`);
     setDrawingCourierId(availableCouriers[0]?.courierId || formCourierId || '');
     setDrawingColorHex(COURIER_COLOR_PRESETS[customDrawnZones.length % COURIER_COLOR_PRESETS.length]);
+  };
+
+  const handleResetHubView = () => {
+    if (mapRef.current) {
+      mapRef.current.flyTo([currentHubInfo.lat, currentHubInfo.lng], 13, { duration: 0.7 });
+    }
+  };
+
+  const handleClearDrawnPoints = () => {
+    setDrawnPoints([]);
   };
 
   const handleCancelDrawing = () => {
@@ -1442,7 +1462,7 @@ export function CourierAreaAssignmentPage(): React.JSX.Element {
 
       {/* 5. TAB 1: INTERACTIVE MAP WORKBENCH */}
       {activeTab === 'MAP' && (
-        <div className="hub-workbench-grid">
+        <div className={`hub-workbench-grid ${isMapExpanded ? 'hub-workbench-expanded' : ''}`}>
           {/* Left Column: Interactive Map */}
           <div className="hub-map-card">
             {/* Drawing Mode Toolbar */}
@@ -1451,19 +1471,29 @@ export function CourierAreaAssignmentPage(): React.JSX.Element {
                 <>
                   <div className="hub-draw-status-badge">
                     <Pencil size={15} />
-                    <span>Đang ở Chế độ Vẽ Tuyến: Click trên bản đồ để chấm các đỉnh dải toạ độ ({drawnPoints.length} điểm)</span>
+                    <span>Chế độ Vẽ Tuyến ({drawnPoints.length} điểm)</span>
                   </div>
                   <div className="hub-draw-actions">
                     {drawnPoints.length > 0 && (
-                      <button
-                        type="button"
-                        onClick={handleUndoPoint}
-                        className="hub-btn-draw-undo"
-                        title="Hoàn tác điểm vừa chấm"
-                      >
-                        <RotateCcw size={14} />
-                        Hoàn tác
-                      </button>
+                      <>
+                        <button
+                          type="button"
+                          onClick={handleUndoPoint}
+                          className="hub-btn-draw-undo"
+                          title="Hoàn tác điểm vừa chấm"
+                        >
+                          <RotateCcw size={14} />
+                          Hoàn tác
+                        </button>
+                        <button
+                          type="button"
+                          onClick={handleClearDrawnPoints}
+                          className="hub-btn-draw-undo"
+                          title="Xóa toàn bộ điểm đang vẽ"
+                        >
+                          Xóa hết
+                        </button>
+                      </>
                     )}
                     <button
                       type="button"
@@ -1480,52 +1510,70 @@ export function CourierAreaAssignmentPage(): React.JSX.Element {
                 <>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, color: '#475569' }}>
                     <Compass size={16} style={{ color: '#0284c7' }} />
-                    <span>Click bản đồ để gán Shipper hoặc vẽ dải toạ độ đa giác riêng.</span>
+                    <span>Click Phường để gán Shipper hoặc chấm GPS thử điều phối.</span>
                   </div>
-                  <button
-                    type="button"
-                    onClick={handleStartDrawing}
-                    className="hub-btn-draw-start"
-                  >
-                    <Pencil size={15} />
-                    Vẽ dải toạ độ tuyến
-                  </button>
+                  <div className="hub-draw-actions">
+                    <button
+                      type="button"
+                      onClick={handleResetHubView}
+                      className="hub-btn-draw-undo"
+                      title="Đưa bản đồ về tâm bưu cục hiện tại"
+                    >
+                      Về tâm Hub
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setIsMapExpanded((prev) => !prev)}
+                      className="hub-btn-draw-undo"
+                      title="Thu gọn/mở rộng cột phải để trình chiếu bản đồ rộng hơn"
+                    >
+                      {isMapExpanded ? 'Hiện bảng phải' : 'Mở rộng bản đồ'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleStartDrawing}
+                      className="hub-btn-draw-start"
+                    >
+                      <Pencil size={15} />
+                      Vẽ tuyến mới
+                    </button>
+                  </div>
                 </>
               )}
             </div>
 
             <div className="hub-map-action-tip">
-              <span>{isDrawingMode ? 'Nhấp chuột vào các góc đường trên bản đồ để tạo thành đa giác khép kín.' : 'Nhấp đa giác Phường để phân công bưu tá | Nhấp điểm bất kỳ để thử nghiệm điều phối GPS.'}</span>
+              <span>{isDrawingMode ? 'Click các góc đường trên bản đồ để tạo đa giác khép kín (tối thiểu 3 điểm).' : 'Click đa giác Phường để phân công | Click điểm bất kỳ để thử nghiệm GPS.'}</span>
             </div>
 
             <div ref={mapContainerRef} className="hub-map-canvas" />
 
-            {/* Floating Legend */}
+            {/* Compact Single-Row Floating Legend */}
             <div className="hub-map-floating-legend">
-              <div className="hub-legend-title">Chú giải Bản đồ Phân vùng</div>
               <div className="hub-legend-item">
                 <div className="hub-legend-color-box" style={{ background: '#2563eb' }} />
-                <span>Tâm bưu cục & Bán kính phục vụ</span>
+                <span>Tâm Hub</span>
               </div>
               <div className="hub-legend-item">
                 <div className="hub-legend-color-box" style={{ background: '#0284c7', border: '1.5px solid #ffffff' }} />
-                <span>Dải toạ độ đã vẽ ({customDrawnZones.length} tuyến)</span>
+                <span>Tuyến vẽ ({customDrawnZones.length})</span>
               </div>
               <div className="hub-legend-item">
                 <div className="hub-legend-color-box" style={{ background: '#10b981' }} />
-                <span>Phường đã phân công bưu tá</span>
+                <span>Đã gán</span>
               </div>
               <div className="hub-legend-item">
                 <div
                   className="hub-legend-color-box"
                   style={{ background: '#f59e0b', border: '1px dashed #ef4444' }}
                 />
-                <span>Phường chưa phân công</span>
+                <span>Chưa gán</span>
               </div>
             </div>
           </div>
 
           {/* Right Column: Assignment Form & Live Simulator */}
+          {!isMapExpanded && (
           <div className="hub-sidebar-panel">
             {/* Quick Assignment / Drawing Card */}
             {isDrawingMode ? (
@@ -1929,6 +1977,7 @@ export function CourierAreaAssignmentPage(): React.JSX.Element {
               )}
             </div>
           </div>
+          )}
         </div>
       )}
 

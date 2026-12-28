@@ -32,9 +32,37 @@ function parseBooleanEnv(value: string | null | undefined): boolean {
 
 function isValidHost(host: string): boolean {
   if (!host || host.length > 255) return false;
-  if (LOCALHOST_HOSTS.has(host.toLowerCase())) return true;
-  if (/^(\d{1,3}\.){3}\d{1,3}$/.test(host)) return true;
-  if (/^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/i.test(host)) return true;
+  const lower = host.toLowerCase();
+  if (LOCALHOST_HOSTS.has(lower)) return true;
+
+  // Reject Android package IDs, permission strings, and file/bundle identifiers
+  if (
+    lower.startsWith('com.') ||
+    lower.startsWith('org.') ||
+    lower.startsWith('net.') ||
+    lower.startsWith('io.') ||
+    lower.startsWith('android.') ||
+    lower.startsWith('expo.') ||
+    lower.includes('.permission.')
+  ) {
+    return false;
+  }
+
+  // IPv4 validation: each octet 0-255, reject version-like 0.x.x.x or 1.0.0.x
+  const ipv4Match = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  if (ipv4Match) {
+    const octets = ipv4Match.slice(1).map(Number);
+    if (octets.some((n) => n < 0 || n > 255)) return false;
+    if (octets[0] === 0 || (octets[0] === 1 && octets[1] === 0 && octets[2] === 0)) {
+      return false;
+    }
+    return true;
+  }
+
+  // Domain validation: require a plausible TLD (2-10 letters)
+  if (/^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*\.[a-z]{2,10}$/i.test(host)) {
+    return true;
+  }
   return false;
 }
 
@@ -79,8 +107,6 @@ function scanHostHintsFromUnknown(
   }
 
   if (typeof value === 'string') {
-    appendHostHint(target, value);
-
     const trimmedValue = value.trim();
     if (trimmedValue.startsWith('{') && trimmedValue.endsWith('}')) {
       try {
@@ -220,14 +246,42 @@ function appendConfiguredFallbackBaseUrls(target: string[]): void {
   }
 }
 
+function isLocalOrLoopbackUrl(url: string): boolean {
+  try {
+    const parsed = new URL(url);
+    const host = parsed.hostname.toLowerCase();
+    return (
+      LOCALHOST_HOSTS.has(host) ||
+      host === '10.0.2.2' ||
+      host === '10.0.3.2'
+    );
+  } catch {
+    return false;
+  }
+}
+
 function resolveGatewayBaseUrls(): string[] {
   const gatewayBaseUrls: string[] = [];
   const configuredBaseUrl =
     process.env.EXPO_PUBLIC_GATEWAY_BASE_URL ?? process.env.GATEWAY_BASE_URL;
+  const isDevRuntime = typeof __DEV__ !== 'undefined' && __DEV__;
+  const hasPublicConfiguredBase = Boolean(
+    configuredBaseUrl &&
+      configuredBaseUrl.trim().length > 0 &&
+      !isLocalOrLoopbackUrl(normalizeBaseUrl(configuredBaseUrl)),
+  );
 
   if (configuredBaseUrl && configuredBaseUrl.trim().length > 0) {
     appendUnique(gatewayBaseUrls, normalizeBaseUrl(configuredBaseUrl));
     appendConfiguredFallbackBaseUrls(gatewayBaseUrls);
+  }
+
+  // In production/preview APK builds with a public gateway URL, never append
+  // emulator/localhost or arbitrary Expo runtime host candidates so offline
+  // detection fails fast instead of hanging across dead local addresses.
+  if (!isDevRuntime && hasPublicConfiguredBase) {
+    const filteredPublicUrls = gatewayBaseUrls.filter((u) => !isLocalOrLoopbackUrl(u));
+    return filteredPublicUrls.length > 0 ? filteredPublicUrls : gatewayBaseUrls;
   }
 
   const runtimeHosts = collectRuntimeHosts();

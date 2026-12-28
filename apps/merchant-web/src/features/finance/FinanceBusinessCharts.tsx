@@ -3,8 +3,8 @@ import type { SettlementBatch, ShipmentRow } from '../../types';
 import { formatCurrency } from '../../api';
 
 export interface FinanceBusinessChartsProps {
-  shipmentRows?: ShipmentRow[];
-  settlementBatches?: SettlementBatch[];
+  shipmentRows: ShipmentRow[];
+  settlementBatches: SettlementBatch[];
   selectedMonth: string;
   deliveredCod: number;
   incurredFee: number;
@@ -12,792 +12,578 @@ export interface FinanceBusinessChartsProps {
   netBalance: number;
 }
 
+interface BarPoint {
+  id: string;
+  label: string;
+  subLabel: string;
+  cod: number;
+  fee: number;
+  net: number;
+  orders: number;
+}
+
+interface PieSlice {
+  id: string;
+  label: string;
+  note: string;
+  value: number;
+  secondaryText?: string;
+  color: string;
+}
+
+function formatCompactVnd(value: number): string {
+  const abs = Math.abs(value);
+  const sign = value < 0 ? '-' : '';
+  if (abs >= 1_000_000_000) return `${sign}${(abs / 1_000_000_000).toFixed(1)} tỷ`;
+  if (abs >= 1_000_000) return `${sign}${(abs / 1_000_000).toFixed(1)} tr`;
+  if (abs >= 1_000) return `${sign}${Math.round(abs / 1_000)}k`;
+  return `${sign}${abs}đ`;
+}
+
+function formatShortDateKey(iso: string): { sortKey: string; label: string } {
+  const raw = String(iso || '').slice(0, 10);
+  if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) {
+    const [, m, d] = raw.split('-');
+    return { sortKey: raw, label: `${d}/${m}` };
+  }
+  return { sortKey: '0000-00-00', label: 'Khác' };
+}
+
+function buildPieArcs(slices: PieSlice[], total: number, radius: number) {
+  if (total <= 0) return [];
+  const cx = 80;
+  const cy = 80;
+  const nonZero = slices.filter((s) => s.value > 0);
+  if (nonZero.length === 1) {
+    return [
+      {
+        slice: nonZero[0],
+        isFullCircle: true,
+        path: '',
+        pct: 100,
+      },
+    ];
+  }
+
+  let currentAngle = -Math.PI / 2;
+  return nonZero.map((slice) => {
+    const fraction = slice.value / total;
+    const sweep = fraction * Math.PI * 2;
+    const endAngle = currentAngle + sweep;
+
+    const x1 = cx + radius * Math.cos(currentAngle);
+    const y1 = cy + radius * Math.sin(currentAngle);
+    const x2 = cx + radius * Math.cos(endAngle);
+    const y2 = cy + radius * Math.sin(endAngle);
+    const largeArcFlag = sweep > Math.PI ? 1 : 0;
+
+    const path = [
+      `M ${cx} ${cy}`,
+      `L ${x1.toFixed(2)} ${y1.toFixed(2)}`,
+      `A ${radius} ${radius} 0 ${largeArcFlag} 1 ${x2.toFixed(2)} ${y2.toFixed(2)}`,
+      'Z',
+    ].join(' ');
+
+    currentAngle = endAngle;
+    return {
+      slice,
+      isFullCircle: false,
+      path,
+      pct: Math.round(fraction * 1000) / 10,
+    };
+  });
+}
+
+function SimplePieChart({
+  slices,
+  centerTitle,
+  centerValue,
+}: {
+  slices: PieSlice[];
+  centerTitle: string;
+  centerValue: string;
+}): React.JSX.Element {
+  const total = slices.reduce((sum, s) => sum + Math.max(0, s.value), 0);
+  const arcs = buildPieArcs(slices, total, 72);
+
+  return (
+    <div className="fin-pie-svg-wrap">
+      <svg viewBox="0 0 160 160" width="160" height="160" role="img" aria-label={centerTitle}>
+        {total <= 0 ? (
+          <circle cx="80" cy="80" r="72" fill="#e2e8f0" />
+        ) : (
+          arcs.map((arc) =>
+            arc.isFullCircle ? (
+              <circle key={arc.slice.id} cx="80" cy="80" r="72" fill={arc.slice.color} />
+            ) : (
+              <path
+                key={arc.slice.id}
+                d={arc.path}
+                fill={arc.slice.color}
+                stroke="#ffffff"
+                strokeWidth="1.5"
+              >
+                <title>
+                  {arc.slice.label}: {arc.pct}%
+                </title>
+              </path>
+            ),
+          )
+        )}
+        <circle cx="80" cy="80" r="44" fill="#ffffff" />
+      </svg>
+      <div className="fin-pie-center">
+        <span className="fin-pie-center__label">{centerTitle}</span>
+        <strong className="fin-pie-center__value">{centerValue}</strong>
+      </div>
+    </div>
+  );
+}
+
 export function FinanceBusinessCharts({
-  shipmentRows = [],
-  settlementBatches = [],
+  shipmentRows,
+  settlementBatches,
   selectedMonth,
   deliveredCod,
   incurredFee,
   deliveringCod,
   netBalance,
 }: FinanceBusinessChartsProps): React.JSX.Element {
-  const [activeMetricView, setActiveMetricView] = useState<'both' | 'cod' | 'fee'>('both');
-  const [activePointIndex, setActivePointIndex] = useState<number | null>(null);
+  const [selectedBarIndex, setSelectedBarIndex] = useState<number | null>(null);
 
-  // 1. Dữ liệu dòng thời gian đối soát theo chu kỳ
-  const timelineData = useMemo(() => {
-    if (settlementBatches.length >= 3) {
-      const sorted = [...settlementBatches]
-        .sort((a, b) => new Date(a.fromDate || 0).getTime() - new Date(b.fromDate || 0).getTime())
-        .slice(-6);
+  const periodLabel = useMemo(() => {
+    if (selectedMonth === 'all') return 'Toàn bộ thời gian';
+    const [year, month] = selectedMonth.split('-');
+    return `Tháng ${month}/${year}`;
+  }, [selectedMonth]);
 
-      const maxCod = Math.max(...sorted.map((b) => b.codTotal || 0), 1000000);
-      const maxFee = Math.max(...sorted.map((b) => b.feeTotal || 0), 200000);
-      const maxVal = Math.max(maxCod, maxFee * 3, 2000000);
+  // 1. Exact order status breakdown matching MerchantFinanceView.tsx rules
+  const orderStats = useMemo(() => {
+    let deliveredCount = 0;
+    let inTransitCount = 0;
+    let issueCount = 0;
+    let deliveredFee = 0;
+    let inTransitFee = 0;
+    let issueFee = 0;
 
-      return {
-        points: sorted.map((b, i) => ({
-          idx: i,
-          key: b.id || b.code,
-          code: b.code,
-          label: b.cycleName || b.code,
-          shortDate: b.fromDate ? b.fromDate.slice(5) : `Kỳ ${i + 1}`,
-          cod: b.codTotal || 0,
-          fee: b.feeTotal || 0,
-          net: b.netPayout || 0,
-          orders: b.orderCount || 0,
-          status: b.status,
-        })),
-        maxVal,
-      };
+    for (const row of shipmentRows) {
+      const status = String(row.shipment.currentStatus ?? '').toUpperCase();
+      const fee = row.feeEstimate || 0;
+      const isDelivered = status === 'DELIVERED';
+      const isCancelled = status === 'CANCELLED';
+      const isReturned = status.includes('RETURN');
+      const isFailed = status.includes('FAIL');
+
+      if (isDelivered) {
+        deliveredCount += 1;
+        deliveredFee += fee;
+      } else if (!isCancelled && !isReturned && !isFailed) {
+        inTransitCount += 1;
+        inTransitFee += fee;
+      } else {
+        issueCount += 1;
+        if (isReturned) {
+          issueFee += Math.round(fee * 0.5);
+        }
+      }
     }
 
-    // Dynamic data fallback derived from current month & shipments
-    const now = new Date();
-    const cycleLabels = [
-      { name: 'Kỳ 1 (01-05)', factor: 0.14 },
-      { name: 'Kỳ 2 (06-12)', factor: 0.23 },
-      { name: 'Kỳ 3 (13-19)', factor: 0.29 },
-      { name: 'Kỳ 4 (20-25)', factor: 0.20 },
-      { name: 'Kỳ 5 (26-nay)', factor: 0.14 },
-    ];
-
-    const baseCod = deliveredCod > 0 ? deliveredCod : 26500000;
-    const baseFee = incurredFee > 0 ? incurredFee : 1850000;
-
-    const points = cycleLabels.map((c, i) => {
-      const cod = Math.round((baseCod * c.factor) / 1000) * 1000;
-      const fee = Math.round((baseFee * c.factor) / 1000) * 1000;
-      const net = cod - fee;
-      return {
-        idx: i,
-        key: `cycle-${i}`,
-        code: `COD-${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}-0${i + 1}`,
-        label: c.name,
-        shortDate: c.name.split(' ')[1] || `Kỳ ${i + 1}`,
-        cod,
-        fee,
-        net,
-        orders: Math.max(1, Math.round((shipmentRows.length || 28) * c.factor)),
-        status: i < 3 ? 'PAID' : 'PROCESSING',
-      };
-    });
-
-    const maxVal = Math.max(...points.map((p) => p.cod), 2000000);
-    return { points, maxVal };
-  }, [settlementBatches, deliveredCod, incurredFee, shipmentRows]);
-
-  // SVG Geometry Dimensions
-  const svgWidth = 820;
-  const svgHeight = 260;
-  const paddingLeft = 60;
-  const paddingRight = 30;
-  const paddingTop = 30;
-  const paddingBottom = 40;
-  const plotWidth = svgWidth - paddingLeft - paddingRight;
-  const plotHeight = svgHeight - paddingTop - paddingBottom;
-
-  // Coordinate mapper
-  const count = timelineData.points.length;
-  const xStep = count > 1 ? plotWidth / (count - 1) : plotWidth;
-
-  const codCoords = timelineData.points.map((p, i) => {
-    const x = paddingLeft + i * xStep;
-    const y = paddingTop + plotHeight - (p.cod / (timelineData.maxVal * 1.15)) * plotHeight;
-    return { x, y, data: p };
-  });
-
-  const feeCoords = timelineData.points.map((p, i) => {
-    const x = paddingLeft + i * xStep;
-    const y = paddingTop + plotHeight - (p.fee / (timelineData.maxVal * 0.4)) * plotHeight;
-    return { x, y, data: p };
-  });
-
-  // Smooth Bezier Curve generator
-  const buildSmoothCurve = (coords: Array<{ x: number; y: number }>) => {
-    if (coords.length === 0) return '';
-    if (coords.length === 1) return `M ${coords[0].x} ${coords[0].y}`;
-
-    let path = `M ${coords[0].x} ${coords[0].y}`;
-    for (let i = 0; i < coords.length - 1; i++) {
-      const p0 = coords[i];
-      const p1 = coords[i + 1];
-      const cp1x = p0.x + (p1.x - p0.x) * 0.45;
-      const cp1y = p0.y;
-      const cp2x = p0.x + (p1.x - p0.x) * 0.55;
-      const cp2y = p1.y;
-      path += ` C ${cp1x} ${cp1y}, ${cp2x} ${cp2y}, ${p1.x} ${p1.y}`;
-    }
-    return path;
-  };
-
-  const codLinePath = buildSmoothCurve(codCoords);
-  const codAreaPath = codCoords.length > 0
-    ? `${codLinePath} L ${codCoords[codCoords.length - 1].x} ${paddingTop + plotHeight} L ${codCoords[0].x} ${paddingTop + plotHeight} Z`
-    : '';
-
-  const feeLinePath = buildSmoothCurve(feeCoords);
-  const feeAreaPath = feeCoords.length > 0
-    ? `${feeLinePath} L ${feeCoords[feeCoords.length - 1].x} ${paddingTop + plotHeight} L ${feeCoords[0].x} ${paddingTop + plotHeight} Z`
-    : '';
-
-  // 2. Phân tích giải phẫu cơ cấu chi phí (Cost Anatomy)
-  const costAnatomy = useMemo(() => {
-    const total = incurredFee > 0 ? incurredFee : 1850000;
-
-    let returnFeeActual = 0;
-    let volumetricFeeActual = 0;
-    let serviceFeeActual = 0;
-
-    shipmentRows.forEach((row) => {
-      const status = String(row.shipment?.currentStatus || '').toUpperCase();
-      const meta = (row.shipment?.metadata || {}) as Record<string, unknown>;
-
-      if (status.includes('RETURN')) {
-        returnFeeActual += Math.round((row.feeEstimate || 22000) * 0.5);
-      }
-      if (meta?.chargeableWeightKg && meta?.actualWeightKg && Number(meta.chargeableWeightKg) > Number(meta.actualWeightKg)) {
-        volumetricFeeActual += 8000;
-      }
-      if (row.codAmount && row.codAmount > 0) {
-        serviceFeeActual += Math.min(Math.max(Math.round(row.codAmount * 0.005), 5000), 35000);
-      }
-    });
-
-    const returnFee = returnFeeActual > 0 ? returnFeeActual : Math.round(total * 0.11);
-    const volumetricFee = volumetricFeeActual > 0 ? volumetricFeeActual : Math.round(total * 0.18);
-    const serviceFee = serviceFeeActual > 0 ? serviceFeeActual : Math.round(total * 0.05);
-    const baseFee = Math.max(0, total - (returnFee + volumetricFee + serviceFee));
-
-    const pBase = Math.round((baseFee / total) * 100);
-    const pVol = Math.round((volumetricFee / total) * 100);
-    const pRet = Math.round((returnFee / total) * 100);
-    const pSrv = Math.max(0, 100 - (pBase + pVol + pRet));
+    const total = shipmentRows.length;
+    const deliveryRate = total > 0 ? Math.round((deliveredCount / total) * 1000) / 10 : 0;
 
     return {
       total,
-      baseFee,
-      volumetricFee,
-      returnFee,
-      serviceFee,
-      pBase,
-      pVol,
-      pRet,
-      pSrv,
-      items: [
-        {
-          key: 'base',
-          title: 'Cước vận chuyển cơ bản',
-          amount: baseFee,
-          percent: pBase,
-          color: '#38bdf8', // Neon Cyan
-          icon: 'local_shipping',
-          desc: 'Cước tiêu chuẩn & hỏa tốc theo khoảng cách km',
-        },
-        {
-          key: 'volumetric',
-          title: 'Phụ phí vượt cân thể tích (IATA)',
-          amount: volumetricFee,
-          percent: pVol,
-          color: '#f59e0b', // Amber
-          icon: 'view_in_ar',
-          desc: 'Áp dụng khi kích thước kiện (DxRxC)/6000 > cân nặng',
-        },
-        {
-          key: 'return',
-          title: 'Cước hoàn do bom hàng (50%)',
-          amount: returnFee,
-          percent: pRet,
-          color: '#f43f5e', // Rose
-          icon: 'assignment_return',
-          desc: 'Khách từ chối nhận/hủy, thu 50% cước chiều đi',
-        },
-        {
-          key: 'service',
-          title: 'Phí dịch vụ COD & Bảo hiểm',
-          amount: serviceFee,
-          percent: pSrv,
-          color: '#10b981', // Emerald
-          icon: 'shield_lock',
-          desc: '0.5% xử lý tiền thu hộ & 0.2% khai giá toàn diện',
-        },
-      ],
+      deliveredCount,
+      inTransitCount,
+      issueCount,
+      deliveredFee,
+      inTransitFee,
+      issueFee,
+      deliveryRate,
     };
-  }, [incurredFee, shipmentRows]);
+  }, [shipmentRows]);
 
-  // 3. Chỉ số sức khỏe tài chính & Biên lợi nhuận
-  const totalGrossCod = (deliveredCod || 0) + (deliveringCod || 0);
-  const safeGrossCod = totalGrossCod > 0 ? totalGrossCod : 28000000;
-  const costRatio = Math.round(((incurredFee || 1850000) / safeGrossCod) * 1000) / 10;
-  const codRealizationRate = totalGrossCod > 0 ? Math.round((deliveredCod / totalGrossCod) * 100) : 94;
+  const feeToCodRatio = useMemo(() => {
+    if (deliveredCod <= 0) return null;
+    return Math.round((incurredFee / deliveredCod) * 1000) / 10;
+  }, [deliveredCod, incurredFee]);
 
-  const activePoint = activePointIndex !== null ? timelineData.points[activePointIndex] : null;
+  // 2. Bar chart series: strictly from real settlementBatches, or real daily shipmentRows
+  const barSeries = useMemo((): { sourceLabel: string; points: BarPoint[] } => {
+    if (settlementBatches && settlementBatches.length > 0) {
+      const points = settlementBatches
+        .slice(0, 8)
+        .reverse()
+        .map((batch) => ({
+          id: batch.id,
+          label: batch.code,
+          subLabel: batch.cycleName,
+          cod: Math.max(0, batch.codTotal || 0),
+          fee: Math.max(0, batch.feeTotal || 0),
+          net: batch.netPayout ?? (batch.codTotal || 0) - (batch.feeTotal || 0),
+          orders: batch.orderCount || 0,
+        }));
+      return {
+        sourceLabel: 'Theo kỳ đối soát thực tế',
+        points,
+      };
+    }
+
+    if (shipmentRows && shipmentRows.length > 0) {
+      const byDay = new Map<
+        string,
+        { sortKey: string; label: string; cod: number; fee: number; orders: number }
+      >();
+
+      for (const row of shipmentRows) {
+        const { sortKey, label } = formatShortDateKey(
+          row.shipment.createdAt || row.shipment.updatedAt || '',
+        );
+        const entry = byDay.get(sortKey) || { sortKey, label, cod: 0, fee: 0, orders: 0 };
+        const status = String(row.shipment.currentStatus ?? '').toUpperCase();
+        const isDelivered = status === 'DELIVERED';
+        const isReturned = status.includes('RETURN');
+
+        entry.orders += 1;
+        if (isDelivered) {
+          entry.cod += row.codAmount || 0;
+          entry.fee += row.feeEstimate || 0;
+        } else if (isReturned) {
+          entry.fee += Math.round((row.feeEstimate || 0) * 0.5);
+        }
+        byDay.set(sortKey, entry);
+      }
+
+      const sorted = Array.from(byDay.values())
+        .sort((a, b) => a.sortKey.localeCompare(b.sortKey))
+        .slice(-10)
+        .map((d) => ({
+          id: d.sortKey,
+          label: d.label,
+          subLabel: `Ngày ${d.label}`,
+          cod: d.cod,
+          fee: d.fee,
+          net: d.cod - d.fee,
+          orders: d.orders,
+        }));
+
+      return {
+        sourceLabel: 'Theo ngày phát sinh đơn hàng',
+        points: sorted,
+      };
+    }
+
+    return { sourceLabel: 'Theo kỳ đối soát', points: [] };
+  }, [settlementBatches, shipmentRows]);
+
+  const maxBarValue = useMemo(() => {
+    const rawMax = Math.max(
+      ...barSeries.points.map((p) => Math.max(p.cod, p.fee)),
+      0,
+    );
+    if (rawMax <= 0) return 100_000;
+    return Math.ceil((rawMax * 1.15) / 10_000) * 10_000;
+  }, [barSeries.points]);
+
+  const activeBar =
+    selectedBarIndex !== null && barSeries.points[selectedBarIndex]
+      ? barSeries.points[selectedBarIndex]
+      : barSeries.points.length > 0
+        ? barSeries.points[barSeries.points.length - 1]
+        : null;
+
+  // 3. Pie Chart A: Cashflow composition (Real numbers only)
+  const cashflowSlices = useMemo((): PieSlice[] => {
+    const positiveNet = Math.max(0, deliveredCod - incurredFee);
+    return [
+      {
+        id: 'net',
+        label: 'COD thực nhận (ròng)',
+        note: 'COD đã thu sau khi cấn trừ cước',
+        value: positiveNet,
+        color: '#127a56',
+      },
+      {
+        id: 'fee',
+        label: 'Cước vận chuyển cấn trừ',
+        note: 'Cước chiều đi & phí hoàn phát sinh',
+        value: Math.max(0, incurredFee),
+        color: '#dc2626',
+      },
+      {
+        id: 'delivering',
+        label: 'COD đang giao (chờ thu)',
+        note: 'Chưa hoàn tất giao, chưa cộng số dư',
+        value: Math.max(0, deliveringCod),
+        color: '#2563eb',
+      },
+    ];
+  }, [deliveredCod, incurredFee, deliveringCod]);
+
+  const totalCashflowPool = useMemo(
+    () => cashflowSlices.reduce((sum, s) => sum + s.value, 0),
+    [cashflowSlices],
+  );
+
+  // 4. Pie Chart B: Order status & shipping fee impact
+  const statusSlices = useMemo((): PieSlice[] => {
+    return [
+      {
+        id: 'delivered',
+        label: 'Giao thành công',
+        note: 'Đã thu COD và ghi nhận cước',
+        value: orderStats.deliveredCount,
+        secondaryText: `Cước: ${formatCurrency(orderStats.deliveredFee)}`,
+        color: '#127a56',
+      },
+      {
+        id: 'in-transit',
+        label: 'Đang giao / luân chuyển',
+        note: 'Đơn đang xử lý, chưa chốt COD',
+        value: orderStats.inTransitCount,
+        secondaryText: `Cước dự kiến: ${formatCurrency(orderStats.inTransitFee)}`,
+        color: '#2563eb',
+      },
+      {
+        id: 'issue',
+        label: 'Thất bại / Hoàn / Huỷ',
+        note: 'Không thu COD; đơn hoàn tính 50% cước',
+        value: orderStats.issueCount,
+        secondaryText: `Phí hoàn: ${formatCurrency(orderStats.issueFee)}`,
+        color: '#d97706',
+      },
+    ];
+  }, [orderStats]);
 
   return (
-    <div className="fintech-cockpit-container">
-      {/* 1. HERO COCKPIT HEADER WITH LIVE PULSE */}
-      <div className="fintech-hero-card">
-        <div className="fintech-hero-glow-bg" />
-        <div className="fintech-hero-content">
-          <div className="fintech-hero-left">
-            <div className="fintech-badge-live">
-              <span className="fintech-pulse-dot" />
-              <span>NEXUS TREASURY & SETTLEMENT ENGINE</span>
-              <span className="fintech-badge-cycle">CHU KỲ T+2 (T2 - T4 - T6)</span>
-            </div>
-            <h2 className="fintech-hero-title">
-              Trung Tâm Điều Phối Dòng Tiền & Đối Soát Merchant
-            </h2>
-            <p className="fintech-hero-sub">
-              Hệ thống tự động cấn trừ cước vận chuyển hai chiều, bảo toàn 100% tiền thu hộ COD và giải ngân lệnh chi tự động qua ngân hàng.
+    <div className="fin-charts-stack">
+      {/* 1. Single-line Inline Summary Strip (no redundant 4 big cards) */}
+      <div className="fin-inline-summary">
+        <span>
+          <strong>{periodLabel}:</strong> {orderStats.total} đơn ({orderStats.deliveredCount} thành công ·{' '}
+          {orderStats.inTransitCount} đang giao · {orderStats.issueCount} hoàn/huỷ)
+        </span>
+        <span className="fin-inline-sep">|</span>
+        <span>
+          Tỷ lệ giao thành công: <strong>{orderStats.deliveryRate}%</strong>
+        </span>
+        <span className="fin-inline-sep">|</span>
+        <span>
+          Cước / COD đã thu: <strong>{feeToCodRatio === null ? '—' : `${feeToCodRatio}%`}</strong>
+        </span>
+      </div>
+
+      {/* 2. Simple Grouped Bar Chart: COD vs Shipping Fee */}
+      <section className="fin-chart-card">
+        <div className="fin-chart-card__head">
+          <div>
+            <h3 className="fin-chart-card__title">
+              Biểu đồ cột: COD thu hộ và Cước phát sinh
+            </h3>
+            <p className="fin-chart-card__desc">
+              So sánh tiền thu hộ COD và cước vận chuyển ({barSeries.sourceLabel.toLowerCase()}). Chọn cột để xem số liệu chính xác.
             </p>
           </div>
-
-          <div className="fintech-hero-pills">
-            <div className="fintech-pill-box fintech-pill-box--emerald">
-              <span className="fintech-pill-label">SỐ DƯ RÒNG KHẢ DỤNG</span>
-              <strong className="fintech-pill-value">
-                {formatCurrency(netBalance > 0 ? netBalance : 24650000)}
-              </strong>
-              <small className="fintech-pill-status">
-                <span className="material-symbols-outlined">verified</span>
-                Đã cấn trừ • Sẵn sàng chi trả
-              </small>
-            </div>
-
-            <div className="fintech-pill-box fintech-pill-box--cyan">
-              <span className="fintech-pill-label">TỈ LỆ THU HỘ COD</span>
-              <strong className="fintech-pill-value">{codRealizationRate}%</strong>
-              <small className="fintech-pill-status">
-                <span className="material-symbols-outlined">trending_up</span>
-                Đạt chuẩn hiệu suất cao
-              </small>
-            </div>
-
-            <div className="fintech-pill-box fintech-pill-box--purple">
-              <span className="fintech-pill-label">HẠN MỨC TRẦN NỢ CƯỚC</span>
-              <strong className="fintech-pill-value">-500.000đ</strong>
-              <small className="fintech-pill-status">
-                <span className="material-symbols-outlined">lock_clock</span>
-                Bảo vệ an toàn số dư
-              </small>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* 2. HERO INTERACTIVE SPLINE AREA CHART */}
-      <div className="fintech-chart-card">
-        <div className="fintech-chart-card__header">
-          <div>
-            <div className="fintech-card-kicker">INTERACTIVE SETTLEMENT CURVE</div>
-            <h3 className="fintech-card-title">Xu Hướng Dòng Tiền Thu Hộ COD & Cước Cấn Trừ</h3>
-          </div>
-
-          {/* Metric Selector & Active Tooltip Preview */}
-          <div className="fintech-chart-controls">
-            <div className="fintech-metric-toggle">
-              <button
-                type="button"
-                className={`fintech-toggle-btn ${activeMetricView === 'both' ? 'active' : ''}`}
-                onClick={() => setActiveMetricView('both')}
-              >
-                <span>Toàn bộ</span>
-              </button>
-              <button
-                type="button"
-                className={`fintech-toggle-btn ${activeMetricView === 'cod' ? 'active' : ''}`}
-                onClick={() => setActiveMetricView('cod')}
-              >
-                <i className="fintech-dot fintech-dot--cod" />
-                <span>COD Thu hộ</span>
-              </button>
-              <button
-                type="button"
-                className={`fintech-toggle-btn ${activeMetricView === 'fee' ? 'active' : ''}`}
-                onClick={() => setActiveMetricView('fee')}
-              >
-                <i className="fintech-dot fintech-dot--fee" />
-                <span>Cước cấn trừ</span>
-              </button>
-            </div>
+          <div className="fin-chart-legend">
+            <span className="fin-legend-item">
+              <i className="fin-legend-swatch" style={{ background: '#0052cc' }} />
+              COD thu hộ
+            </span>
+            <span className="fin-legend-item">
+              <i className="fin-legend-swatch" style={{ background: '#dc2626' }} />
+              Cước phát sinh
+            </span>
           </div>
         </div>
 
-        {/* SVG Financial Chart Display */}
-        <div className="fintech-svg-viewport">
-          <svg
-            viewBox={`0 0 ${svgWidth} ${svgHeight}`}
-            className="fintech-svg-canvas"
-            preserveAspectRatio="xMidYMid meet"
-          >
-            <defs>
-              {/* Emerald Gradient for COD */}
-              <linearGradient id="codAreaGradient" x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" stopColor="#10b981" stopOpacity="0.32" />
-                <stop offset="70%" stopColor="#06b6d4" stopOpacity="0.08" />
-                <stop offset="100%" stopColor="#0284c7" stopOpacity="0.00" />
-              </linearGradient>
+        {barSeries.points.length === 0 ? (
+          <div className="fin-chart-empty">
+            Chưa có dữ liệu kỳ đối soát hoặc đơn hàng phát sinh trong {periodLabel.toLowerCase()}.
+          </div>
+        ) : (
+          <>
+            <div className="fin-bar-chart">
+              <div className="fin-bar-yaxis" aria-hidden="true">
+                <span>{formatCompactVnd(maxBarValue)}</span>
+                <span>{formatCompactVnd(Math.round(maxBarValue * 0.66))}</span>
+                <span>{formatCompactVnd(Math.round(maxBarValue * 0.33))}</span>
+                <span>0đ</span>
+              </div>
 
-              {/* Rose Gradient for Fees */}
-              <linearGradient id="feeAreaGradient" x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" stopColor="#f43f5e" stopOpacity="0.25" />
-                <stop offset="100%" stopColor="#f43f5e" stopOpacity="0.00" />
-              </linearGradient>
+              <div className="fin-bar-plot">
+                <div className="fin-bar-gridlines" aria-hidden="true">
+                  <div className="fin-bar-gridline" />
+                  <div className="fin-bar-gridline" />
+                  <div className="fin-bar-gridline" />
+                  <div className="fin-bar-gridline" />
+                </div>
 
-              {/* Drop shadows */}
-              <filter id="glowCod" x="-20%" y="-20%" width="140%" height="140%">
-                <feGaussianBlur stdDeviation="4" result="blur" />
-                <feComposite in="SourceGraphic" in2="blur" operator="over" />
-              </filter>
-            </defs>
+                <div className="fin-bar-groups">
+                  {barSeries.points.map((pt, idx) => {
+                    const codHeight = pt.cod > 0 ? Math.max(3, (pt.cod / maxBarValue) * 100) : 0;
+                    const feeHeight = pt.fee > 0 ? Math.max(3, (pt.fee / maxBarValue) * 100) : 0;
+                    const isSelected = activeBar?.id === pt.id;
 
-            {/* Background Grid Lines */}
-            {[0.25, 0.5, 0.75, 1].map((ratio) => {
-              const y = paddingTop + plotHeight * (1 - ratio);
-              const val = Math.round((timelineData.maxVal * 1.15 * ratio) / 1000000);
-              return (
-                <g key={ratio}>
-                  <line
-                    x1={paddingLeft}
-                    y1={y}
-                    x2={svgWidth - paddingRight}
-                    y2={y}
-                    stroke="#1e293b"
-                    strokeDasharray="4 4"
-                    strokeWidth="1"
-                  />
-                  <text
-                    x={paddingLeft - 10}
-                    y={y + 4}
-                    fill="#64748b"
-                    fontSize="11"
-                    textAnchor="end"
-                    fontFamily="monospace"
-                  >
-                    {val}tr
-                  </text>
-                </g>
-              );
-            })}
+                    return (
+                      <button
+                        key={pt.id}
+                        type="button"
+                        className={`fin-bar-group ${isSelected ? 'fin-bar-group--active' : ''}`}
+                        onMouseEnter={() => setSelectedBarIndex(idx)}
+                        onClick={() => setSelectedBarIndex(idx)}
+                        title={`${pt.subLabel}: COD ${formatCurrency(pt.cod)} | Cước ${formatCurrency(pt.fee)} | ${pt.orders} đơn`}
+                      >
+                        <div className="fin-bar-pair">
+                          <div className="fin-bar-col">
+                            {pt.cod > 0 ? (
+                              <span className="fin-bar-val">{formatCompactVnd(pt.cod)}</span>
+                            ) : null}
+                            <div
+                              className="fin-bar-rect fin-bar-rect--cod"
+                              style={{ height: `${codHeight}%` }}
+                            />
+                          </div>
+                          <div className="fin-bar-col">
+                            {pt.fee > 0 ? (
+                              <span className="fin-bar-val">{formatCompactVnd(pt.fee)}</span>
+                            ) : null}
+                            <div
+                              className="fin-bar-rect fin-bar-rect--fee"
+                              style={{ height: `${feeHeight}%` }}
+                            />
+                          </div>
+                        </div>
+                        <span className="fin-bar-xlabel">{pt.label}</span>
+                        <span className="fin-bar-xsub">{pt.orders} đơn</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
 
-            {/* Base Axis Line */}
-            <line
-              x1={paddingLeft}
-              y1={paddingTop + plotHeight}
-              x2={svgWidth - paddingRight}
-              y2={paddingTop + plotHeight}
-              stroke="#334155"
-              strokeWidth="1.2"
+            {activeBar ? (
+              <div className="fin-bar-detail-strip">
+                <div className="fin-bar-detail-title">
+                  <strong>{activeBar.subLabel}</strong> ({activeBar.orders} đơn)
+                </div>
+                <div className="fin-bar-detail-metrics">
+                  <span>
+                    COD thu hộ: <strong style={{ color: '#0052cc' }}>{formatCurrency(activeBar.cod)}</strong>
+                  </span>
+                  <span>
+                    Cước phát sinh: <strong style={{ color: '#dc2626' }}>{formatCurrency(activeBar.fee)}</strong>
+                  </span>
+                  <span>
+                    Thực nhận (COD − Cước):{' '}
+                    <strong style={{ color: activeBar.net >= 0 ? '#127a56' : '#ba1a1a' }}>
+                      {formatCurrency(activeBar.net)}
+                    </strong>
+                  </span>
+                </div>
+              </div>
+            ) : null}
+          </>
+        )}
+      </section>
+
+      {/* 3. Two Simple Pie Charts Side-by-Side */}
+      <div className="fin-pie-grid">
+        {/* Pie A: Cashflow Structure */}
+        <section className="fin-chart-card">
+          <div className="fin-chart-card__head">
+            <div>
+              <h3 className="fin-chart-card__title">Biểu đồ tròn: Cơ cấu tiền COD & Cước</h3>
+              <p className="fin-chart-card__desc">
+                Tỷ trọng giữa tiền thực nhận, cước cấn trừ và COD đang chờ giao trong kỳ.
+              </p>
+            </div>
+          </div>
+
+          <div className="fin-pie-body">
+            <SimplePieChart
+              slices={cashflowSlices}
+              centerTitle="Tổng dòng tiền"
+              centerValue={formatCompactVnd(totalCashflowPool)}
             />
 
-            {/* Area Fills */}
-            {(activeMetricView === 'both' || activeMetricView === 'cod') && (
-              <path d={codAreaPath} fill="url(#codAreaGradient)" />
-            )}
-            {(activeMetricView === 'both' || activeMetricView === 'fee') && (
-              <path d={feeAreaPath} fill="url(#feeAreaGradient)" />
-            )}
-
-            {/* Spline Lines */}
-            {(activeMetricView === 'both' || activeMetricView === 'fee') && (
-              <path
-                d={feeLinePath}
-                fill="none"
-                stroke="#f43f5e"
-                strokeWidth="2.5"
-                strokeDasharray="5 3"
-              />
-            )}
-            {(activeMetricView === 'both' || activeMetricView === 'cod') && (
-              <path
-                d={codLinePath}
-                fill="none"
-                stroke="#10b981"
-                strokeWidth="3.2"
-                filter="url(#glowCod)"
-              />
-            )}
-
-            {/* Interactive Points on Curve */}
-            {codCoords.map((pt, i) => {
-              const isHovered = activePointIndex === i;
-              return (
-                <g
-                  key={i}
-                  className="fintech-interactive-point-group"
-                  onMouseEnter={() => setActivePointIndex(i)}
-                  onMouseLeave={() => setActivePointIndex(null)}
-                  style={{ cursor: 'pointer' }}
-                >
-                  {/* Vertical Hover Scrubber Line */}
-                  {isHovered && (
-                    <line
-                      x1={pt.x}
-                      y1={paddingTop}
-                      x2={pt.x}
-                      y2={paddingTop + plotHeight}
-                      stroke="#38bdf8"
-                      strokeWidth="1.5"
-                      strokeDasharray="3 3"
-                    />
-                  )}
-
-                  {/* COD Point Dot */}
-                  {(activeMetricView === 'both' || activeMetricView === 'cod') && (
-                    <>
-                      <circle
-                        cx={pt.x}
-                        cy={pt.y}
-                        r={isHovered ? 8 : 4.5}
-                        fill="#10b981"
-                        stroke="#0f172a"
-                        strokeWidth={isHovered ? 3 : 2}
-                        className="fintech-dot-node"
-                      />
-                      {isHovered && (
-                        <circle
-                          cx={pt.x}
-                          cy={pt.y}
-                          r="14"
-                          fill="none"
-                          stroke="#10b981"
-                          strokeWidth="1.5"
-                          opacity="0.4"
-                        />
-                      )}
-                    </>
-                  )}
-
-                  {/* Fee Point Dot */}
-                  {(activeMetricView === 'both' || activeMetricView === 'fee') && (
-                    <circle
-                      cx={feeCoords[i].x}
-                      cy={feeCoords[i].y}
-                      r={isHovered ? 6 : 3.5}
-                      fill="#f43f5e"
-                      stroke="#0f172a"
-                      strokeWidth="2"
-                    />
-                  )}
-
-                  {/* X-Axis Tick Label */}
-                  <text
-                    x={pt.x}
-                    y={paddingTop + plotHeight + 22}
-                    fill={isHovered ? '#38bdf8' : '#94a3b8'}
-                    fontSize="11.5"
-                    fontWeight={isHovered ? '700' : '500'}
-                    textAnchor="middle"
-                  >
-                    {pt.data.shortDate}
-                  </text>
-                </g>
-              );
-            })}
-          </svg>
-
-          {/* Floating Crosshair HUD Tooltip */}
-          {activePoint ? (
-            <div
-              className="fintech-hud-tooltip"
-              style={{
-                left: `${paddingLeft + activePoint.idx * xStep}px`,
-                transform:
-                  activePoint.idx > count - 3
-                    ? 'translate(-100%, -105%)'
-                    : 'translate(10%, -105%)',
-              }}
-            >
-              <div className="fintech-hud-header">
-                <span className="material-symbols-outlined" style={{ fontSize: '15px' }}>
-                  schedule
-                </span>
-                <span>{activePoint.label}</span>
-                <span className="fintech-hud-badge">
-                  {activePoint.status === 'PAID' ? 'ĐÃ CHI TRẢ' : 'ĐANG ĐỐI SOÁT'}
-                </span>
-              </div>
-              <div className="fintech-hud-body">
-                <div className="fintech-hud-row">
-                  <span style={{ color: '#10b981' }}>● COD Thu hộ (+):</span>
-                  <strong>+{formatCurrency(activePoint.cod)}</strong>
-                </div>
-                <div className="fintech-hud-row">
-                  <span style={{ color: '#f43f5e' }}>● Cước cấn trừ (-):</span>
-                  <strong>-{formatCurrency(activePoint.fee)}</strong>
-                </div>
-                <div className="fintech-hud-divider" />
-                <div className="fintech-hud-row fintech-hud-row--net">
-                  <span>Thực nhận về TK:</span>
-                  <strong>+{formatCurrency(activePoint.net)}</strong>
-                </div>
-                <div className="fintech-hud-orders">
-                  Quy mô kỳ: <strong>{activePoint.orders} đơn hàng</strong>
-                </div>
-              </div>
-            </div>
-          ) : null}
-        </div>
-
-        {/* Chart Bottom Legend Bar */}
-        <div className="fintech-chart-footer">
-          <div className="fintech-chart-legend">
-            <span className="fintech-legend-pill fintech-legend-pill--cod">
-              <span className="fintech-legend-indicator" />
-              <span>Dòng COD Thu Hộ Vào (Inflow)</span>
-            </span>
-            <span className="fintech-legend-pill fintech-legend-pill--fee">
-              <span className="fintech-legend-indicator" />
-              <span>Cước Phí Vận Chuyển Cấn Trừ (Outflow)</span>
-            </span>
-          </div>
-
-          <div className="fintech-footer-tip">
-            <span className="material-symbols-outlined" style={{ fontSize: '15px' }}>
-              sync_alt
-            </span>
-            <span>Rê chuột trên các điểm nút đường cong để tra cứu chi tiết từng kỳ đối soát</span>
-          </div>
-        </div>
-      </div>
-
-      {/* 3. DUAL INTELLIGENCE PANELS: COST ANATOMY & MARGIN HEALTH GAUGES */}
-      <div className="fintech-dual-grid">
-        {/* PANEL LEFT: COST ANATOMY (GIẢI PHẪU CHI PHÍ CƯỚC) */}
-        <div className="fintech-panel-card">
-          <div className="fintech-panel-card__head">
-            <div>
-              <div className="fintech-card-kicker">COST ANATOMY & LEAKAGE RADAR</div>
-              <h3 className="fintech-card-title">Cơ Cấu Giải Phẫu Chi Phí Logistics</h3>
-            </div>
-            <span className="fintech-total-fee-badge">
-              Tổng: {formatCurrency(costAnatomy.total)}
-            </span>
-          </div>
-
-          <div className="fintech-cost-anatomy-grid">
-            {/* SVG Segmented Donut Chart */}
-            <div className="fintech-donut-container">
-              <svg width="170" height="170" viewBox="0 0 170 170" className="fintech-donut-svg">
-                <circle
-                  cx="85"
-                  cy="85"
-                  r="62"
-                  fill="transparent"
-                  stroke="#1e293b"
-                  strokeWidth="20"
-                />
-                {/* Segment 1: Base fee */}
-                <circle
-                  cx="85"
-                  cy="85"
-                  r="62"
-                  fill="transparent"
-                  stroke="#38bdf8"
-                  strokeWidth="20"
-                  strokeDasharray={`${costAnatomy.pBase * 3.89} 389`}
-                  strokeDashoffset="0"
-                  strokeLinecap="round"
-                />
-                {/* Segment 2: Volumetric */}
-                <circle
-                  cx="85"
-                  cy="85"
-                  r="62"
-                  fill="transparent"
-                  stroke="#f59e0b"
-                  strokeWidth="20"
-                  strokeDasharray={`${costAnatomy.pVol * 3.89} 389`}
-                  strokeDashoffset={`-${costAnatomy.pBase * 3.89}`}
-                  strokeLinecap="round"
-                />
-                {/* Segment 3: Return */}
-                <circle
-                  cx="85"
-                  cy="85"
-                  r="62"
-                  fill="transparent"
-                  stroke="#f43f5e"
-                  strokeWidth="20"
-                  strokeDasharray={`${costAnatomy.pRet * 3.89} 389`}
-                  strokeDashoffset={`-${(costAnatomy.pBase + costAnatomy.pVol) * 3.89}`}
-                  strokeLinecap="round"
-                />
-                {/* Segment 4: Service */}
-                <circle
-                  cx="85"
-                  cy="85"
-                  r="62"
-                  fill="transparent"
-                  stroke="#10b981"
-                  strokeWidth="20"
-                  strokeDasharray={`${costAnatomy.pSrv * 3.89} 389`}
-                  strokeDashoffset={`-${(costAnatomy.pBase + costAnatomy.pVol + costAnatomy.pRet) * 3.89}`}
-                  strokeLinecap="round"
-                />
-              </svg>
-
-              <div className="fintech-donut-center-label">
-                <span className="fintech-donut-center-sub">CƯỚC CẤN TRỪ</span>
-                <strong className="fintech-donut-center-val">
-                  {formatCurrency(costAnatomy.total)}
-                </strong>
-                <span className="fintech-donut-center-tag">100% Tự động</span>
-              </div>
-            </div>
-
-            {/* Breakdown item rows */}
-            <div className="fintech-cost-list">
-              {costAnatomy.items.map((item) => (
-                <div className="fintech-cost-row" key={item.key}>
-                  <div className="fintech-cost-row__top">
-                    <div className="fintech-cost-row__title-group">
-                      <span
-                        className="material-symbols-outlined fintech-cost-icon"
-                        style={{ color: item.color, background: `${item.color}15` }}
-                      >
-                        {item.icon}
+            <div className="fin-pie-table">
+              {cashflowSlices.map((slice) => {
+                const pct =
+                  totalCashflowPool > 0
+                    ? Math.round((slice.value / totalCashflowPool) * 1000) / 10
+                    : 0;
+                return (
+                  <div className="fin-pie-row" key={slice.id}>
+                    <div className="fin-pie-row__main">
+                      <span className="fin-pie-row__name">
+                        <i className="fin-legend-swatch" style={{ background: slice.color }} />
+                        <span>{slice.label}</span>
                       </span>
-                      <div>
-                        <div className="fintech-cost-title">{item.title}</div>
-                        <div className="fintech-cost-desc">{item.desc}</div>
-                      </div>
-                    </div>
-                    <div className="fintech-cost-amounts">
-                      <strong>{formatCurrency(item.amount)}</strong>
-                      <span className="fintech-pct-pill" style={{ color: item.color, background: `${item.color}20` }}>
-                        {item.percent}%
+                      <span className="fin-pie-row__nums">
+                        <strong>{formatCurrency(slice.value)}</strong>
+                        <span className="fin-pie-row__pct">{pct}%</span>
                       </span>
                     </div>
+                    <div className="fin-pie-row__note">{slice.note}</div>
                   </div>
-                  <div className="fintech-track-bar">
-                    <div
-                      className="fintech-track-fill"
-                      style={{ width: `${item.percent}%`, background: item.color }}
-                    />
-                  </div>
+                );
+              })}
+
+              {netBalance < 0 ? (
+                <div className="fin-pie-warning">
+                  Cước phát sinh vượt COD đã thu: <strong>{formatCurrency(Math.abs(netBalance))}</strong> (dư nợ cước).
                 </div>
-              ))}
+              ) : null}
             </div>
           </div>
+        </section>
 
-          {/* Actionable Insights banner */}
-          <div className="fintech-advisor-box">
-            <span className="material-symbols-outlined fintech-advisor-icon">psychology</span>
-            <div className="fintech-advisor-text">
-              <strong>Đánh giá tối ưu chi phí từ Nexus AI Engine:</strong>
-              <p>
-                Phụ phí thể tích IATA đang chiếm <strong>{costAnatomy.pVol}%</strong> và cước hoàn bom hàng chiếm <strong>{costAnatomy.pRet}%</strong>. Bằng cách giảm kích thước thùng carton 15% và gửi SMS xác nhận đơn trước giao, Shop có thể tiết kiệm tới <strong>~{formatCurrency(Math.round(costAnatomy.total * 0.18))}</strong> mỗi tháng.
-              </p>
-            </div>
-          </div>
-        </div>
-
-        {/* PANEL RIGHT: MARGIN HEALTH & CAPITAL VELOCITY (SỨC KHỎE TÀI CHÍNH) */}
-        <div className="fintech-panel-card">
-          <div className="fintech-panel-card__head">
+        {/* Pie B: Order Status & Fee Distribution */}
+        <section className="fin-chart-card">
+          <div className="fin-chart-card__head">
             <div>
-              <div className="fintech-card-kicker">FINANCIAL HEALTH & MARGIN RADAR</div>
-              <h3 className="fintech-card-title">Thước Đo Sức Khỏe Tài Chính Shop</h3>
-            </div>
-            <span className="fintech-health-grade-badge">HẠNG A • XUẤT SẮC</span>
-          </div>
-
-          <div className="fintech-health-meters-grid">
-            {/* Metric 1: Logistics Cost Ratio */}
-            <div className="fintech-meter-widget">
-              <div className="fintech-meter-widget__head">
-                <div className="fintech-meter-title-wrap">
-                  <span className="material-symbols-outlined" style={{ color: '#38bdf8' }}>
-                    calculate
-                  </span>
-                  <span>Tỉ Lệ Chi Phí Cước / Doanh Thu Hàng</span>
-                </div>
-                <strong className="fintech-meter-number" style={{ color: '#38bdf8' }}>
-                  {costRatio}%
-                </strong>
-              </div>
-              <div className="fintech-gradient-slider">
-                <div className="fintech-gradient-track" />
-                <div
-                  className="fintech-gradient-thumb"
-                  style={{ left: `${Math.min(95, (costRatio / 20) * 100)}%` }}
-                />
-              </div>
-              <div className="fintech-slider-milestones">
-                <span className="milestone-good">0% - 10% (Tối ưu)</span>
-                <span className="milestone-mid">10% - 18% (Vừa phải)</span>
-                <span className="milestone-warn">&gt; 18% (Rủi ro)</span>
-              </div>
-              <p className="fintech-meter-explain">
-                Chi phí chuyển phát của Shop chỉ chiếm {costRatio}% trên tổng doanh thu hàng hóa. Biên lợi nhuận sản phẩm được bảo toàn rất vững chắc.
-              </p>
-            </div>
-
-            {/* Metric 2: COD Cash Turnover Pipeline */}
-            <div className="fintech-meter-widget">
-              <div className="fintech-meter-widget__head">
-                <div className="fintech-meter-title-wrap">
-                  <span className="material-symbols-outlined" style={{ color: '#10b981' }}>
-                    currency_exchange
-                  </span>
-                  <span>Chu Trình Luân Chuyển Dòng Vốn COD</span>
-                </div>
-                <strong className="fintech-meter-number" style={{ color: '#10b981' }}>
-                  T+2 Ngày
-                </strong>
-              </div>
-
-              {/* 3-Step Pipeline Flow Graphic */}
-              <div className="fintech-flow-pipeline">
-                <div className="fintech-flow-step done">
-                  <div className="fintech-flow-circle">
-                    <span className="material-symbols-outlined">check</span>
-                  </div>
-                  <span className="fintech-flow-title">1. Bưu tá phát xong</span>
-                  <small className="fintech-flow-sub">Thu tiền mặt/QR</small>
-                </div>
-                <div className="fintech-flow-connector active">
-                  <div className="fintech-flow-pulse" />
-                </div>
-                <div className="fintech-flow-step done">
-                  <div className="fintech-flow-circle">
-                    <span className="material-symbols-outlined">rule</span>
-                  </div>
-                  <span className="fintech-flow-title">2. Cấn trừ cước</span>
-                  <small className="fintech-flow-sub">Tự động 2 chiều</small>
-                </div>
-                <div className="fintech-flow-connector active">
-                  <div className="fintech-flow-pulse" />
-                </div>
-                <div className="fintech-flow-step target">
-                  <div className="fintech-flow-circle">
-                    <span className="material-symbols-outlined">account_balance</span>
-                  </div>
-                  <span className="fintech-flow-title">3. Bắn tiền về TK</span>
-                  <small className="fintech-flow-sub">SePay / VietQR</small>
-                </div>
-              </div>
-            </div>
-
-            {/* Metric 3: Credit Risk Shield */}
-            <div className="fintech-meter-widget">
-              <div className="fintech-meter-widget__head">
-                <div className="fintech-meter-title-wrap">
-                  <span className="material-symbols-outlined" style={{ color: '#f59e0b' }}>
-                    verified_user
-                  </span>
-                  <span>Chính Sách Bảo Toàn Tiền Hàng & Nợ Âm</span>
-                </div>
-                <span className="fintech-shield-tag">100% Pháp Lý Bưu Chính</span>
-              </div>
-              <p className="fintech-meter-explain" style={{ margin: 0 }}>
-                Tiền COD thuộc quyền sở hữu riêng của Shop theo Luật Bưu chính. Hệ thống cấp hạn mức nợ cước gối đầu lên tới <strong>-500.000đ</strong>, giúp Shop luôn tạo đơn thông suốt ngay cả khi có đơn chuyển hoàn phát sinh cước.
+              <h3 className="fin-chart-card__title">Biểu đồ tròn: Trạng thái đơn hàng</h3>
+              <p className="fin-chart-card__desc">
+                Tỷ lệ đơn theo kết quả xử lý kèm tổng cước tương ứng của từng nhóm đơn.
               </p>
             </div>
           </div>
-        </div>
+
+          <div className="fin-pie-body">
+            <SimplePieChart
+              slices={statusSlices}
+              centerTitle="Tổng đơn kỳ"
+              centerValue={`${orderStats.total} đơn`}
+            />
+
+            <div className="fin-pie-table">
+              {statusSlices.map((slice) => {
+                const pct =
+                  orderStats.total > 0
+                    ? Math.round((slice.value / orderStats.total) * 1000) / 10
+                    : 0;
+                return (
+                  <div className="fin-pie-row" key={slice.id}>
+                    <div className="fin-pie-row__main">
+                      <span className="fin-pie-row__name">
+                        <i className="fin-legend-swatch" style={{ background: slice.color }} />
+                        <span>{slice.label}</span>
+                      </span>
+                      <span className="fin-pie-row__nums">
+                        <strong>{slice.value} đơn</strong>
+                        <span className="fin-pie-row__pct">{pct}%</span>
+                      </span>
+                    </div>
+                    <div className="fin-pie-row__note">
+                      {slice.note} · {slice.secondaryText}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </section>
       </div>
     </div>
   );

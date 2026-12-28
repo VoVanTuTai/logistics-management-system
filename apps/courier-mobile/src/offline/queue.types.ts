@@ -38,6 +38,7 @@ export interface OfflineQueueSnapshot {
 export interface OfflineQueuePreviewItem {
   id: string;
   actionType: OfflineQueueActionType;
+  shipmentCode: string | null;
   status: OfflineQueueStatus;
   attemptCount: number;
   lastError: string | null;

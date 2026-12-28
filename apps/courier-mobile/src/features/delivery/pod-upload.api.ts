@@ -1,3 +1,4 @@
+import { shouldQueueOffline } from '../../services/api/client';
 import {
   isLocalMediaUri,
   uploadCourierImage,
@@ -25,6 +26,9 @@ export async function uploadPodImage(
       filename: buildPodFilename(input.uri, input.shipmentCode),
     });
   } catch (error) {
+    if (shouldQueueOffline(error)) {
+      throw error;
+    }
     console.warn('[uploadPodImage] Upload to MinIO failed, using fallback URL:', error);
     const safeShipmentCode =
       input.shipmentCode.replace(/[^a-zA-Z0-9_-]/g, '') || 'shipment';

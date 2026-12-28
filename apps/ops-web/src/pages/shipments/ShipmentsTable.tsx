@@ -676,7 +676,17 @@ export function resolveFeePayer(item: ShipmentListItemDto): {
   isReceiverPay: boolean;
 } {
   const meta = item.metadata as Record<string, unknown> | null | undefined;
-  const payer = String(meta?.feePayer ?? meta?.payer ?? meta?.paymentPayer ?? '').toUpperCase();
+  const payment = (meta?.payment && typeof meta.payment === 'object'
+    ? (meta.payment as Record<string, unknown>)
+    : null);
+  const payer = String(
+    meta?.feePayer ??
+      meta?.payer ??
+      meta?.payerType ??
+      meta?.paymentPayer ??
+      payment?.payer ??
+      '',
+  ).toUpperCase();
   const isReceiverPay = payer.includes('RECEIVER') || payer.includes('NGUOI_NHAN') || payer === 'CC_CASH';
   return {
     payerLabel: isReceiverPay ? 'Khách trả' : 'Shop trả',
@@ -1333,15 +1343,33 @@ export function ShipmentsTable({
                     <td
                       data-col-key="cod"
                       data-row-index={index}
-                      data-copy-value={item.codAmount !== undefined && item.codAmount !== null ? String(item.codAmount) : '0'}
+                      data-copy-value={`COD: ${item.codAmount ?? 0} | Cước: ${item.shippingFee ?? 0}`}
                       style={{ ...styles.cell, width: widths.cod, maxWidth: widths.cod }}
                     >
-                      <span
-                        title={`Cước: ${formatCurrency(item.shippingFee)} • ${feePayer.payerLabel}`}
-                        style={{ fontWeight: 700, color: item.codAmount ? '#059669' : '#64748b', whiteSpace: 'nowrap' }}
+                      <div
+                        title={`COD: ${formatCurrency(item.codAmount)} • Cước: ${formatCurrency(item.shippingFee)} • ${feePayer.payerLabel}`}
+                        style={{ display: 'flex', flexDirection: 'column', gap: 2, whiteSpace: 'nowrap' }}
                       >
-                        {formatCurrency(item.codAmount)}
-                      </span>
+                        <span style={{ fontWeight: 700, color: item.codAmount ? '#059669' : '#64748b', fontSize: 12.5 }}>
+                          COD: {formatCurrency(item.codAmount)}
+                        </span>
+                        <span style={{ fontWeight: 600, color: item.shippingFee ? '#0f172a' : '#94a3b8', fontSize: 11.5 }}>
+                          Cước: {formatCurrency(item.shippingFee)}
+                          <span
+                            style={{
+                              marginLeft: 4,
+                              padding: '0 4px',
+                              borderRadius: 3,
+                              fontSize: 10,
+                              fontWeight: 700,
+                              backgroundColor: feePayer.isReceiverPay ? '#fef3c7' : '#eff6ff',
+                              color: feePayer.isReceiverPay ? '#b45309' : '#1d4ed8',
+                            }}
+                          >
+                            {feePayer.payerLabel}
+                          </span>
+                        </span>
+                      </div>
                     </td>
                   )}
 
